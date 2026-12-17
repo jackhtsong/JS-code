@@ -1,0 +1,105 @@
+import React, { useState, useEffect } from 'react';
+import { RotateCcw, X } from 'lucide-react';
+import {
+  DEFAULT_KEYBINDINGS,
+  KEY_ACTIONS,
+  KeyAction,
+  KeybindingsMap,
+  eventToShortcut,
+  formatShortcut,
+} from '../keybindings';
+
+interface SettingsPanelProps {
+  keybindings: KeybindingsMap;
+  onUpdateKeybinding: (action: KeyAction, shortcut: string) => void;
+  onResetKeybindings: () => void;
+  onClose: () => void;
+}
+
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  keybindings,
+  onUpdateKeybinding,
+  onResetKeybindings,
+  onClose,
+}) => {
+  const [recordingAction, setRecordingAction] = useState<KeyAction | null>(null);
+
+  useEffect(() => {
+    if (!recordingAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        setRecordingAction(null);
+        return;
+      }
+      const combo = eventToShortcut(e);
+      if (combo) {
+        onUpdateKeybinding(recordingAction, combo);
+        setRecordingAction(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [recordingAction, onUpdateKeybinding]);
+
+  const groups: ('Workspace' | 'Terminal & Editor')[] = ['Workspace', 'Terminal & Editor'];
+
+  return (
+    <aside className="gh-panel settings-panel">
+      <div className="gh-header">
+        <div className="gh-header-top">
+          <div className="gh-title-group">
+            <span className="gh-repo-name" style={{ cursor: 'default' }}>
+              Settings
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <button
+              className="icon-btn"
+              onClick={() => {
+                setRecordingAction(null);
+                onResetKeybindings();
+              }}
+              title="Reset all keybindings to defaults"
+            >
+              <RotateCcw size={13} />
+            </button>
+            <button className="icon-btn" onClick={onClose} title="Close Settings">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+        <div className="skills-subbar">
+          <span className="skills-path" style={{ cursor: 'default' }}>
+            Click a shortcut to rebind — include ⌘, ⌃ or ⌥ (Esc to cancel)
+          </span>
+        </div>
+      </div>
+
+      <div className="gh-body">
+        {groups.map((group) => (
+          <div key={group} className="settings-group">
+            <div className="settings-group-title">{group}</div>
+            {KEY_ACTIONS.filter((item) => item.group === group).map((item) => {
+              const isRecording = recordingAction === item.action;
+              const current = keybindings[item.action] ?? DEFAULT_KEYBINDINGS[item.action];
+              return (
+                <div key={item.action} className="settings-row">
+                  <span className="settings-row-label">{item.label}</span>
+                  <button
+                    className={`keybind-btn${isRecording ? ' recording' : ''}`}
+                    onClick={() => setRecordingAction(isRecording ? null : item.action)}
+                    title="Click and press new key combination"
+                  >
+                    {isRecording ? 'Press keys...' : formatShortcut(current)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+};

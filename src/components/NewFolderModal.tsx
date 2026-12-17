@@ -1,0 +1,179 @@
+import React, { useState, useEffect } from 'react';
+import { Plus } from 'lucide-react';
+import { CLI_PRESETS, CliKind } from '../types';
+import { CliIcon } from './CliIcons';
+
+interface NewFolderModalProps {
+  isOpen: boolean;
+  defaultParentDir: string;
+  pinnedRoots: string[];
+  defaultCliKind: CliKind;
+  onClose: () => void;
+  onSubmit: (opts: {
+    parentDir: string;
+    folderName: string;
+    cliKind: CliKind;
+    customCommand: string;
+  }) => Promise<void>;
+}
+
+const CLI_CHOICES: { kind: CliKind; label: string }[] = [
+  { kind: 'agy', label: 'agy' },
+  { kind: 'claude', label: 'claude' },
+  { kind: 'codex', label: 'codex' },
+  { kind: 'shell', label: 'zsh' },
+  { kind: 'custom', label: 'custom' },
+];
+
+export const NewFolderModal: React.FC<NewFolderModalProps> = ({
+  isOpen,
+  defaultParentDir,
+  pinnedRoots,
+  defaultCliKind,
+  onClose,
+  onSubmit,
+}) => {
+  const [parentDir, setParentDir] = useState(defaultParentDir);
+  const [folderName, setFolderName] = useState('');
+  const [cliKind, setCliKind] = useState<CliKind>(defaultCliKind);
+  const [customCommand, setCustomCommand] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setParentDir(defaultParentDir || pinnedRoots[0] || '');
+      setFolderName('');
+      setCliKind(defaultCliKind);
+      setCustomCommand('');
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [isOpen, defaultParentDir, pinnedRoots, defaultCliKind]);
+
+  if (!isOpen) return null;
+
+  const handleBrowseParent = async () => {
+    const picked = await window.jcode.pickDirectory();
+    if (picked) setParentDir(picked);
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!parentDir.trim()) {
+      setError('Pick a parent directory.');
+      return;
+    }
+    if (!folderName.trim()) {
+      setError('Enter a folder name.');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        parentDir: parentDir.trim(),
+        folderName: folderName.trim(),
+        cliKind,
+        customCommand: customCommand.trim(),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create folder');
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <form
+        className="modal-card"
+        onMouseDown={(e) => e.stopPropagation()}
+        onSubmit={handleFormSubmit}
+      >
+        <h3 className="modal-title">New Folder & Launch</h3>
+
+        <div className="modal-field">
+          <label>Parent Directory</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              className="modal-input mono"
+              value={parentDir}
+              onChange={(e) => setParentDir(e.target.value)}
+              placeholder="/path/to/parent"
+            />
+            <button
+              type="button"
+              className="secondary-btn"
+              style={{ height: 32 }}
+              onClick={handleBrowseParent}
+            >
+              Browse
+            </button>
+          </div>
+        </div>
+
+        <div className="modal-field">
+          <label>Folder Name</label>
+          <input
+            className="modal-input"
+            autoFocus
+            value={folderName}
+            onChange={(e) => setFolderName(e.target.value)}
+            placeholder="my-project"
+          />
+        </div>
+
+        <div className="modal-field">
+          <label>CLI</label>
+          <div className="cli-choice-grid">
+            {CLI_CHOICES.map((choice) => {
+              const preset = CLI_PRESETS[choice.kind];
+              const selected = cliKind === choice.kind;
+              return (
+                <button
+                  key={choice.kind}
+                  type="button"
+                  className={`cli-choice-btn${selected ? ' selected' : ''}`}
+                  onClick={() => setCliKind(choice.kind)}
+                >
+                  <span style={{ color: preset.accent, display: 'inline-flex' }}>
+                    {choice.kind === 'custom' ? (
+                      <Plus size={14} />
+                    ) : (
+                      <CliIcon kind={choice.kind} size={14} />
+                    )}
+                  </span>
+                  <span>{choice.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {cliKind === 'custom' && (
+          <div className="modal-field">
+            <label>Command (leave blank for zsh)</label>
+            <input
+              className="modal-input mono"
+              value={customCommand}
+              onChange={(e) => setCustomCommand(e.target.value)}
+              placeholder="e.g. gemini, opencode, npm run dev"
+            />
+          </div>
+        )}
+
+        {error && <p className="modal-error">{error}</p>}
+
+        <div className="modal-actions">
+          <button type="button" className="secondary-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-btn" disabled={submitting}>
+            {submitting ? 'Creating...' : 'Create & Launch'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

@@ -1,0 +1,98 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+export interface DirEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+}
+
+export interface AppSettings {
+  pinnedRoots: string[];
+  sidebarWidth: number;
+  showHiddenFiles: boolean;
+}
+
+const api = {
+  // Settings
+  getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
+  saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
+    ipcRenderer.invoke('settings:save', patch),
+
+  // Filesystem
+  pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('fs:pickDirectory'),
+  readDir: (dirPath: string, showHidden?: boolean): Promise<DirEntry[]> =>
+    ipcRenderer.invoke('fs:readDir', dirPath, showHidden),
+  createDir: (parentPath: string, folderName: string): Promise<{ path: string; name: string }> =>
+    ipcRenderer.invoke('fs:createDir', parentPath, folderName),
+  createFile: (parentPath: string, fileName: string): Promise<{ path: string; name: string }> =>
+    ipcRenderer.invoke('fs:createFile', parentPath, fileName),
+  renamePath: (oldPath: string, newName: string): Promise<{ path: string; name: string }> =>
+    ipcRenderer.invoke('fs:rename', oldPath, newName),
+  trashPath: (targetPath: string): Promise<void> =>
+    ipcRenderer.invoke('fs:trash', targetPath),
+  openFileExternal: (filePath: string): Promise<string> =>
+    ipcRenderer.invoke('fs:openExternal', filePath),
+  readFile: (filePath: string): Promise<{ ok: boolean; content?: string; error?: string }> =>
+    ipcRenderer.invoke('fs:readFile', filePath),
+  writeFile: (filePath: string, content: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('fs:writeFile', filePath, content),
+  openUrlExternal: (url: string): Promise<void> =>
+    ipcRenderer.invoke('url:openExternal', url),
+  fetchGitHub: (cwd: string): Promise<unknown> =>
+    ipcRenderer.invoke('gh:fetch', cwd),
+  getGitChanges: (cwd: string): Promise<unknown> =>
+    ipcRenderer.invoke('git:changes', cwd),
+  getGitFileDiff: (opts: { repoRoot: string; relPath: string; status: string }): Promise<unknown> =>
+    ipcRenderer.invoke('git:fileDiff', opts),
+  getCliUsage: (): Promise<unknown> => ipcRenderer.invoke('usage:get'),
+  listSkills: (): Promise<unknown> => ipcRenderer.invoke('skills:list'),
+  createSkill: (opts: { name: string; description: string }): Promise<unknown> =>
+    ipcRenderer.invoke('skills:create', opts),
+  syncAllSkills: (): Promise<unknown> => ipcRenderer.invoke('skills:syncAll'),
+  toggleSkillTarget: (slug: string, target: 'agy' | 'claude' | 'codex'): Promise<unknown> =>
+    ipcRenderer.invoke('skills:toggleTarget', { slug, target }),
+  deleteSkill: (slug: string): Promise<unknown> => ipcRenderer.invoke('skills:delete', slug),
+  revealInFinder: (targetPath: string): Promise<void> =>
+    ipcRenderer.invoke('fs:revealInFinder', targetPath),
+  copyToClipboard: (text: string): Promise<void> =>
+    ipcRenderer.invoke('clipboard:write', text),
+  readFromClipboard: (): Promise<string> =>
+    ipcRenderer.invoke('clipboard:read'),
+  getHomeDir: (): Promise<string> => ipcRenderer.invoke('fs:getHomeDir'),
+
+  // PTY
+  createPty: (opts: {
+    id: string;
+    cwd: string;
+    command?: string;
+    cols?: number;
+    rows?: number;
+  }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('pty:create', opts),
+  writePty: (id: string, data: string): void => ipcRenderer.send('pty:write', { id, data }),
+  resizePty: (id: string, cols: number, rows: number): void =>
+    ipcRenderer.send('pty:resize', { id, cols, rows }),
+  killPty: (id: string): Promise<void> => ipcRenderer.invoke('pty:kill', id),
+
+  onPtyData: (callback: (payload: { id: string; data: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; data: string }) => {
+      callback(payload);
+    };
+    ipcRenderer.on('pty:data', listener);
+    return () => ipcRenderer.removeListener('pty:data', listener);
+  },
+
+  onPtyExit: (
+    callback: (payload: { id: string; exitCode: number; signal?: number }) => void
+  ): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { id: string; exitCode: number; signal?: number }
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('pty:exit', listener);
+    return () => ipcRenderer.removeListener('pty:exit', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('jcode', api);

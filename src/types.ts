@@ -1,0 +1,271 @@
+export type CliKind = 'agy' | 'claude' | 'codex' | 'shell' | 'custom';
+
+export interface DirEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+}
+
+export interface AppSettings {
+  pinnedRoots: string[];
+  sidebarWidth: number;
+  showHiddenFiles: boolean;
+  keybindings?: Record<string, string>;
+}
+
+export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
+
+export interface WorkspaceTab {
+  id: string;
+  title: string;
+  layoutOverride?: 'horizontal' | 'vertical';
+}
+
+export interface TerminalSession {
+  kind: 'terminal';
+  id: string;
+  tabId: string;
+  label: string;
+  cwd: string;
+  cliKind: CliKind;
+  command: string;
+  status: 'running' | 'exited';
+  exitCode?: number;
+  minimized: boolean;
+  createdAt: number;
+  restartCount: number;
+}
+
+export interface EditorSession {
+  kind: 'editor';
+  id: string;
+  tabId: string;
+  label: string;
+  filePath: string;
+  dirty: boolean;
+  minimized: boolean;
+  createdAt: number;
+}
+
+export interface DiffSession {
+  kind: 'diff';
+  id: string;
+  tabId: string;
+  label: string;
+  repoRoot: string;
+  relPath: string;
+  absPath: string;
+  status: 'M' | 'A' | 'D' | 'R' | '?';
+  minimized: boolean;
+  createdAt: number;
+}
+
+export type WorkspacePane = TerminalSession | EditorSession | DiffSession;
+
+export interface GitChangedFile {
+  relPath: string;
+  absPath: string;
+  status: 'M' | 'A' | 'D' | 'R' | '?';
+  staged: boolean;
+  added: number;
+  deleted: number;
+}
+
+export interface GitChangesPayload {
+  ok: boolean;
+  repoRoot?: string;
+  branch?: string;
+  error?: string;
+  files: GitChangedFile[];
+}
+
+export interface GitFileDiffPayload {
+  ok: boolean;
+  diff: string;
+  error?: string;
+}
+
+export interface CliPresetMeta {
+  kind: CliKind;
+  name: string;
+  command: string;
+  accent: string;
+  subtleBg: string;
+}
+
+export const CLI_PRESETS: Record<CliKind, CliPresetMeta> = {
+  agy: {
+    kind: 'agy',
+    name: 'agy',
+    command: 'agy',
+    accent: '#4b9bfe',
+    subtleBg: 'rgba(75, 155, 254, 0.16)',
+  },
+  claude: {
+    kind: 'claude',
+    name: 'claude',
+    command: 'claude',
+    accent: '#e28b6a',
+    subtleBg: 'rgba(226, 139, 106, 0.16)',
+  },
+  codex: {
+    kind: 'codex',
+    name: 'codex',
+    command: 'codex',
+    accent: '#ffffff',
+    subtleBg: 'rgba(255, 255, 255, 0.1)',
+  },
+  shell: {
+    kind: 'shell',
+    name: 'zsh',
+    command: '',
+    accent: '#e4e4e7',
+    subtleBg: 'rgba(228, 228, 231, 0.12)',
+  },
+  custom: {
+    kind: 'custom',
+    name: 'cmd',
+    command: '',
+    accent: '#c8a2ff',
+    subtleBg: 'rgba(200, 162, 255, 0.14)',
+  },
+};
+
+export interface GhRepoInfo {
+  nameWithOwner: string;
+  url: string;
+  defaultBranch: string;
+  currentBranch: string;
+}
+
+export interface GhPullRequest {
+  number: number;
+  title: string;
+  state: string;
+  isDraft: boolean;
+  headRefName: string;
+  url: string;
+  updatedAt: string;
+  author?: { login: string };
+  checkStatus: 'success' | 'failure' | 'pending' | 'none';
+}
+
+export interface GhIssue {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  updatedAt: string;
+  author?: { login: string };
+  labels: { name: string; color: string }[];
+}
+
+export interface GhWorkflowRun {
+  databaseId: number;
+  displayTitle: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  headBranch: string;
+  event: string;
+  createdAt: string;
+  url: string;
+}
+
+export interface GhRepoPayload {
+  ok: boolean;
+  error?: string;
+  repo?: GhRepoInfo;
+  prs: GhPullRequest[];
+  issues: GhIssue[];
+  runs: GhWorkflowRun[];
+  prsError?: string;
+  issuesError?: string;
+  runsError?: string;
+}
+
+export type SkillTarget = 'agy' | 'claude' | 'codex';
+export type LinkStatus = 'linked' | 'unlinked' | 'conflict';
+
+export interface SkillItem {
+  slug: string;
+  name: string;
+  description: string;
+  dirPath: string;
+  skillMdPath: string;
+  targets: Record<SkillTarget, LinkStatus>;
+}
+
+export interface SkillsPayload {
+  rootDir: string;
+  skills: SkillItem[];
+}
+
+export interface CliUsageSummary {
+  kind: 'agy' | 'claude' | 'codex';
+  pct5h: number;
+  pctWk: number;
+  primaryText: string;
+  detailTooltip: string;
+  active: boolean;
+}
+
+export interface UsagePayload {
+  updatedAt: number;
+  items: CliUsageSummary[];
+}
+
+export interface JCodeApi {
+  getSettings: () => Promise<AppSettings>;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  pickDirectory: () => Promise<string | null>;
+  readDir: (dirPath: string, showHidden?: boolean) => Promise<DirEntry[]>;
+  createDir: (parentPath: string, folderName: string) => Promise<{ path: string; name: string }>;
+  createFile: (parentPath: string, fileName: string) => Promise<{ path: string; name: string }>;
+  renamePath: (oldPath: string, newName: string) => Promise<{ path: string; name: string }>;
+  trashPath: (targetPath: string) => Promise<void>;
+  openFileExternal: (filePath: string) => Promise<string>;
+  readFile: (filePath: string) => Promise<{ ok: boolean; content?: string; error?: string }>;
+  writeFile: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
+  openUrlExternal: (url: string) => Promise<void>;
+  fetchGitHub: (cwd: string) => Promise<GhRepoPayload>;
+  getGitChanges: (cwd: string) => Promise<GitChangesPayload>;
+  getGitFileDiff: (opts: {
+    repoRoot: string;
+    relPath: string;
+    status: string;
+  }) => Promise<GitFileDiffPayload>;
+  getCliUsage: () => Promise<UsagePayload>;
+  listSkills: () => Promise<SkillsPayload>;
+  createSkill: (opts: { name: string; description: string }) => Promise<{
+    payload: SkillsPayload;
+    skillMdPath: string;
+  }>;
+  syncAllSkills: () => Promise<SkillsPayload>;
+  toggleSkillTarget: (slug: string, target: SkillTarget) => Promise<SkillsPayload>;
+  deleteSkill: (slug: string) => Promise<SkillsPayload>;
+  revealInFinder: (targetPath: string) => Promise<void>;
+  copyToClipboard: (text: string) => Promise<void>;
+  readFromClipboard: () => Promise<string>;
+  getHomeDir: () => Promise<string>;
+  createPty: (opts: {
+    id: string;
+    cwd: string;
+    command?: string;
+    cols?: number;
+    rows?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  writePty: (id: string, data: string) => void;
+  resizePty: (id: string, cols: number, rows: number) => void;
+  killPty: (id: string) => Promise<void>;
+  onPtyData: (callback: (payload: { id: string; data: string }) => void) => () => void;
+  onPtyExit: (
+    callback: (payload: { id: string; exitCode: number; signal?: number }) => void
+  ) => () => void;
+}
+
+declare global {
+  interface Window {
+    jcode: JCodeApi;
+  }
+}
