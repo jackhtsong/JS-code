@@ -28,19 +28,11 @@ import {
   KeybindingsMap,
   formatShortcut,
   matchesShortcut,
+  resolveKeybindings,
 } from './keybindings';
+import { basename, dirname, trimTrailingSep } from './paths';
 
 const MAX_VISIBLE_PANES = 4;
-
-function pathBasename(p: string): string {
-  const parts = p.split('/').filter(Boolean);
-  return parts[parts.length - 1] || p;
-}
-
-function parentDirOf(filePath: string): string {
-  const idx = filePath.lastIndexOf('/');
-  return idx > 0 ? filePath.slice(0, idx) : '/';
-}
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -98,7 +90,7 @@ export const App: React.FC = () => {
       setSidebarWidth(settings.sidebarWidth);
       setShowHiddenFiles(settings.showHiddenFiles);
       if (settings.keybindings) {
-        setKeybindings({ ...DEFAULT_KEYBINDINGS, ...settings.keybindings });
+        setKeybindings(resolveKeybindings(settings.keybindings));
       }
     });
   }, []);
@@ -189,7 +181,7 @@ export const App: React.FC = () => {
         ? focused.cwd
         : focused.kind === 'diff'
           ? focused.repoRoot
-          : parentDirOf(focused.filePath)
+          : dirname(focused.filePath)
     );
   }, [focusedId, panes]);
 
@@ -239,7 +231,7 @@ export const App: React.FC = () => {
         kind: 'terminal',
         id: makeId('term'),
         tabId: destTabId,
-        label: customLabel?.trim() || pathBasename(cwd),
+        label: customLabel?.trim() || basename(cwd),
         cwd,
         cliKind,
         command,
@@ -275,7 +267,7 @@ export const App: React.FC = () => {
         return;
       }
       const newTabId = makeId('tab');
-      setTabs((prev) => [...prev, { id: newTabId, title: pathBasename(picked) }]);
+      setTabs((prev) => [...prev, { id: newTabId, title: basename(picked) }]);
       setActiveTabId(newTabId);
       launchTerminal(picked, cliKind, undefined, undefined, newTabId);
     },
@@ -304,7 +296,7 @@ export const App: React.FC = () => {
           kind: 'editor',
           id: makeId('edit'),
           tabId: activeTabId,
-          label: pathBasename(filePath),
+          label: basename(filePath),
           filePath,
           dirty: false,
           minimized: false,
@@ -348,7 +340,7 @@ export const App: React.FC = () => {
           kind: 'diff',
           id: makeId('diff'),
           tabId: activeTabId,
-          label: pathBasename(file.relPath),
+          label: basename(file.relPath),
           repoRoot,
           relPath: file.relPath,
           absPath: file.absPath,
@@ -400,7 +392,7 @@ export const App: React.FC = () => {
           return {
             ...p,
             filePath: next,
-            label: p.filePath === oldPath ? pathBasename(next) : p.label,
+            label: p.filePath === oldPath ? basename(next) : p.label,
           };
         }
         if (p.kind === 'terminal') {
@@ -677,16 +669,16 @@ export const App: React.FC = () => {
           ? p.cwd
           : p.kind === 'diff'
             ? p.repoRoot
-            : parentDirOf(p.filePath);
+            : dirname(p.filePath);
       if (!seen.has(dir)) {
         seen.add(dir);
-        list.push({ label: `${p.label} (${pathBasename(dir)})`, path: dir });
+        list.push({ label: `${p.label} (${basename(dir)})`, path: dir });
       }
     }
     for (const root of pinnedRoots) {
       if (!seen.has(root)) {
         seen.add(root);
-        list.push({ label: pathBasename(root), path: root });
+        list.push({ label: basename(root), path: root });
       }
     }
     return list;
@@ -712,7 +704,7 @@ export const App: React.FC = () => {
     const counts: Record<string, number> = {};
     for (const p of panes) {
       if (p.kind === 'terminal') {
-        const key = p.cwd.replace(/\/+$/, '');
+        const key = trimTrailingSep(p.cwd);
         counts[key] = (counts[key] || 0) + 1;
       }
     }
@@ -933,7 +925,7 @@ export const App: React.FC = () => {
                   const paneId = e.dataTransfer.getData('text/jcode-pane');
                   if (paneId) handleDropPaneOnNewTab(paneId);
                 }}
-                title="New tab (⌘T) — or drag any terminal header here"
+                title={`New tab (${formatShortcut(keybindings.newTab)}) — or drag any terminal header here`}
               >
                 <Plus size={14} />
               </button>
@@ -988,7 +980,7 @@ export const App: React.FC = () => {
               onClick={() =>
                 setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
               }
-              title="Create a new folder and launch a CLI inside it (⌘⇧N)"
+              title={`Create a new folder and launch a CLI inside it (${formatShortcut(keybindings.newFolderLaunch)})`}
             >
               New Folder + Launch
             </button>
@@ -1032,11 +1024,11 @@ export const App: React.FC = () => {
               <div className="empty-shortcuts">
                 <div className="empty-shortcut-row">
                   <span>New folder & launch</span>
-                  <span className="kbd-hint">⌘ ⇧ N</span>
+                  <span className="kbd-hint">{formatShortcut(keybindings.newFolderLaunch)}</span>
                 </div>
                 <div className="empty-shortcut-row">
                   <span>New tab</span>
-                  <span className="kbd-hint">⌘ T</span>
+                  <span className="kbd-hint">{formatShortcut(keybindings.newTab)}</span>
                 </div>
                 <div className="empty-shortcut-row">
                   <span>Launch CLI / terminal</span>
@@ -1195,7 +1187,7 @@ export const App: React.FC = () => {
             const newTabId = makeId('tab');
             setTabs((prev) => [
               ...prev,
-              { id: newTabId, title: label?.trim() || pathBasename(cwd) },
+              { id: newTabId, title: label?.trim() || basename(cwd) },
             ]);
             setActiveTabId(newTabId);
             launchTerminal(cwd, 'custom', command, label, newTabId);

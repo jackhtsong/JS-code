@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, nativeTheme } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
@@ -90,22 +90,62 @@ function saveSettings(patch: Partial<AppSettings>): AppSettings {
   return next;
 }
 
+// Acrylic (backgroundMaterial) needs Windows 11 22H2, build 22621 or later.
+function windowsSupportsAcrylic(): boolean {
+  if (process.platform !== 'win32') return false;
+  const build = Number(os.release().split('.')[2]);
+  return Number.isFinite(build) && build >= 22621;
+}
+
+// 'vibrancy' (macOS), 'acrylic' (Windows 11) or 'solid' (anything else). The renderer
+// uses it to choose translucent or opaque backgrounds.
+function windowBackdrop(): 'vibrancy' | 'acrylic' | 'solid' {
+  if (process.platform === 'darwin') return 'vibrancy';
+  if (windowsSupportsAcrylic()) return 'acrylic';
+  return 'solid';
+}
+
+// Height of the renderer's title bar row (.sidebar-titlebar, .workspace-topbar).
+const TITLEBAR_HEIGHT = 38;
+
+function platformWindowOptions(): Electron.BrowserWindowConstructorOptions {
+  if (process.platform === 'darwin') {
+    return {
+      backgroundColor: '#00000000',
+      vibrancy: 'under-window',
+      visualEffectState: 'active',
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 14, y: 12 },
+    };
+  }
+  const acrylic = windowsSupportsAcrylic();
+  return {
+    // Acrylic only shows through where the window background is transparent.
+    backgroundColor: acrylic ? '#00000000' : '#141414',
+    ...(acrylic ? { backgroundMaterial: 'acrylic' as const } : {}),
+    // Frameless, with native min/max/close buttons drawn over the top-right of the page.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#00000000',
+      symbolColor: '#d4d4d4',
+      height: TITLEBAR_HEIGHT,
+    },
+  };
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: '#00000000',
-    vibrancy: 'under-window',
-    visualEffectState: 'active',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 12 },
+    ...platformWindowOptions(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      additionalArguments: [`--jcode-backdrop=${windowBackdrop()}`],
     },
   });
 
@@ -434,6 +474,8 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  // The UI is dark-only; this also keeps Windows acrylic and the caption buttons dark.
+  nativeTheme.themeSource = 'dark';
   if (process.platform === 'darwin') {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([

@@ -216,6 +216,8 @@ export interface UsagePayload {
 }
 
 export interface JCodeApi {
+  platform: string;
+  backdrop: 'vibrancy' | 'acrylic' | 'solid';
   getSettings: () => Promise<AppSettings>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   pickDirectory: () => Promise<string | null>;

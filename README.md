@@ -15,9 +15,8 @@ A small desktop app for launching coding agents and terminals in specific folder
 
 ## Requirements
 
-- Node.js and npm
-- macOS
-- Optional: `git`, GitHub CLI (`gh`), and any agent CLIs you want to run (`agy`, `claude`, `codex`)
+- Computer
+- Agent CLIs you want to run (`agy`, `claude`, `codex`)
 
 ## Setup and run
 

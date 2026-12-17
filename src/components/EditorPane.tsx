@@ -39,7 +39,8 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { EditorSession } from '../types';
-import { KeybindingsMap, matchesShortcut } from '../keybindings';
+import { KeybindingsMap, formatShortcut, matchesShortcut } from '../keybindings';
+import { formatShortPath } from '../paths';
 
 interface EditorPaneProps {
   session: EditorSession;
@@ -114,14 +115,6 @@ function detectLanguage(filePath: string): LangInfo {
   }
 }
 
-function formatShortPath(fullPath: string, homeDir: string): string {
-  if (homeDir && (fullPath === homeDir || fullPath.startsWith(`${homeDir.replace(/\/+$/, '')}/`))) {
-    const rel = fullPath.slice(homeDir.length);
-    return rel ? `~${rel}` : '~';
-  }
-  return fullPath;
-}
-
 const jcodeEditorTheme = EditorView.theme(
   {
     '&': {
@@ -129,12 +122,12 @@ const jcodeEditorTheme = EditorView.theme(
       backgroundColor: '#171717 !important',
       color: '#e4e4e7',
       fontSize: '13.5px',
-      fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, Monaco, monospace",
+      fontFamily: 'var(--font-mono)',
     },
     '.cm-scroller': {
       overflow: 'auto',
       backgroundColor: '#171717 !important',
-      fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, Monaco, monospace",
+      fontFamily: 'var(--font-mono)',
       lineHeight: '1.5',
     },
     '.cm-content': {
@@ -392,7 +385,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             <span
               className="status-dot"
               style={{ background: '#fbbf24' }}
-              title="Unsaved changes (⌘S to save)"
+              title={`Unsaved changes (${formatShortcut(keybindings.saveFile)} to save)`}
             />
           )}
           {session.filePath.includes('.') && (
@@ -435,7 +428,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
                 e.stopPropagation();
                 handleSave();
               }}
-              title="Save (⌘S)"
+              title={`Save (${formatShortcut(keybindings.saveFile)})`}
             >
               <Save size={13} />
             </button>

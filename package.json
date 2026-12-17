@@ -12,7 +12,8 @@
     "rebuild": "electron-rebuild -f -w node-pty",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:mac:beta": "npm run build && electron-builder --mac -c.extraMetadata.version=0.1.0-beta.1"
+    "dist:mac:beta": "npm run build && electron-builder --mac -c.extraMetadata.version=0.1.0-beta.1",
+    "dist:win": "npm run build && electron-builder --win -c.npmRebuild=false"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
@@ -72,6 +73,31 @@
       ],
       "category": "public.app-category.developer-tools",
       "icon": "src/assets/logos/icon.png"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "src/assets/logos/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
     }
   }
 }

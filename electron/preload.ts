@@ -12,7 +12,13 @@ export interface AppSettings {
   showHiddenFiles: boolean;
 }
 
+const backdropArg = process.argv.find((arg) => arg.startsWith('--jcode-backdrop='));
+
 const api = {
+  // Platform
+  platform: process.platform as string,
+  backdrop: (backdropArg?.split('=')[1] ?? 'solid') as 'vibrancy' | 'acrylic' | 'solid',
+
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { basename } from '../paths';
 
 interface CustomCmdModalProps {
   isOpen: boolean;
@@ -25,7 +26,7 @@ export const CustomCmdModal: React.FC<CustomCmdModalProps> = ({
 
   if (!isOpen) return null;
 
-  const folderName = targetDir.split('/').filter(Boolean).pop() || targetDir;
+  const folderName = basename(targetDir);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

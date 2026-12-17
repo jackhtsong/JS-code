@@ -11,8 +11,11 @@
   --text-primary: #ffffff;
   --text-secondary: #d4d4d4;
   --text-muted: #9a9a9a;
-  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
-  --font-mono: 'SF Mono', 'JetBrains Mono', Menlo, Monaco, monospace;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI',
+    'Inter', system-ui, sans-serif;
+  /* Keep in sync with MONO_FONT_STACK in src/fonts.ts */
+  --font-mono: 'SF Mono', Menlo, 'Cascadia Mono', 'Cascadia Code', Consolas, 'JetBrains Mono', Monaco,
+    monospace;
   --pane-pad-y: 10px;
   --pane-pad-x: 12px;
 }
@@ -1824,4 +1827,60 @@ body {
 
 .spin {
   animation: spin 0.9s linear infinite;
+}
+
+/* ---------------------------------------------------------------------------
+   Windows / Linux
+   The macOS look relies on window vibrancy and the inset traffic lights. On
+   Windows 11 the window uses acrylic instead (backdrop-acrylic), and the native
+   min/max/close buttons are drawn over the top-right corner (titleBarOverlay).
+   --------------------------------------------------------------------------- */
+
+:root:not(.platform-darwin) {
+  /* Width taken by the native caption buttons, from the Window Controls Overlay
+     environment variables; 138px (3 x 46px) if they are unavailable. */
+  --caption-buttons-width: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))
+  );
+}
+
+/* No traffic lights to leave room for. */
+:root:not(.platform-darwin) .sidebar-titlebar {
+  padding-left: 14px;
+}
+
+/* Keep the right-most title bar row clear of the caption buttons. */
+:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar,
+:root:not(.platform-darwin) .gh-panel .gh-header-top {
+  padding-right: calc(var(--caption-buttons-width) + 8px);
+}
+
+/* Windows renders text with ClearType; whole-pixel sizes stay crisper than 13.5px. */
+:root.platform-win32 body {
+  font-size: 13px;
+}
+
+/* Without acrylic (Windows 10, Linux) nothing shows through the window, so make
+   the layers opaque rather than letting them sit washed out on a flat colour. */
+:root.backdrop-solid body {
+  background: #141414;
+}
+
+:root.backdrop-solid .sidebar,
+:root.backdrop-solid .gh-panel,
+:root.backdrop-solid .workspace-main.has-panes {
+  background: linear-gradient(180deg, #1a1a1a 0%, #141414 55%, #0e0e0e 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root.backdrop-solid .workspace-topbar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Windows dark acrylic is noticeably lighter than macOS dark vibrancy; a heavier
+   base tint brings it close while keeping some of the desktop showing through. */
+:root.backdrop-acrylic body {
+  background: rgba(14, 14, 14, 0.72);
 }

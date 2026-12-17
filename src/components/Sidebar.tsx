@@ -17,6 +17,7 @@ import {
 import { CliKind, DirEntry, GitChangedFile } from '../types';
 import { CliIcon } from './CliIcons';
 import { UsageBar } from './UsageBar';
+import { basename, dirname, trimTrailingSep } from '../paths';
 
 interface SidebarProps {
   width: number;
@@ -65,10 +66,6 @@ interface FileGitMeta {
   file: GitChangedFile;
 }
 
-function basename(p: string): string {
-  const parts = p.split('/').filter(Boolean);
-  return parts[parts.length - 1] || p;
-}
 
 function ipcErrorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err || '');
@@ -177,9 +174,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           // Propagate status dot up ancestor directories up to repoRoot
           let cur = f.absPath;
           while (true) {
-            const idx = cur.lastIndexOf('/');
-            if (idx <= 0) break;
-            cur = cur.slice(0, idx);
+            const parent = dirname(cur);
+            if (parent === cur) break;
+            cur = parent;
             const prev = nextDirs.get(cur);
             // Modified ('M') takes precedence over Added/Untracked ('A'/'?')
             if (!prev || (prev !== 'M' && f.status === 'M')) {
@@ -262,8 +259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleTrash = async (targetPath: string) => {
-    const idx = targetPath.lastIndexOf('/');
-    const parentPath = idx > 0 ? targetPath.slice(0, idx) : '/';
+    const parentPath = dirname(targetPath);
     try {
       await window.jcode.trashPath(targetPath);
       onPathTrashed(targetPath);
@@ -339,7 +335,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isLockedDir = (dirPath: string): boolean => {
     if (!activeTerminalScope) return false;
-    return dirPath.replace(/\/+$/, '') === activeTerminalScope.cwd.replace(/\/+$/, '');
+    return trimTrailingSep(dirPath) === trimTrailingSep(activeTerminalScope.cwd);
   };
 
   const getAccentStyle = (baseStyle: React.CSSProperties): React.CSSProperties => {
@@ -435,7 +431,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const isOpen = Boolean(expanded[entry.path]);
         const dirStatus = dirGitMap.get(entry.path);
         const locked = isLockedDir(entry.path);
-        const cliCount = cliCountByDir[entry.path.replace(/\/+$/, '')] || 0;
+        const cliCount = cliCountByDir[trimTrailingSep(entry.path)] || 0;
         return (
           <React.Fragment key={entry.path}>
             <div
@@ -660,7 +656,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isOpen = Boolean(expanded[rootPath]);
             const rootStatus = dirGitMap.get(rootPath);
             const locked = isLockedDir(rootPath);
-            const cliCount = cliCountByDir[rootPath.replace(/\/+$/, '')] || 0;
+            const cliCount = cliCountByDir[trimTrailingSep(rootPath)] || 0;
             return (
               <div className="root-section" key={rootPath}>
                 <div
@@ -950,8 +946,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="context-menu-item"
                 onClick={() => {
                   const target = contextMenu.path;
-                  const idx = target.lastIndexOf('/');
-                  const parentPath = idx > 0 ? target.slice(0, idx) : '/';
+                  const parentPath = dirname(target);
                   setContextMenu(null);
                   setInlineRename({
                     targetPath: target,

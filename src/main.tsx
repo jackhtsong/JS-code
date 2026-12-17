@@ -4,6 +4,12 @@ import '@xterm/xterm/css/xterm.css';
 import './index.css';
 import { App } from './App';
 
+// Platform classes drive the per-OS styling in index.css (title bar layout, backdrop fallback).
+document.documentElement.classList.add(
+  `platform-${window.jcode.platform}`,
+  `backdrop-${window.jcode.backdrop}`
+);
+
 // Dropping a file anywhere the app doesn't handle it would navigate the window to that file.
 // Cancel external file drops globally; in-app pane drags use a custom MIME type and are unaffected.
 const isFileDrag = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes('Files'));

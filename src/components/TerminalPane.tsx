@@ -5,7 +5,9 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Maximize2, Minimize2, Minus, RotateCw, X, Check } from 'lucide-react';
 import { CLI_PRESETS, TerminalSession } from '../types';
 import { CliIcon } from './CliIcons';
-import { KeybindingsMap, matchesShortcut } from '../keybindings';
+import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../keybindings';
+import { MONO_FONT_STACK } from '../fonts';
+import { formatShortPath } from '../paths';
 
 interface TerminalPaneProps {
   session: TerminalSession;
@@ -25,14 +27,6 @@ interface TerminalPaneProps {
   onClose: (id: string) => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
-}
-
-function formatShortPath(fullPath: string, homeDir: string): string {
-  if (homeDir && (fullPath === homeDir || fullPath.startsWith(`${homeDir.replace(/\/+$/, '')}/`))) {
-    const rel = fullPath.slice(homeDir.length);
-    return rel ? `~${rel}` : '~';
-  }
-  return fullPath;
 }
 
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
@@ -85,7 +79,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       cursorStyle: 'bar',
       fontSize: 14,
       lineHeight: 1.32,
-      fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, Monaco, monospace",
+      fontFamily: MONO_FONT_STACK,
       scrollback: 5000,
       macOptionIsMeta: true,
       allowTransparency: true,
@@ -144,6 +138,34 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (e.type !== 'keydown') return true;
       const isBackspace = e.key === 'Backspace' || e.code === 'Backspace';
       const lowerKey = e.key.toLowerCase();
+
+      // App-level shortcuts (new tab, panels...) are handled by the window listener in App;
+      // keep xterm from also sending them to the shell (matters off macOS, where they use Ctrl).
+      if (APP_ACTIONS.some((action) => matchesShortcut(e, keybindingsRef.current[action]))) {
+        return false;
+      }
+
+      if (!IS_MAC) {
+        const ctrlOnly = e.ctrlKey && !e.metaKey && !e.altKey;
+        // Ctrl+C copies when text is selected, otherwise falls through to send SIGINT;
+        // Ctrl+Shift+C always copies (Windows Terminal behaviour).
+        if (ctrlOnly && lowerKey === 'c' && (e.shiftKey || term.hasSelection())) {
+          e.preventDefault();
+          if (term.hasSelection()) {
+            window.jcode.copyToClipboard(term.getSelection());
+            term.clearSelection();
+          }
+          return false;
+        }
+        // Ctrl+V / Ctrl+Shift+V paste.
+        if (ctrlOnly && lowerKey === 'v') {
+          e.preventDefault();
+          window.jcode.readFromClipboard().then((text) => {
+            if (text) term.paste(text);
+          });
+          return false;
+        }
+      }
 
       // Cmd+C -> copy selected text (never kill process; Ctrl+C still sends SIGINT)
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'c') {

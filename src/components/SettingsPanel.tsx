@@ -7,6 +7,7 @@ import {
   KeybindingsMap,
   eventToShortcut,
   formatShortcut,
+  IS_MAC,
 } from '../keybindings';
 
 interface SettingsPanelProps {
@@ -72,7 +73,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
         <div className="skills-subbar">
           <span className="skills-path" style={{ cursor: 'default' }}>
-            Click a shortcut to rebind — include ⌘, ⌃ or ⌥ (Esc to cancel)
+            {IS_MAC
+              ? "Click a shortcut to rebind — include ⌘, ⌃ or ⌥ (Esc to cancel)"
+              : "Click a shortcut to rebind — include Ctrl or Alt (Esc to cancel)"}
           </span>
         </div>
       </div>

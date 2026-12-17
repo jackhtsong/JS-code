@@ -11,7 +11,10 @@ export type KeyAction =
 
 export type KeybindingsMap = Record<KeyAction, string>;
 
-export const DEFAULT_KEYBINDINGS: KeybindingsMap = {
+// 'Mod' is Cmd on macOS and Ctrl everywhere else.
+export const IS_MAC = window.jcode?.platform === 'darwin';
+
+const MAC_KEYBINDINGS: KeybindingsMap = {
   newFolderLaunch: 'Mod+Shift+N',
   newTab: 'Mod+T',
   toggleGitHub: 'Mod+G',
@@ -22,6 +25,41 @@ export const DEFAULT_KEYBINDINGS: KeybindingsMap = {
   clearTerminal: 'Mod+K',
   saveFile: 'Mod+S',
 };
+
+// Off macOS, Mod is Ctrl, and Ctrl+letter belongs to the shell (Ctrl+T, Ctrl+G, Ctrl+K all
+// mean something in readline/PSReadLine), so app shortcuts add Shift, as in VS Code and
+// Windows Terminal. Ctrl+S, Ctrl+, and Ctrl+Backspace are safe as-is.
+const OTHER_KEYBINDINGS: KeybindingsMap = {
+  ...MAC_KEYBINDINGS,
+  newTab: 'Mod+Shift+T',
+  toggleGitHub: 'Mod+Shift+G',
+  clearTerminal: 'Mod+Shift+K',
+};
+
+export const DEFAULT_KEYBINDINGS: KeybindingsMap = IS_MAC ? MAC_KEYBINDINGS : OTHER_KEYBINDINGS;
+
+// Saved settings hold the whole map, so bindings saved before the Ctrl+Shift defaults existed
+// would keep the old Ctrl+letter ones. Treat an unchanged old default as "use the default".
+export function resolveKeybindings(saved?: Partial<KeybindingsMap>): KeybindingsMap {
+  const result = { ...DEFAULT_KEYBINDINGS };
+  if (!saved) return result;
+  for (const action of Object.keys(result) as KeyAction[]) {
+    const value = saved[action];
+    if (!value) continue;
+    if (!IS_MAC && value === MAC_KEYBINDINGS[action]) continue;
+    result[action] = value;
+  }
+  return result;
+}
+
+// Actions handled at the window level; terminals must not also send these keys to the shell.
+export const APP_ACTIONS: KeyAction[] = [
+  'newFolderLaunch',
+  'newTab',
+  'toggleGitHub',
+  'toggleSkills',
+  'toggleSettings',
+];
 
 export interface KeyActionMeta {
   action: KeyAction;
@@ -63,13 +101,17 @@ export function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
   const keyPart = parts[parts.length - 1];
   const mods = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
 
-  const wantMod = mods.has('mod') || mods.has('meta') || mods.has('cmd');
+  const wantMod = mods.has('mod');
+  const wantMeta = mods.has('meta') || mods.has('cmd');
   const wantCtrl = mods.has('ctrl') || mods.has('control');
   const wantAlt = mods.has('alt') || mods.has('option');
   const wantShift = mods.has('shift');
 
-  if (e.metaKey !== wantMod) return false;
-  if (e.ctrlKey !== wantCtrl) return false;
+  const wantMetaKey = wantMeta || (IS_MAC && wantMod);
+  const wantCtrlKey = wantCtrl || (!IS_MAC && wantMod);
+
+  if (e.metaKey !== wantMetaKey) return false;
+  if (e.ctrlKey !== wantCtrlKey) return false;
   if (e.altKey !== wantAlt) return false;
   if (e.shiftKey !== wantShift) return false;
 
@@ -89,8 +131,13 @@ export function eventToShortcut(e: KeyboardEvent): string | null {
   if (!hasCommandMod && (!e.shiftKey || isCharacterKey)) return null;
 
   const parts: string[] = [];
-  if (e.metaKey) parts.push('Mod');
-  if (e.ctrlKey) parts.push('Ctrl');
+  if (IS_MAC) {
+    if (e.metaKey) parts.push('Mod');
+    if (e.ctrlKey) parts.push('Ctrl');
+  } else {
+    if (e.ctrlKey) parts.push('Mod');
+    if (e.metaKey) parts.push('Meta');
+  }
   if (e.altKey) parts.push('Alt');
   if (e.shiftKey) parts.push('Shift');
 
@@ -98,8 +145,25 @@ export function eventToShortcut(e: KeyboardEvent): string | null {
   return parts.join('+');
 }
 
+const OTHER_KEY_LABELS: Record<string, string> = {
+  Mod: 'Ctrl',
+  Meta: 'Win',
+  Plus: '+',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+};
+
 export function formatShortcut(shortcut: string): string {
   if (!shortcut) return 'Unset';
+  if (!IS_MAC) {
+    // Windows/Linux convention: words joined with '+', e.g. Ctrl+Shift+T.
+    return shortcut
+      .split('+')
+      .map((part) => OTHER_KEY_LABELS[part] ?? part)
+      .join('+');
+  }
   return shortcut
     .split('+')
     .map((part) => {
