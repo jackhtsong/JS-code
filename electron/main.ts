@@ -374,7 +374,7 @@ function registerIpc(): void {
   );
 
   // Passive CLI Usage Stats
-  ipcMain.handle('usage:get', async () => getAllCliUsage());
+  ipcMain.handle('usage:get', async (_event, force?: boolean) => getAllCliUsage(Boolean(force)));
 
   // Universal Skills (~/.j-code/skills)
   ensureJCodeSkillsDir().catch((err) => console.error('Failed to init skills dir:', err));

@@ -68,21 +68,32 @@ const UsageRing: React.FC<{
 export const UsageBar: React.FC = () => {
   const [usage, setUsage] = useState<UsagePayload | null>(null);
   const inFlightRef = useRef(false);
+  const pendingForceRef = useRef(false);
 
-  const refresh = useCallback(async () => {
-    if (inFlightRef.current) return;
+  const refresh = useCallback(async (force = false) => {
+    if (inFlightRef.current) {
+      if (force) pendingForceRef.current = true;
+      return;
+    }
     inFlightRef.current = true;
+    let shouldForce = force;
     try {
-      const res = await window.jcode.getCliUsage();
-      setUsage(res);
+      while (true) {
+        const res = await window.jcode.getCliUsage(shouldForce);
+        setUsage(res);
+        if (!pendingForceRef.current) break;
+        pendingForceRef.current = false;
+        shouldForce = true;
+      }
     } finally {
+      pendingForceRef.current = false;
       inFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
     refresh();
-    const timer = setInterval(refresh, 15000);
+    const timer = setInterval(() => refresh(), 15000);
     const onFocus = () => refresh();
     window.addEventListener('focus', onFocus);
     return () => {
@@ -94,7 +105,12 @@ export const UsageBar: React.FC = () => {
   if (!usage) return null;
 
   return (
-    <footer className="usage-bar" onClick={refresh} title="Click to refresh usage stats">
+    <footer
+      className="usage-bar"
+      onMouseEnter={() => refresh(true)}
+      onClick={() => refresh(true)}
+      title="Hover or click to refresh usage stats"
+    >
       {usage.items.map((item) => {
         const preset = CLI_PRESETS[item.kind];
         const strokeColor = RING_STROKE_COLORS[item.kind];

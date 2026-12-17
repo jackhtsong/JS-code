@@ -44,7 +44,7 @@ const api = {
     ipcRenderer.invoke('git:changes', cwd),
   getGitFileDiff: (opts: { repoRoot: string; relPath: string; status: string }): Promise<unknown> =>
     ipcRenderer.invoke('git:fileDiff', opts),
-  getCliUsage: (): Promise<unknown> => ipcRenderer.invoke('usage:get'),
+  getCliUsage: (force?: boolean): Promise<unknown> => ipcRenderer.invoke('usage:get', force),
   listSkills: (): Promise<unknown> => ipcRenderer.invoke('skills:list'),
   createSkill: (opts: { name: string; description: string }): Promise<unknown> =>
     ipcRenderer.invoke('skills:create', opts),

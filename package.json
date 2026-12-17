@@ -10,7 +10,9 @@
     "build": "vite build && tsc -p tsconfig.electron.json",
     "start": "npm run build && electron .",
     "rebuild": "electron-rebuild -f -w node-pty",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:mac:beta": "npm run build && electron-builder --mac -c.extraMetadata.version=0.1.0-beta.1"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
@@ -42,8 +44,34 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "electron": "^35.0.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "com.jcode.app",
+    "productName": "J-Code",
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/node-pty/**"
+    ],
+    "npmRebuild": true,
+    "directories": {
+      "output": "builds/${version}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "src/assets/logos/icon.png"
+    }
   }
 }

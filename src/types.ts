@@ -235,7 +235,7 @@ export interface JCodeApi {
     relPath: string;
     status: string;
   }) => Promise<GitFileDiffPayload>;
-  getCliUsage: () => Promise<UsagePayload>;
+  getCliUsage: (force?: boolean) => Promise<UsagePayload>;
   listSkills: () => Promise<SkillsPayload>;
   createSkill: (opts: { name: string; description: string }) => Promise<{
     payload: SkillsPayload;

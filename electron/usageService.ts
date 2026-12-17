@@ -247,8 +247,8 @@ async function readClaudeAccessToken(): Promise<string | null> {
   }
 }
 
-async function fetchClaudeLiveUsage(now: number): Promise<ClaudeLiveUsage | null> {
-  if (claudeLiveCache && now - claudeLiveCache.at < CLAUDE_LIVE_TTL_MS) return claudeLiveCache.value;
+async function fetchClaudeLiveUsage(now: number, force = false): Promise<ClaudeLiveUsage | null> {
+  if (!force && claudeLiveCache && now - claudeLiveCache.at < CLAUDE_LIVE_TTL_MS) return claudeLiveCache.value;
 
   let value: ClaudeLiveUsage | null = null;
   try {
@@ -293,8 +293,8 @@ function formatReset(iso: string | null): string {
   return `, resets ${new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
 }
 
-async function getClaudeUsage(now: number): Promise<CliUsageSummary> {
-  const live = await fetchClaudeLiveUsage(now);
+async function getClaudeUsage(now: number, force = false): Promise<CliUsageSummary> {
+  const live = await fetchClaudeLiveUsage(now, force);
   if (live) {
     return {
       kind: 'claude',
@@ -560,11 +560,11 @@ async function getAgyUsage(now: number): Promise<CliUsageSummary> {
   };
 }
 
-export async function getAllCliUsage(): Promise<UsagePayload> {
+export async function getAllCliUsage(force = false): Promise<UsagePayload> {
   const now = Date.now();
   const [agy, claude, codex] = await Promise.all([
     getAgyUsage(now),
-    getClaudeUsage(now),
+    getClaudeUsage(now, force),
     getCodexUsage(now),
   ]);
   return {
