@@ -984,27 +984,29 @@ export const App: React.FC = () => {
             >
               New Folder + Launch
             </button>
-            <button
-              className={`text-btn${rightPanel === 'skills' ? ' active' : ''}`}
-              onClick={() => setRightPanel((prev) => (prev === 'skills' ? null : 'skills'))}
-              title="Universal j-code skills (~/.j-code/skills)"
-            >
-              Skills
-            </button>
-            <button
-              className={`text-btn${rightPanel === 'github' ? ' active' : ''}`}
-              onClick={() => setRightPanel((prev) => (prev === 'github' ? null : 'github'))}
-              title={`Toggle GitHub panel (${formatShortcut(keybindings.toggleGitHub)})`}
-            >
-              GitHub
-            </button>
-            <button
-              className={`text-btn${rightPanel === 'settings' ? ' active' : ''}`}
-              onClick={() => setRightPanel((prev) => (prev === 'settings' ? null : 'settings'))}
-              title={`Customize keybindings (${formatShortcut(keybindings.toggleSettings)})`}
-            >
-              Settings
-            </button>
+            <div className="panel-switcher" role="group" aria-label="Side panels">
+              <button
+                className={`text-btn${rightPanel === 'skills' ? ' active' : ''}`}
+                onClick={() => setRightPanel((prev) => (prev === 'skills' ? null : 'skills'))}
+                title="Universal j-code skills (~/.j-code/skills)"
+              >
+                Skills
+              </button>
+              <button
+                className={`text-btn${rightPanel === 'github' ? ' active' : ''}`}
+                onClick={() => setRightPanel((prev) => (prev === 'github' ? null : 'github'))}
+                title={`Toggle GitHub panel (${formatShortcut(keybindings.toggleGitHub)})`}
+              >
+                GitHub
+              </button>
+              <button
+                className={`text-btn${rightPanel === 'settings' ? ' active' : ''}`}
+                onClick={() => setRightPanel((prev) => (prev === 'settings' ? null : 'settings'))}
+                title={`Customize keybindings (${formatShortcut(keybindings.toggleSettings)})`}
+              >
+                Settings
+              </button>
+            </div>
           </div>
         </header>
 

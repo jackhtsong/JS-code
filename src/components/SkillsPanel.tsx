@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, FolderOpen, Plus, Trash2, ExternalLink, X } from 'lucide-react';
+import { RefreshCw, FolderOpen, Plus, Trash2, ExternalLink } from 'lucide-react';
+import { PanelCloseButton } from './PanelCloseButton';
 import { CLI_PRESETS, LinkStatus, SkillsPayload, SkillTarget } from '../types';
 import { CliIcon } from './CliIcons';
 
@@ -119,9 +120,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
             <button className="icon-btn" onClick={load} title="Refresh skills">
               <RefreshCw size={13} className={loading ? 'spin' : undefined} />
             </button>
-            <button className="icon-btn" onClick={onClose} title="Close Skills panel">
-              <X size={14} />
-            </button>
+            <PanelCloseButton onClose={onClose} title="Close Skills panel" />
           </div>
         </div>
 

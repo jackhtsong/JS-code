@@ -10,8 +10,8 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  X,
 } from 'lucide-react';
+import { PanelCloseButton } from './PanelCloseButton';
 import { GhRepoPayload } from '../types';
 
 type GhTab = 'prs' | 'issues' | 'ci';
@@ -204,9 +204,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             <button className="icon-btn" onClick={load} title="Refresh GitHub data">
               <RefreshCw size={13} className={loading ? 'spin' : undefined} />
             </button>
-            <button className="icon-btn" onClick={onClose} title="Close GitHub panel">
-              <X size={14} />
-            </button>
+            <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
           </div>
         </div>
 

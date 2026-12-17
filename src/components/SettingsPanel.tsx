@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
+import { PanelCloseButton } from './PanelCloseButton';
 import {
   DEFAULT_KEYBINDINGS,
   KEY_ACTIONS,
@@ -66,9 +67,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             >
               <RotateCcw size={13} />
             </button>
-            <button className="icon-btn" onClick={onClose} title="Close Settings">
-              <X size={14} />
-            </button>
+            <PanelCloseButton onClose={onClose} title="Close Settings" />
           </div>
         </div>
         <div className="skills-subbar">

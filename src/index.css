@@ -1,4 +1,6 @@
 :root {
+  /* Dark-only UI: native controls (select popups, checkboxes) render dark too. */
+  color-scheme: dark;
   --bg-canvas: rgba(16, 16, 16, 0.42);
   --bg-sidebar: rgba(18, 18, 18, 0.46);
   --bg-pane: rgba(13, 13, 13, 0.76);
@@ -16,12 +18,21 @@
   /* Keep in sync with MONO_FONT_STACK in src/fonts.ts */
   --font-mono: 'SF Mono', Menlo, 'Cascadia Mono', 'Cascadia Code', Consolas, 'JetBrains Mono', Monaco,
     monospace;
+  /* Sidebar, workspace and right panel share one even fade. It spans so few dark shades
+     that it would show as bands, so a barely visible grain breaks up the steps. */
+  --panel-gradient: linear-gradient(180deg, rgba(14, 14, 14, 0.26) 0%, rgba(0, 0, 0, 0.58) 100%);
+  --panel-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='192'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .06 0 0 0 -.02'/%3E%3C/filter%3E%3Crect width='192' height='192' filter='url(%23n)'/%3E%3C/svg%3E");
   --pane-pad-y: 10px;
   --pane-pad-x: 12px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Buttons default to Arial, which sits at a different height than the UI font. */
+button {
+  font-family: inherit;
 }
 
 html,
@@ -74,12 +85,7 @@ body {
 .sidebar {
   display: flex;
   flex-direction: column;
-  background: linear-gradient(
-    180deg,
-    rgba(18, 18, 18, 0.26) 0%,
-    rgba(10, 10, 10, 0.42) 55%,
-    rgba(0, 0, 0, 0.58) 100%
-  );
+  background: var(--panel-grain), var(--panel-gradient);
   backdrop-filter: blur(44px) saturate(110%);
   -webkit-backdrop-filter: blur(44px) saturate(110%);
   border-right: none;
@@ -475,12 +481,7 @@ body {
 }
 
 .workspace-main.has-panes {
-  background: linear-gradient(
-    180deg,
-    rgba(18, 18, 18, 0.26) 0%,
-    rgba(10, 10, 10, 0.42) 55%,
-    rgba(0, 0, 0, 0.58) 100%
-  );
+  background: var(--panel-grain), var(--panel-gradient);
   backdrop-filter: blur(44px) saturate(110%);
   -webkit-backdrop-filter: blur(44px) saturate(110%);
 }
@@ -546,6 +547,11 @@ body {
   cursor: pointer;
   flex-shrink: 0;
   transition: color 0.1s, background 0.1s;
+}
+
+/* The close button has its own inner space; trim the pill so both ends look even. */
+.workspace-tab:has(.workspace-tab-close) {
+  padding-right: 6px;
 }
 
 .workspace-tab:hover {
@@ -1210,12 +1216,7 @@ body {
   display: flex;
   flex-direction: column;
   position: relative;
-  background: linear-gradient(
-    180deg,
-    rgba(18, 18, 18, 0.26) 0%,
-    rgba(10, 10, 10, 0.42) 55%,
-    rgba(0, 0, 0, 0.58) 100%
-  );
+  background: var(--panel-grain), var(--panel-gradient);
   backdrop-filter: blur(44px) saturate(110%);
   -webkit-backdrop-filter: blur(44px) saturate(110%);
   border-left: none;
@@ -1282,9 +1283,10 @@ body {
 
 .gh-dir-select {
   width: 100%;
-  height: 28px;
-  padding: 0 4px;
-  border-radius: 3px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  text-overflow: ellipsis;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -1297,6 +1299,15 @@ body {
 .gh-dir-select:hover,
 .gh-dir-select:focus {
   background: var(--bg-hover);
+}
+
+/* The open list is drawn by the OS (white on Windows); give options solid dark colours
+   instead of inheriting the translucent/white text of the closed control. */
+.gh-dir-select option {
+  background: #1c1c1f;
+  color: #e4e4e7;
+  font-family: var(--font-ui);
+  font-size: 13px;
 }
 
 .gh-tabs {
@@ -1860,6 +1871,29 @@ body {
   font-size: 13px;
 }
 
+/* Segoe UI's capitals sit 1px below the middle of their line box. Lift the text in
+   pills to the optical centre. */
+:root.platform-win32 .text-btn {
+  padding-bottom: 2px;
+}
+
+/* 12.5px text is only half a pixel low. */
+:root.platform-win32 :is(.gh-tab-btn, .primary-btn, .secondary-btn) {
+  padding-bottom: 1px;
+}
+
+:root.platform-win32 :is(.workspace-tab-title, .tree-row .tree-name) {
+  padding-bottom: 2px;
+}
+
+:root.platform-win32 .gh-label-pill {
+  padding-bottom: 2px;
+}
+
+:root.platform-win32 .kbd-hint {
+  padding-top: 2px;
+}
+
 /* Without acrylic (Windows 10, Linux) nothing shows through the window, so make
    the layers opaque rather than letting them sit washed out on a flat colour. */
 :root.backdrop-solid body {
@@ -1869,7 +1903,7 @@ body {
 :root.backdrop-solid .sidebar,
 :root.backdrop-solid .gh-panel,
 :root.backdrop-solid .workspace-main.has-panes {
-  background: linear-gradient(180deg, #1a1a1a 0%, #141414 55%, #0e0e0e 100%);
+  background: var(--panel-grain), linear-gradient(180deg, #1a1a1a 0%, #0e0e0e 100%);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -1879,8 +1913,198 @@ body {
   -webkit-backdrop-filter: none;
 }
 
-/* Windows dark acrylic is noticeably lighter than macOS dark vibrancy; a heavier
-   base tint brings it close while keeping some of the desktop showing through. */
+/* ---------------------------------------------------------------------------
+   Liquid glass (Windows 11 acrylic only)
+   Acrylic supplies the frosted desktop under a dark canvas. The sidebar and
+   right panel stay full-height; terminal panes are the floating glass
+   surfaces, with a faint sheen and specular rims that catch light at the
+   top-left and bottom-right. Overlays (menus, dialogs) also refract the app
+   behind them through the lens in index.html (#lg-refract).
+   --------------------------------------------------------------------------- */
+
+:root.backdrop-acrylic {
+  --glass-rim: linear-gradient(
+    140deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.08) 20%,
+    rgba(255, 255, 255, 0.02) 50%,
+    rgba(255, 255, 255, 0.06) 80%,
+    rgba(255, 255, 255, 0.2) 100%
+  );
+  --glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.01) 38%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --glass-drop: 0 12px 32px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Windows dark acrylic is much lighter than macOS dark vibrancy; a heavy canvas
+   tint keeps the window dark with only a hint of the desktop showing through. */
 :root.backdrop-acrylic body {
-  background: rgba(14, 14, 14, 0.72);
+  background: rgba(6, 6, 7, 0.8);
+}
+
+/* Terminal / editor panes: dark tinted glass */
+:root.backdrop-acrylic .terminal-pane {
+  background: var(--glass-sheen), rgba(8, 8, 10, 0.72);
+  border-radius: 14px;
+  box-shadow: var(--glass-drop);
+}
+
+:root.backdrop-acrylic .terminal-pane.focused {
+  background: var(--glass-sheen), rgba(11, 11, 13, 0.8);
+}
+
+:root.backdrop-acrylic .terminal-pane::after {
+  background: var(--glass-rim);
+  opacity: 0.5;
+}
+
+:root.backdrop-acrylic .terminal-pane.focused::after {
+  opacity: 1;
+}
+
+:root.backdrop-acrylic .pane-header {
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+:root.backdrop-acrylic .terminal-pane.focused .pane-header {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+/* With no panes open, the empty workspace is one glass pane, so the middle
+   area keeps the same frosted surface as when terminals fill it. */
+:root.backdrop-acrylic .workspace-empty {
+  position: relative;
+  background: var(--glass-sheen), rgba(8, 8, 10, 0.72);
+  border-radius: 14px;
+  box-shadow: var(--glass-drop);
+}
+
+:root.backdrop-acrylic .workspace-empty::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim);
+  opacity: 0.5;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Pill highlights: every filled, selected or hovered pill gets the active tab's
+   outline (a lit top edge and a faint ring). */
+:root.backdrop-acrylic
+  :is(
+    .workspace-tab.active,
+    .workspace-tab.drag-over,
+    .workspace-tab:hover,
+    .workspace-tab-close:hover,
+    .workspace-tab-add.drag-over,
+    .workspace-tab-add:hover,
+    .new-tab-wrapper:hover,
+    .text-btn.active,
+    .text-btn:hover,
+    .icon-btn.active,
+    .icon-btn:hover,
+    .cli-mini-btn:hover,
+    .gh-tab-btn.active,
+    .gh-tab-btn:hover,
+    .gh-dir-select:hover,
+    .gh-dir-select:focus,
+    .gh-label-pill,
+    .tree-row.cli-locked,
+    .tree-row:hover,
+    .context-menu-item:hover,
+    .tray-chip,
+    .secondary-btn,
+    .skill-target-btn,
+    .keybind-btn,
+    .cli-choice-btn,
+    .kbd-hint
+  ) {
+  box-shadow: var(--glass-highlight);
+}
+
+/* An open agent folder and its nested block are one shape: no line at the seam. */
+:root.backdrop-acrylic .tree-row.cli-locked.scope-open {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 1px 0 0 rgba(255, 255, 255, 0.04),
+    inset -1px 0 0 rgba(255, 255, 255, 0.04);
+}
+
+:root.backdrop-acrylic .cli-scope-group {
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.04),
+    inset -1px 0 0 rgba(255, 255, 255, 0.04),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Overlays: dark glass that refracts the app behind it. The first backdrop-filter
+   is the fallback if the SVG lens is not supported. */
+:root.backdrop-acrylic .modal-card,
+:root.backdrop-acrylic .context-menu {
+  background: var(--glass-sheen), rgba(18, 18, 21, 0.74);
+  backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: url(#lg-refract) blur(8px) saturate(160%);
+  box-shadow: var(--glass-drop);
+}
+
+:root.backdrop-acrylic :is(.modal-card, .context-menu)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+:root.backdrop-acrylic .modal-card {
+  position: relative;
+  border-radius: 18px;
+}
+
+:root.backdrop-acrylic .context-menu {
+  border-radius: 14px;
+}
+
+/* Side-panel switcher (Skills / GitHub / Settings): a grouping wrapper only; the
+   buttons lay out in the top bar as if it were not there. */
+.panel-switcher {
+  display: contents;
+}
+
+/* A thin divider marks where the app's controls end and the window buttons begin. */
+:root:not(.platform-darwin) .workspace-topbar,
+:root:not(.platform-darwin) .gh-header-top {
+  position: relative;
+}
+
+:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar::after,
+:root:not(.platform-darwin) .gh-panel .gh-header-top::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: var(--caption-buttons-width);
+  width: 1px;
+  height: 16px;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
 }
