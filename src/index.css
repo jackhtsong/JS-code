@@ -543,9 +543,6 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-}
-
-.workspace-main.has-panes {
   background: var(--panel-grain), var(--panel-gradient);
   backdrop-filter: blur(44px) saturate(110%);
   -webkit-backdrop-filter: blur(44px) saturate(110%);
@@ -2002,7 +1999,7 @@ body {
 
 :root.backdrop-solid .sidebar,
 :root.backdrop-solid .gh-panel,
-:root.backdrop-solid .workspace-main.has-panes {
+:root.backdrop-solid .workspace-main {
   background: var(--panel-grain), linear-gradient(180deg, #1a1a1a 0%, #0e0e0e 100%);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
