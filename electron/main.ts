@@ -443,6 +443,18 @@ function registerIpc(): void {
     return clipboard.readText();
   });
 
+  // Save a clipboard image (e.g. a screenshot) to a temp PNG so agent CLIs can attach it by path.
+  ipcMain.handle('clipboard:saveImage', async (): Promise<string | null> => {
+    const image = clipboard.readImage();
+    if (image.isEmpty()) return null;
+    const dir = path.join(os.tmpdir(), 'j-code-images');
+    await fs.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filePath = path.join(dir, `paste-${stamp}.png`);
+    await fs.writeFile(filePath, image.toPNG());
+    return filePath;
+  });
+
   // PTY
   ipcMain.handle(
     'pty:create',

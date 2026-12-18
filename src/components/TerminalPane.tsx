@@ -7,7 +7,7 @@ import { CLI_PRESETS, TerminalSession } from '../types';
 import { CliIcon } from './CliIcons';
 import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../keybindings';
 import { MONO_FONT_STACK } from '../fonts';
-import { formatShortPath } from '../paths';
+import { dirname, formatShortPath, trimTrailingSep } from '../paths';
 
 interface TerminalPaneProps {
   session: TerminalSession;
@@ -24,11 +24,49 @@ interface TerminalPaneProps {
   onToggleMaximize: (id: string) => void;
   onMinimize: (id: string) => void;
   onRestart: (id: string) => void;
+  onDismissContextBanner: (id: string) => void;
   onClose: (id: string) => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
 }
 
+function parentDirOf(filePath: string): string {
+  return dirname(filePath);
+}
+
+function normalizePath(p: string): string {
+  return trimTrailingSep(p) || p;
+}
+
+function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+// Escape a path the way Terminal.app/iTerm do on file drop, which agent CLIs recognize as attachments.
+function escapeDroppedPath(p: string): string {
+  return p.replace(/([\s'"\\$`!&*()[\]{};<>?|#~])/g, '\\$1');
+}
+
+function buildLaunchCommand(session: TerminalSession): string {
+  const base = session.command.trim();
+  if (!base) return '';
+  if (session.cliKind !== 'agy' && session.cliKind !== 'claude' && session.cliKind !== 'codex') {
+    return base;
+  }
+  const normCwd = normalizePath(session.cwd);
+  const seen = new Set<string>([normCwd]);
+  const extraDirs: string[] = [];
+  for (const item of session.permittedPaths) {
+    const dir = normalizePath(item.isDirectory ? item.path : parentDirOf(item.path));
+    if (!seen.has(dir)) {
+      seen.add(dir);
+      extraDirs.push(dir);
+    }
+  }
+  if (extraDirs.length === 0) return base;
+  const flags = extraDirs.map((d) => `--add-dir ${shellQuote(d)}`).join(' ');
+  return `${base} ${flags}`;
+}
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   session,
   homeDir,
@@ -44,6 +82,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onToggleMaximize,
   onMinimize,
   onRestart,
+  onDismissContextBanner,
   onClose,
   onDragStartPane,
   onDragEndPane,
@@ -59,6 +98,37 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }, [keybindings]);
   const [draftLabel, setDraftLabel] = useState(session.label);
   const [copied, setCopied] = useState(false);
+  const [fileDragActive, setFileDragActive] = useState(false);
+
+  const isFileDrag = (e: React.DragEvent) =>
+    e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes('text/jcode-pane');
+
+  const handleFileDragOver = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!fileDragActive) setFileDragActive(true);
+  };
+
+  const handleFileDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setFileDragActive(false);
+    }
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setFileDragActive(false);
+    const paths = Array.from(e.dataTransfer.files)
+      .map((file) => window.jcode.getPathForFile(file))
+      .filter(Boolean);
+    if (paths.length === 0 || !termRef.current) return;
+    termRef.current.paste(`${paths.map(escapeDroppedPath).join(' ')} `);
+    onFocus(session.id);
+    termRef.current.focus();
+  };
 
   const preset = CLI_PRESETS[session.cliKind];
   const badgeText =
@@ -183,9 +253,16 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'v') {
         e.preventDefault();
         e.stopPropagation();
-        window.jcode.readFromClipboard().then((text) => {
-          if (text) term.paste(text);
-        });
+        void (async () => {
+          const text = await window.jcode.readFromClipboard();
+          if (text) {
+            term.paste(text);
+            return;
+          }
+          // No text: if the clipboard holds an image (e.g. a screenshot), paste its saved path.
+          const imagePath = await window.jcode.saveClipboardImage();
+          if (imagePath) term.paste(`${escapeDroppedPath(imagePath)} `);
+        })();
         return false;
       }
 
@@ -302,7 +379,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       .createPty({
         id: session.id,
         cwd: session.cwd,
-        command: session.command,
+        command: buildLaunchCommand(session),
         cols,
         rows,
       })
@@ -343,9 +420,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setEditing(false);
   };
 
+  const primaryPath = session.permittedPaths[0]?.path || session.cwd;
+
   const handleCopyPath = (e: React.MouseEvent) => {
     e.stopPropagation();
-    window.jcode.copyToClipboard(session.cwd);
+    window.jcode.copyToClipboard(primaryPath);
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
@@ -432,7 +511,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           <span
             className="pane-cwd"
             onClick={handleCopyPath}
-            title={`${session.cwd} — click to copy`}
+            title={`${primaryPath} — click to copy`}
           >
             {copied ? (
               <span
@@ -446,9 +525,20 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 <Check size={11} /> copied
               </span>
             ) : (
-              formatShortPath(session.cwd, homeDir)
+              formatShortPath(primaryPath, homeDir)
             )}
           </span>
+          {session.permittedPaths.length > 1 && (
+            <span
+              className="pane-context-badge"
+              style={{ color: preset.accent }}
+              title={`Permitted context (${session.permittedPaths.length}):\n${session.permittedPaths
+                .map((item) => formatShortPath(item.path, homeDir))
+                .join('\n')}`}
+            >
+              +{session.permittedPaths.length - 1}
+            </span>
+          )}
         </div>
 
         <div className="pane-actions">
@@ -495,14 +585,50 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
       </div>
 
+      {session.contextNeedsRestart && session.status === 'running' && (
+        <div
+          className="pane-context-bar"
+          style={{ ['--cli-accent' as string]: preset.accent }}
+        >
+          <span>Permitted context updated — restart to apply</span>
+          <div className="pane-exit-actions">
+            <button
+              className="primary-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRestart(session.id);
+              }}
+            >
+              <RotateCw size={11} /> Restart
+            </button>
+            <button
+              className="icon-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismissContextBanner(session.id);
+              }}
+              title="Dismiss"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div
         className="pane-body"
         onClick={() => {
           onFocus(session.id);
           termRef.current?.focus();
         }}
+        onDragOver={handleFileDragOver}
+        onDragLeave={handleFileDragLeave}
+        onDrop={handleFileDrop}
       >
         <div className="xterm-mount" ref={mountRef} />
+        {fileDragActive && (
+          <div className="pane-file-drop-overlay">Drop to insert file path</div>
+        )}
       </div>
 
       {session.status === 'exited' && (

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { FolderPlus, Plus, X } from 'lucide-react';
+import { Ellipsis, FolderPlus, Plus, X } from 'lucide-react';
 import {
+  ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
   DiffSession,
@@ -34,6 +35,21 @@ import { basename, dirname, trimTrailingSep } from './paths';
 
 const MAX_VISIBLE_PANES = 4;
 
+function pathBasename(p: string): string {
+  return basename(p);
+}
+
+function parentDirOf(filePath: string): string {
+  return dirname(filePath);
+}
+
+function normalizePath(p: string): string {
+  return trimTrailingSep(p) || p;
+}
+
+function supportsAddDirCli(cliKind: CliKind): boolean {
+  return cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex';
+}
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -77,6 +93,7 @@ export const App: React.FC = () => {
   const [customCmdModal, setCustomCmdModal] = useState<{
     open: boolean;
     targetDir: string;
+    targetFile?: string;
     newTab?: boolean;
   }>({
     open: false,
@@ -222,19 +239,26 @@ export const App: React.FC = () => {
       cliKind: CliKind,
       customCommand?: string,
       customLabel?: string,
-      targetTabId?: string
+      targetTabId?: string,
+      initialFile?: string
     ) => {
       const destTabId = targetTabId || activeTabId;
       const command =
         cliKind === 'custom' ? (customCommand ?? '').trim() : CLI_PRESETS[cliKind].command;
+      const normFile = initialFile ? normalizePath(initialFile) : null;
+      const normCwd = normFile ? normalizePath(parentDirOf(normFile)) : normalizePath(cwd);
       const newSession: TerminalSession = {
         kind: 'terminal',
         id: makeId('term'),
         tabId: destTabId,
-        label: customLabel?.trim() || basename(cwd),
-        cwd,
+        label: customLabel?.trim() || pathBasename(normFile || normCwd),
+        cwd: normCwd,
         cliKind,
         command,
+        permittedPaths: normFile
+          ? [{ path: normFile, isDirectory: false }]
+          : [{ path: normCwd, isDirectory: true }],
+        contextNeedsRestart: false,
         status: 'running',
         minimized: false,
         createdAt: Date.now(),
@@ -276,13 +300,14 @@ export const App: React.FC = () => {
 
   const openFileEditor = useCallback(
     (filePath: string) => {
-      setMaximizedId(null);
-      setPanes((prev) => {
-        const existing = prev.find((p) => p.kind === 'editor' && p.filePath === filePath);
-        if (existing) {
-          setActiveTabId(existing.tabId);
-          setFocusedId(existing.id);
-          if (!existing.minimized) return prev;
+      const current = panesRef.current;
+      const existing = current.find((p) => p.kind === 'editor' && p.filePath === filePath);
+      if (existing) {
+        setMaximizedId(null);
+        setActiveTabId(existing.tabId);
+        setFocusedId(existing.id);
+        if (!existing.minimized) return;
+        setPanes((prev) => {
           const visibleInTab = prev.filter((p) => p.tabId === existing.tabId && !p.minimized);
           let next = prev;
           if (visibleInTab.length >= MAX_VISIBLE_PANES) {
@@ -290,9 +315,29 @@ export const App: React.FC = () => {
             next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
           }
           return next.map((p) => (p.id === existing.id ? { ...p, minimized: false } : p));
+        });
+        return;
+      }
+
+      const editorsInTab = current.filter(
+        (p): p is EditorSession => p.kind === 'editor' && p.tabId === activeTabId
+      );
+      const targetEditor =
+        editorsInTab.find((p) => p.id === focusedId && !p.minimized) ||
+        editorsInTab.find((p) => !p.minimized) ||
+        editorsInTab[0];
+
+      if (targetEditor) {
+        if (
+          targetEditor.dirty &&
+          !window.confirm(
+            `"${targetEditor.label}" has unsaved changes. Open "${pathBasename(filePath)}" and discard them?`
+          )
+        ) {
+          return;
         }
 
-        const newEditor: EditorSession = {
+        const nextEditor: EditorSession = {
           kind: 'editor',
           id: makeId('edit'),
           tabId: activeTabId,
@@ -302,8 +347,37 @@ export const App: React.FC = () => {
           minimized: false,
           createdAt: Date.now(),
         };
-        setFocusedId(newEditor.id);
 
+        setMaximizedId((prev) => (prev === targetEditor.id ? nextEditor.id : null));
+        setFocusedId(nextEditor.id);
+        setPanes((prev) => {
+          let next = prev;
+          if (targetEditor.minimized) {
+            const visibleInTab = prev.filter((p) => p.tabId === activeTabId && !p.minimized);
+            if (visibleInTab.length >= MAX_VISIBLE_PANES) {
+              const toMinimize = visibleInTab[visibleInTab.length - 1].id;
+              next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
+            }
+          }
+          return next.map((p) => (p.id === targetEditor.id ? nextEditor : p));
+        });
+        return;
+      }
+
+      const newEditor: EditorSession = {
+        kind: 'editor',
+        id: makeId('edit'),
+        tabId: activeTabId,
+        label: pathBasename(filePath),
+        filePath,
+        dirty: false,
+        minimized: false,
+        createdAt: Date.now(),
+      };
+      setMaximizedId(null);
+      setFocusedId(newEditor.id);
+
+      setPanes((prev) => {
         const visibleInTab = prev.filter((p) => p.tabId === activeTabId && !p.minimized);
         let updated = [...prev];
         if (visibleInTab.length >= MAX_VISIBLE_PANES) {
@@ -313,7 +387,7 @@ export const App: React.FC = () => {
         return [...updated, newEditor];
       });
     },
-    [activeTabId]
+    [activeTabId, focusedId]
   );
 
   const openFileDiff = useCallback(
@@ -396,8 +470,20 @@ export const App: React.FC = () => {
           };
         }
         if (p.kind === 'terminal') {
-          const next = remap(p.cwd);
-          return next === null ? p : { ...p, cwd: next };
+          const nextCwd = remap(p.cwd);
+          let permittedChanged = false;
+          const nextPermitted = p.permittedPaths.map((item) => {
+            const remapped = remap(item.path);
+            if (remapped === null) return item;
+            permittedChanged = true;
+            return { ...item, path: normalizePath(remapped) };
+          });
+          if (nextCwd === null && !permittedChanged) return p;
+          return {
+            ...p,
+            cwd: nextCwd === null ? p.cwd : normalizePath(nextCwd),
+            permittedPaths: nextPermitted,
+          };
         }
         return p;
       })
@@ -406,15 +492,36 @@ export const App: React.FC = () => {
 
   // A trashed file's clean editors are closed; dirty ones stay open so their text isn't lost.
   const handlePathTrashed = useCallback((trashedPath: string) => {
+    const normTrashed = normalizePath(trashedPath);
     setPanes((prev) =>
-      prev.filter(
-        (p) =>
-          !(
-            p.kind === 'editor' &&
-            !p.dirty &&
-            (p.filePath === trashedPath || p.filePath.startsWith(`${trashedPath}/`))
-          )
-      )
+      prev
+        .filter(
+          (p) =>
+            !(
+              p.kind === 'editor' &&
+              !p.dirty &&
+              (p.filePath === trashedPath || p.filePath.startsWith(`${trashedPath}/`))
+            )
+        )
+        .map((p) => {
+          if (p.kind !== 'terminal') return p;
+          const remaining = p.permittedPaths.filter(
+            (item) => item.path !== normTrashed && !item.path.startsWith(`${normTrashed}/`)
+          );
+          if (remaining.length === p.permittedPaths.length || remaining.length === 0) return p;
+          const nextCwd = remaining.some((item) => item.isDirectory && item.path === p.cwd)
+            ? p.cwd
+            : remaining[0].isDirectory
+              ? remaining[0].path
+              : parentDirOf(remaining[0].path);
+          return {
+            ...p,
+            cwd: normalizePath(nextCwd),
+            permittedPaths: remaining,
+            contextNeedsRestart:
+              p.contextNeedsRestart || (p.status === 'running' && supportsAddDirCli(p.cliKind)),
+          };
+        })
     );
   }, []);
 
@@ -458,11 +565,104 @@ export const App: React.FC = () => {
     setPanes((prev) =>
       prev.map((p) =>
         p.kind === 'terminal' && p.id === id
-          ? { ...p, status: 'running', exitCode: undefined, restartCount: p.restartCount + 1 }
+          ? {
+              ...p,
+              status: 'running',
+              exitCode: undefined,
+              contextNeedsRestart: false,
+              restartCount: p.restartCount + 1,
+            }
           : p
       )
     );
     setFocusedId(id);
+  }, []);
+
+  const handleAddContextPath = useCallback(
+    (sessionId: string, targetPath: string, isDirectory: boolean) => {
+      const normPath = normalizePath(targetPath);
+      const target = panesRef.current.find(
+        (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
+      );
+      if (!target) return;
+      if (target.permittedPaths.some((item) => item.path === normPath)) return;
+
+      const targetDir = normalizePath(isDirectory ? normPath : parentDirOf(normPath));
+      const existingDirs = new Set<string>([normalizePath(target.cwd)]);
+      for (const item of target.permittedPaths) {
+        existingDirs.add(normalizePath(item.isDirectory ? item.path : parentDirOf(item.path)));
+      }
+      const isNewDir = !existingDirs.has(targetDir);
+
+      let needsRestart = Boolean(target.contextNeedsRestart);
+      if (target.status === 'running' && isNewDir) {
+        if (target.cliKind === 'claude') {
+          const arg = /\s/.test(targetDir) ? `"${targetDir.replace(/"/g, '\\"')}"` : targetDir;
+          window.jcode.writePty(target.id, `/add-dir ${arg}\r`);
+        } else if (target.cliKind === 'agy' || target.cliKind === 'codex') {
+          needsRestart = true;
+        }
+      }
+
+      setPanes((prev) =>
+        prev.map((p) => {
+          if (p.kind !== 'terminal' || p.id !== sessionId) return p;
+          if (p.permittedPaths.some((item) => item.path === normPath)) return p;
+          return {
+            ...p,
+            permittedPaths: [...p.permittedPaths, { path: normPath, isDirectory }],
+            contextNeedsRestart: needsRestart,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const handleRemoveContextPath = useCallback((sessionId: string, targetPath: string) => {
+    const normPath = normalizePath(targetPath);
+    const target = panesRef.current.find(
+      (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
+    );
+    if (!target) return;
+    if (target.permittedPaths.length <= 1) return;
+    if (!target.permittedPaths.some((item) => item.path === normPath)) return;
+
+    const remaining = target.permittedPaths.filter((item) => item.path !== normPath);
+    if (remaining.length === 0) return;
+
+    const nextCwd =
+      normalizePath(target.cwd) === normPath
+        ? normalizePath(remaining[0].isDirectory ? remaining[0].path : parentDirOf(remaining[0].path))
+        : target.cwd;
+    const needsRestart =
+      Boolean(target.contextNeedsRestart) ||
+      (target.status === 'running' && supportsAddDirCli(target.cliKind));
+
+    setPanes((prev) =>
+      prev.map((p) => {
+        if (p.kind !== 'terminal' || p.id !== sessionId) return p;
+        if (p.permittedPaths.length <= 1) return p;
+        const nextPermitted = p.permittedPaths.filter((item) => item.path !== normPath);
+        if (nextPermitted.length === 0 || nextPermitted.length === p.permittedPaths.length) {
+          return p;
+        }
+        return {
+          ...p,
+          cwd: nextCwd,
+          permittedPaths: nextPermitted,
+          contextNeedsRestart: needsRestart,
+        };
+      })
+    );
+  }, []);
+
+  const handleDismissContextBanner = useCallback((sessionId: string) => {
+    setPanes((prev) =>
+      prev.map((p) =>
+        p.kind === 'terminal' && p.id === sessionId ? { ...p, contextNeedsRestart: false } : p
+      )
+    );
   }, []);
 
   const handleClose = useCallback((id: string) => {
@@ -686,16 +886,31 @@ export const App: React.FC = () => {
 
   const activeGhCwd = ghSelectedDir || ghAvailableDirs[0]?.path || '';
 
-  const activeTerminalScope = useMemo(() => {
+  const activeTerminalScope: ActiveTerminalScope | null = useMemo(() => {
     const focused = activeTabPanes.find((p) => p.id === focusedId);
     if (focused && focused.kind === 'terminal' && !focused.minimized) {
-      return { cwd: focused.cwd, accent: CLI_PRESETS[focused.cliKind].accent };
+      return {
+        sessionId: focused.id,
+        cliKind: focused.cliKind,
+        label: focused.label,
+        cwd: focused.cwd,
+        accent: CLI_PRESETS[focused.cliKind].accent,
+        permittedPaths: focused.permittedPaths,
+      };
     }
     const visibleTerms = activeTabPanes.filter(
       (p): p is TerminalSession => p.kind === 'terminal' && !p.minimized
     );
     if (visibleTerms.length === 1) {
-      return { cwd: visibleTerms[0].cwd, accent: CLI_PRESETS[visibleTerms[0].cliKind].accent };
+      const term = visibleTerms[0];
+      return {
+        sessionId: term.id,
+        cliKind: term.cliKind,
+        label: term.label,
+        cwd: term.cwd,
+        accent: CLI_PRESETS[term.cliKind].accent,
+        permittedPaths: term.permittedPaths,
+      };
     }
     return null;
   }, [activeTabPanes, focusedId]);
@@ -704,8 +919,14 @@ export const App: React.FC = () => {
     const counts: Record<string, number> = {};
     for (const p of panes) {
       if (p.kind === 'terminal') {
-        const key = trimTrailingSep(p.cwd);
-        counts[key] = (counts[key] || 0) + 1;
+        const seen = new Set<string>();
+        for (const item of p.permittedPaths) {
+          const key = normalizePath(item.path);
+          if (!seen.has(key)) {
+            seen.add(key);
+            counts[key] = (counts[key] || 0) + 1;
+          }
+        }
       }
     }
     return counts;
@@ -799,18 +1020,30 @@ export const App: React.FC = () => {
         onPinRoot={handlePinRoot}
         onUnpinRoot={handleUnpinRoot}
         onToggleHidden={handleToggleHidden}
-        onLaunchCli={(cwd, cliKind) => launchTerminal(cwd, cliKind)}
+        onLaunchCli={(targetPath, cliKind, opts) =>
+          opts?.isFile
+            ? launchTerminal(parentDirOf(targetPath), cliKind, undefined, undefined, undefined, targetPath)
+            : launchTerminal(targetPath, cliKind)
+        }
         onOpenFile={openFileEditor}
         onOpenDiff={openFileDiff}
         onPathRenamed={handlePathRenamed}
         onPathTrashed={handlePathTrashed}
-        onOpenCustomCmd={(cwd) => setCustomCmdModal({ open: true, targetDir: cwd })}
+        onAddContextPath={handleAddContextPath}
+        onRemoveContextPath={handleRemoveContextPath}
+        onOpenCustomCmd={(targetPath, opts) =>
+          setCustomCmdModal({
+            open: true,
+            targetDir: opts?.isFile ? parentDirOf(targetPath) : targetPath,
+            targetFile: opts?.isFile ? targetPath : undefined,
+          })
+        }
         onOpenNewFolder={(parentDir) =>
           setNewFolderModal({ open: true, parentDir: parentDir || pinnedRoots[0] || homeDir })
         }
       />
 
-      <main className={`workspace-main${visiblePanes.length > 0 ? ' has-panes' : ''}`}>
+      <main className="workspace-main">
         <header
           className={`workspace-topbar${dragOverTabTarget === '__new__' ? ' drag-over-new' : ''}`}
           onDragOver={(e) => {
@@ -963,7 +1196,7 @@ export const App: React.FC = () => {
                   title="New tab with custom command (pick folder)"
                   onClick={() => launchCliInNewTab('custom')}
                 >
-                  <Plus size={12} />
+                  <Ellipsis size={13} />
                 </button>
               </div>
             </div>
@@ -1136,6 +1369,7 @@ export const App: React.FC = () => {
                 onToggleMaximize={handleToggleMaximize}
                 onMinimize={handleMinimize}
                 onRestart={handleRestart}
+                onDismissContextBanner={handleDismissContextBanner}
                 onClose={handleClose}
                 onDragStartPane={handleDragStartPane}
                 onDragEndPane={handleDragEndPane}
@@ -1183,7 +1417,14 @@ export const App: React.FC = () => {
       <CustomCmdModal
         isOpen={customCmdModal.open}
         targetDir={customCmdModal.targetDir}
-        onClose={() => setCustomCmdModal((prev) => ({ ...prev, open: false, newTab: false }))}
+        onClose={() =>
+          setCustomCmdModal((prev) => ({
+            ...prev,
+            open: false,
+            newTab: false,
+            targetFile: undefined,
+          }))
+        }
         onSubmit={({ cwd, command, label }) => {
           if (customCmdModal.newTab) {
             const newTabId = makeId('tab');
@@ -1192,9 +1433,9 @@ export const App: React.FC = () => {
               { id: newTabId, title: label?.trim() || basename(cwd) },
             ]);
             setActiveTabId(newTabId);
-            launchTerminal(cwd, 'custom', command, label, newTabId);
+            launchTerminal(cwd, 'custom', command, label, newTabId, customCmdModal.targetFile);
           } else {
-            launchTerminal(cwd, 'custom', command, label);
+            launchTerminal(cwd, 'custom', command, label, undefined, customCmdModal.targetFile);
           }
         }}
       />

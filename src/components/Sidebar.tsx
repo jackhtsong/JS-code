@@ -5,6 +5,8 @@ import {
   File,
   FilePlus,
   Plus,
+  Minus,
+  Ellipsis,
   Eye,
   EyeOff,
   RefreshCw,
@@ -14,7 +16,7 @@ import {
   FileDiff,
   Pencil,
 } from 'lucide-react';
-import { CliKind, DirEntry, GitChangedFile } from '../types';
+import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../types';
 import { CliIcon } from './CliIcons';
 import { UsageBar } from './UsageBar';
 import { basename, dirname, trimTrailingSep } from '../paths';
@@ -24,19 +26,21 @@ interface SidebarProps {
   pinnedRoots: string[];
   showHiddenFiles: boolean;
   refreshToken: number;
-  activeTerminalScope: { cwd: string; accent: string } | null;
+  activeTerminalScope: ActiveTerminalScope | null;
   cliCountByDir: Record<string, number>;
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onPinRoot: () => void;
   onUnpinRoot: (rootPath: string) => void;
   onToggleHidden: () => void;
-  onLaunchCli: (cwd: string, cliKind: CliKind, customCommand?: string) => void;
+  onLaunchCli: (targetPath: string, cliKind: CliKind, opts?: { isFile?: boolean }) => void;
   onOpenFile: (filePath: string) => void;
   onOpenDiff: (repoRoot: string, file: GitChangedFile) => void;
   onPathRenamed: (oldPath: string, newPath: string) => void;
   onPathTrashed: (path: string) => void;
-  onOpenCustomCmd: (cwd: string) => void;
+  onAddContextPath: (sessionId: string, path: string, isDirectory: boolean) => void;
+  onRemoveContextPath: (sessionId: string, path: string) => void;
+  onOpenCustomCmd: (targetPath: string, opts?: { isFile?: boolean }) => void;
   onOpenNewFolder: (parentDir: string) => void;
 }
 
@@ -66,6 +70,11 @@ interface FileGitMeta {
   file: GitChangedFile;
 }
 
+
+function normalizePath(p: string): string {
+  if (p === '/') return '/';
+  return p.replace(/\/+$/, '');
+}
 
 function ipcErrorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err || '');
@@ -128,6 +137,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenDiff,
   onPathRenamed,
   onPathTrashed,
+  onAddContextPath,
+  onRemoveContextPath,
   onOpenCustomCmd,
   onOpenNewFolder,
 }) => {
@@ -293,50 +304,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  const renderFolderLaunchers = (dirPath: string) => (
-    <div className="folder-launchers" onClick={(e) => e.stopPropagation()}>
-      <button
-        className="cli-mini-btn agy"
-        title="Launch agy"
-        onClick={() => onLaunchCli(dirPath, 'agy')}
-      >
-        <CliIcon kind="agy" size={14} />
-      </button>
-      <button
-        className="cli-mini-btn claude"
-        title="Launch claude"
-        onClick={() => onLaunchCli(dirPath, 'claude')}
-      >
-        <CliIcon kind="claude" size={14} />
-      </button>
-      <button
-        className="cli-mini-btn codex"
-        title="Launch codex"
-        onClick={() => onLaunchCli(dirPath, 'codex')}
-      >
-        <CliIcon kind="codex" size={14} />
-      </button>
-      <button
-        className="cli-mini-btn shell"
-        title="Open terminal (zsh)"
-        onClick={() => onLaunchCli(dirPath, 'shell')}
-      >
-        <CliIcon kind="shell" size={12} />
-      </button>
-      <button
-        className="cli-mini-btn custom"
-        title="Custom command"
-        onClick={() => onOpenCustomCmd(dirPath)}
-      >
-        <Plus size={12} />
-      </button>
-    </div>
-  );
-
-  const isLockedDir = (dirPath: string): boolean => {
-    if (!activeTerminalScope) return false;
-    return trimTrailingSep(dirPath) === trimTrailingSep(activeTerminalScope.cwd);
+  const renderFolderLaunchers = (targetPath: string, isDirectory = true) => {
+    const launchOpts = isDirectory ? undefined : { isFile: true };
+    const scopeHint = isDirectory ? '' : ' for this file';
+    return (
+      <div className="folder-launchers" onClick={(e) => e.stopPropagation()}>
+        {renderContextToggle(targetPath, isDirectory)}
+        {activeTerminalScope && <span className="folder-launcher-sep" />}
+        <button
+          className="cli-mini-btn agy"
+          title={`Launch agy${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'agy', launchOpts)}
+        >
+          <CliIcon kind="agy" size={14} />
+        </button>
+        <button
+          className="cli-mini-btn claude"
+          title={`Launch claude${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'claude', launchOpts)}
+        >
+          <CliIcon kind="claude" size={14} />
+        </button>
+        <button
+          className="cli-mini-btn codex"
+          title={`Launch codex${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'codex', launchOpts)}
+        >
+          <CliIcon kind="codex" size={14} />
+        </button>
+        <button
+          className="cli-mini-btn shell"
+          title={`Open terminal (zsh)${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'shell', launchOpts)}
+        >
+          <CliIcon kind="shell" size={12} />
+        </button>
+        <button
+          className="cli-mini-btn custom"
+          title={`Custom command${scopeHint}`}
+          onClick={() => onOpenCustomCmd(targetPath, launchOpts)}
+        >
+          <Ellipsis size={13} />
+        </button>
+      </div>
+    );
   };
+
+  const getPermittedRole = (targetPath: string): 'primary' | 'added' | null => {
+    if (!activeTerminalScope) return null;
+    const norm = normalizePath(targetPath);
+    const idx = activeTerminalScope.permittedPaths.findIndex((item) => item.path === norm);
+    if (idx === -1) return null;
+    return idx === 0 ? 'primary' : 'added';
+  };
+
+  const isLockedPath = (targetPath: string): boolean => getPermittedRole(targetPath) !== null;
 
   const getAccentStyle = (baseStyle: React.CSSProperties): React.CSSProperties => {
     if (!activeTerminalScope) return baseStyle;
@@ -344,6 +366,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ...baseStyle,
       ['--cli-accent' as string]: activeTerminalScope.accent,
     };
+  };
+
+  const renderContextToggle = (targetPath: string, isDirectory: boolean) => {
+    if (!activeTerminalScope) return null;
+    const permitted = isLockedPath(targetPath);
+    const canRemove = activeTerminalScope.permittedPaths.length > 1;
+    const name = basename(targetPath);
+    if (permitted) {
+      return (
+        <button
+          className={`context-toggle-btn remove${!canRemove ? ' disabled' : ''}`}
+          disabled={!canRemove}
+          style={getAccentStyle({})}
+          title={
+            canRemove
+              ? `Remove "${name}" from ${activeTerminalScope.label} context`
+              : 'At least 1 folder or file must stay active'
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            if (canRemove) onRemoveContextPath(activeTerminalScope.sessionId, targetPath);
+          }}
+        >
+          <Minus size={12} />
+        </button>
+      );
+    }
+    return (
+      <button
+        className="context-toggle-btn add"
+        style={getAccentStyle({})}
+        title={`Add "${name}" to ${activeTerminalScope.label} context`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onAddContextPath(activeTerminalScope.sessionId, targetPath, isDirectory);
+        }}
+      >
+        <Plus size={12} />
+      </button>
+    );
   };
 
   const startInlineCreate = async (parentPath: string, kind: 'file' | 'folder') => {
@@ -413,9 +475,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {renderChildren(parentPath, depth)}
       </>
     );
-    if (isLockedDir(parentPath)) {
+    const role = getPermittedRole(parentPath);
+    if (role) {
       return (
-        <div className="cli-scope-group" style={getAccentStyle({})}>
+        <div
+          className={`cli-scope-group${role === 'added' ? ' cli-added' : ''}`}
+          style={getAccentStyle({})}
+        >
           {content}
         </div>
       );
@@ -430,12 +496,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (entry.isDirectory) {
         const isOpen = Boolean(expanded[entry.path]);
         const dirStatus = dirGitMap.get(entry.path);
-        const locked = isLockedDir(entry.path);
-        const cliCount = cliCountByDir[trimTrailingSep(entry.path)] || 0;
+        const role = getPermittedRole(entry.path);
+        const locked = role !== null;
+        const cliCount = cliCountByDir[trimTrailingSep(entry.path) || entry.path] || 0;
         return (
           <React.Fragment key={entry.path}>
             <div
-              className={`tree-row${locked ? ' cli-locked' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+              className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
               style={locked ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
               onClick={() => toggleExpand(entry.path)}
               onContextMenu={(e) => {
@@ -504,11 +571,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }
 
       const fileMeta = fileGitMap.get(entry.path);
+      const fileRole = getPermittedRole(entry.path);
+      const lockedFile = fileRole !== null;
+      const cliCount = cliCountByDir[normalizePath(entry.path)] || 0;
       return (
         <div
           key={entry.path}
-          className="tree-row file-row"
-          style={{ paddingLeft }}
+          className={`tree-row file-row${lockedFile ? ' cli-locked' : ''}${fileRole === 'added' ? ' cli-added' : ''}`}
+          style={lockedFile ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
           onClick={() => onOpenFile(entry.path)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -558,6 +628,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {entry.name}
             </span>
           )}
+          {cliCount > 0 && (
+            <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} active here`}>
+              {cliCount}
+            </span>
+          )}
           {fileMeta && (
             <span
               className="tree-git-dot file-dot"
@@ -569,6 +644,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
             />
           )}
+          {renderFolderLaunchers(entry.path, false)}
         </div>
       );
     });
@@ -655,12 +731,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           pinnedRoots.map((rootPath) => {
             const isOpen = Boolean(expanded[rootPath]);
             const rootStatus = dirGitMap.get(rootPath);
-            const locked = isLockedDir(rootPath);
-            const cliCount = cliCountByDir[trimTrailingSep(rootPath)] || 0;
+            const role = getPermittedRole(rootPath);
+            const locked = role !== null;
+            const cliCount = cliCountByDir[trimTrailingSep(rootPath) || rootPath] || 0;
             return (
               <div className="root-section" key={rootPath}>
                 <div
-                  className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+                  className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
                   style={locked ? getAccentStyle({ paddingLeft: 8 }) : { paddingLeft: 8 }}
                   onClick={() => toggleExpand(rootPath)}
                   onContextMenu={(e) => {
@@ -720,6 +797,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {!contextMenu.isEmptySpace && activeTerminalScope && (
+            <>
+              {isLockedPath(contextMenu.path) ? (
+                <button
+                  className="context-menu-item"
+                  disabled={activeTerminalScope.permittedPaths.length <= 1}
+                  title={
+                    activeTerminalScope.permittedPaths.length <= 1
+                      ? 'At least 1 folder or file must stay active'
+                      : undefined
+                  }
+                  onClick={() => {
+                    onRemoveContextPath(activeTerminalScope.sessionId, contextMenu.path);
+                    setContextMenu(null);
+                  }}
+                >
+                  <Minus size={12} style={{ color: '#a1a1aa' }} />
+                  Remove from {activeTerminalScope.label} context
+                </button>
+              ) : (
+                <button
+                  className="context-menu-item"
+                  onClick={() => {
+                    onAddContextPath(
+                      activeTerminalScope.sessionId,
+                      contextMenu.path,
+                      contextMenu.isDirectory
+                    );
+                    setContextMenu(null);
+                  }}
+                >
+                  <Plus size={12} style={{ color: '#a1a1aa' }} />
+                  Add to {activeTerminalScope.label} context
+                </button>
+              )}
+              <div className="context-menu-sep" />
+            </>
+          )}
           {contextMenu.isEmptySpace ? (
             <>
               {contextMenu.path && (
@@ -860,7 +975,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setContextMenu(null);
                 }}
               >
-                <Plus size={13} style={{ color: '#c4b5fd' }} />
+                <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
                 Custom command...
               </button>
               <div className="context-menu-sep" />
@@ -888,6 +1003,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           ) : (
             <>
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onLaunchCli(contextMenu.path, 'agy', { isFile: true });
+                  setContextMenu(null);
+                }}
+              >
+                <span style={{ color: '#7aa2f7', display: 'inline-flex' }}>
+                  <CliIcon kind="agy" size={13} />
+                </span>
+                Launch agy
+              </button>
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onLaunchCli(contextMenu.path, 'claude', { isFile: true });
+                  setContextMenu(null);
+                }}
+              >
+                <span style={{ color: '#e08b58', display: 'inline-flex' }}>
+                  <CliIcon kind="claude" size={13} />
+                </span>
+                Launch claude
+              </button>
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onLaunchCli(contextMenu.path, 'codex', { isFile: true });
+                  setContextMenu(null);
+                }}
+              >
+                <span style={{ color: '#ffffff', display: 'inline-flex' }}>
+                  <CliIcon kind="codex" size={13} />
+                </span>
+                Launch codex
+              </button>
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onLaunchCli(contextMenu.path, 'shell', { isFile: true });
+                  setContextMenu(null);
+                }}
+              >
+                <span style={{ color: '#e2e8f0', display: 'inline-flex' }}>
+                  <CliIcon kind="shell" size={13} />
+                </span>
+                Open terminal (zsh)
+              </button>
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onOpenCustomCmd(contextMenu.path, { isFile: true });
+                  setContextMenu(null);
+                }}
+              >
+                <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
+                Custom command...
+              </button>
+              <div className="context-menu-sep" />
               {contextFileMeta && (
                 <button
                   className="context-menu-item"

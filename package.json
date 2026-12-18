@@ -12,7 +12,7 @@
     "rebuild": "electron-rebuild -f -w node-pty",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:mac:beta": "npm run build && electron-builder --mac -c.extraMetadata.version=0.1.0-beta.1",
+    "dist:mac:beta": "npm run build && electron-builder --mac -c.extraMetadata.version=0.1.0-beta.2",
     "dist:win": "npm run build && electron-builder --win -c.npmRebuild=false"
   },
   "dependencies": {

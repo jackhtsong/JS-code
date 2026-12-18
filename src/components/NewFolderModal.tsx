@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus } from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
 import { CLI_PRESETS, CliKind } from '../types';
 import { CliIcon } from './CliIcons';
 
@@ -139,7 +139,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
                 >
                   <span style={{ color: preset.accent, display: 'inline-flex' }}>
                     {choice.kind === 'custom' ? (
-                      <Plus size={14} />
+                      <Ellipsis size={14} />
                     ) : (
                       <CliIcon kind={choice.kind} size={14} />
                     )}

@@ -21,6 +21,20 @@ export interface WorkspaceTab {
   layoutOverride?: 'horizontal' | 'vertical';
 }
 
+export interface PermittedContextItem {
+  path: string;
+  isDirectory: boolean;
+}
+
+export interface ActiveTerminalScope {
+  sessionId: string;
+  cliKind: CliKind;
+  label: string;
+  cwd: string;
+  accent: string;
+  permittedPaths: PermittedContextItem[];
+}
+
 export interface TerminalSession {
   kind: 'terminal';
   id: string;
@@ -29,6 +43,8 @@ export interface TerminalSession {
   cwd: string;
   cliKind: CliKind;
   command: string;
+  permittedPaths: PermittedContextItem[];
+  contextNeedsRestart?: boolean;
   status: 'running' | 'exited';
   exitCode?: number;
   minimized: boolean;
@@ -249,6 +265,8 @@ export interface JCodeApi {
   revealInFinder: (targetPath: string) => Promise<void>;
   copyToClipboard: (text: string) => Promise<void>;
   readFromClipboard: () => Promise<string>;
+  saveClipboardImage: () => Promise<string | null>;
+  getPathForFile: (file: File) => string;
   getHomeDir: () => Promise<string>;
   createPty: (opts: {
     id: string;

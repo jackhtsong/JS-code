@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 export interface DirEntry {
   name: string;
@@ -64,6 +64,10 @@ const api = {
     ipcRenderer.invoke('clipboard:write', text),
   readFromClipboard: (): Promise<string> =>
     ipcRenderer.invoke('clipboard:read'),
+  saveClipboardImage: (): Promise<string | null> =>
+    ipcRenderer.invoke('clipboard:saveImage'),
+  // File.path was removed in Electron 32; webUtils resolves dropped files to disk paths.
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   getHomeDir: (): Promise<string> => ipcRenderer.invoke('fs:getHomeDir'),
 
   // PTY
