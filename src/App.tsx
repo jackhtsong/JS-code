@@ -1,22 +1,27 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Ellipsis, FolderPlus, Plus, X } from 'lucide-react';
+import { FileCode2, FileDiff, X } from 'lucide-react';
 import {
   ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
   DiffSession,
-  DropZone,
   EditorSession,
   GitChangedFile,
   TerminalSession,
   WorkspacePane,
-  WorkspaceTab,
 } from './types';
+import { useModuleApi } from './core';
+import {
+  MinimizedTray,
+  WorkspaceGrid,
+  WorkspaceTopbar,
+  makeWorkspaceId,
+  useWorkspace,
+} from './modules/workspace';
 import { Sidebar } from './components/Sidebar';
 import { TerminalPane } from './components/TerminalPane';
 import { EditorPane } from './components/EditorPane';
 import { DiffPane } from './components/DiffPane';
-import { MinimizedTray } from './components/MinimizedTray';
 import { NewFolderModal } from './components/NewFolderModal';
 import { CustomCmdModal } from './components/CustomCmdModal';
 import { GitHubPanel } from './components/GitHubPanel';
@@ -27,13 +32,10 @@ import {
   DEFAULT_KEYBINDINGS,
   KeyAction,
   KeybindingsMap,
-  formatShortcut,
   matchesShortcut,
   resolveKeybindings,
 } from './keybindings';
 import { basename, dirname, trimTrailingSep } from './paths';
-
-const MAX_VISIBLE_PANES = 4;
 
 function pathBasename(p: string): string {
   return basename(p);
@@ -50,37 +52,17 @@ function normalizePath(p: string): string {
 function supportsAddDirCli(cliKind: CliKind): boolean {
   return cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex';
 }
-function makeId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-const INITIAL_TAB_ID = 'tab_1';
 
 export const App: React.FC = () => {
+  const api = useModuleApi();
+  const ws = useWorkspace<WorkspacePane>();
+
   const [homeDir, setHomeDir] = useState('');
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(282);
   const [showHiddenFiles, setShowHiddenFiles] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
 
-  const [tabs, setTabs] = useState<WorkspaceTab[]>([{ id: INITIAL_TAB_ID, title: 'Tab 1' }]);
-  const [activeTabId, setActiveTabId] = useState<string>(INITIAL_TAB_ID);
-  const [editingTabId, setEditingTabId] = useState<string | null>(null);
-  const [editingTabTitle, setEditingTabTitle] = useState('');
-  const [dragOverTabTarget, setDragOverTabTarget] = useState<string | null>(null);
-  const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null);
-  const [workspaceDrop, setWorkspaceDrop] = useState<
-    | { kind: 'edge'; zone: Exclude<DropZone, 'center'> }
-    | { kind: 'swap'; targetId: string }
-    | null
-  >(null);
-
-  const [panes, setPanes] = useState<WorkspacePane[]>([]);
-  // Latest panes for event handlers that must read state before deciding (confirm prompts).
-  const panesRef = useRef<WorkspacePane[]>(panes);
-  panesRef.current = panes;
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [maximizedId, setMaximizedId] = useState<string | null>(null);
   const [lastCliKind, setLastCliKind] = useState<CliKind>('claude');
   const [rightPanel, setRightPanel] = useState<'github' | 'skills' | 'settings' | null>(null);
   const [ghSelectedDir, setGhSelectedDir] = useState<string>('');
@@ -101,8 +83,8 @@ export const App: React.FC = () => {
   });
 
   useEffect(() => {
-    window.jcode.getHomeDir().then(setHomeDir);
-    window.jcode.getSettings().then((settings) => {
+    api.host.fs.getHomeDir().then(setHomeDir);
+    api.host.settings.get().then((settings) => {
       setPinnedRoots(settings.pinnedRoots);
       setSidebarWidth(settings.sidebarWidth);
       setShowHiddenFiles(settings.showHiddenFiles);
@@ -110,54 +92,41 @@ export const App: React.FC = () => {
         setKeybindings(resolveKeybindings(settings.keybindings));
       }
     });
-  }, []);
-
-  // Closing the window / quitting: let the main process ask before discarding unsaved edits
-  // or stopping running CLI sessions (see 'will-prevent-unload' in electron/main.ts).
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      const current = panesRef.current;
-      const hasDirty = current.some((p) => p.kind === 'editor' && p.dirty);
-      const hasRunning = current.some((p) => p.kind === 'terminal' && p.status === 'running');
-      if (hasDirty || hasRunning) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [api]);
 
   useEffect(() => {
-    return window.jcode.onPtyExit(({ id, exitCode }) => {
-      setPanes((prev) =>
+    return api.host.pty.onExit(({ id, exitCode, signal }) => {
+      api.events.emit('pty:exited', { id, exitCode, signal });
+      ws.setPanes((prev) =>
         prev.map((p) =>
           p.kind === 'terminal' && p.id === id ? { ...p, status: 'exited', exitCode } : p
         )
       );
     });
-  }, []);
+  }, [api, ws.setPanes]);
 
-  const createEmptyTab = useCallback(() => {
-    const newId = makeId('tab');
-    setTabs((prev) => [...prev, { id: newId, title: `Tab ${prev.length + 1}` }]);
-    setActiveTabId(newId);
-    setMaximizedId(null);
-  }, []);
-
-  const handleUpdateKeybinding = useCallback((action: KeyAction, shortcut: string) => {
-    setKeybindings((prev) => {
-      const next = { ...prev, [action]: shortcut };
-      window.jcode.saveSettings({ keybindings: next });
-      return next;
+  useEffect(() => {
+    return api.events.on('pane:focused', ({ cwd }) => {
+      if (cwd) setGhSelectedDir(cwd);
     });
-  }, []);
+  }, [api]);
+
+  const handleUpdateKeybinding = useCallback(
+    (action: KeyAction, shortcut: string) => {
+      setKeybindings((prev) => {
+        const next = { ...prev, [action]: shortcut };
+        api.host.settings.save({ keybindings: next });
+        return next;
+      });
+    },
+    [api]
+  );
 
   const handleResetKeybindings = useCallback(() => {
     const next = { ...DEFAULT_KEYBINDINGS };
     setKeybindings(next);
-    window.jcode.saveSettings({ keybindings: next });
-  }, []);
+    api.host.settings.save({ keybindings: next });
+  }, [api]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -175,63 +144,55 @@ export const App: React.FC = () => {
         setRightPanel((prev) => (prev === 'settings' ? null : 'settings'));
       } else if (matchesShortcut(e, keybindings.newTab)) {
         e.preventDefault();
-        createEmptyTab();
+        ws.createEmptyTab();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key >= '1' && e.key <= '9') {
         const idx = parseInt(e.key, 10) - 1;
-        if (idx < tabs.length) {
+        if (idx < ws.tabs.length) {
           e.preventDefault();
-          setActiveTabId(tabs[idx].id);
-          setMaximizedId(null);
+          ws.selectTab(ws.tabs[idx].id);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinnedRoots, homeDir, createEmptyTab, tabs, keybindings]);
-
-  useEffect(() => {
-    if (!focusedId) return;
-    const focused = panes.find((p) => p.id === focusedId);
-    if (!focused) return;
-    setGhSelectedDir(
-      focused.kind === 'terminal'
-        ? focused.cwd
-        : focused.kind === 'diff'
-          ? focused.repoRoot
-          : dirname(focused.filePath)
-    );
-  }, [focusedId, panes]);
+  }, [pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings]);
 
   const handlePinRoot = useCallback(async () => {
-    const picked = await window.jcode.pickDirectory();
+    const picked = await api.host.fs.pickDirectory();
     if (!picked) return;
     setPinnedRoots((prev) => {
       if (prev.includes(picked)) return prev;
       const next = [...prev, picked];
-      window.jcode.saveSettings({ pinnedRoots: next });
+      api.host.settings.save({ pinnedRoots: next });
       return next;
     });
-  }, []);
+  }, [api]);
 
-  const handleUnpinRoot = useCallback((rootPath: string) => {
-    setPinnedRoots((prev) => {
-      const next = prev.filter((p) => p !== rootPath);
-      window.jcode.saveSettings({ pinnedRoots: next });
-      return next;
-    });
-  }, []);
+  const handleUnpinRoot = useCallback(
+    (rootPath: string) => {
+      setPinnedRoots((prev) => {
+        const next = prev.filter((p) => p !== rootPath);
+        api.host.settings.save({ pinnedRoots: next });
+        return next;
+      });
+    },
+    [api]
+  );
 
   const handleToggleHidden = useCallback(() => {
     setShowHiddenFiles((prev) => {
       const next = !prev;
-      window.jcode.saveSettings({ showHiddenFiles: next });
+      api.host.settings.save({ showHiddenFiles: next });
       return next;
     });
-  }, []);
+  }, [api]);
 
-  const handleSidebarWidthCommit = useCallback((finalWidth: number) => {
-    window.jcode.saveSettings({ sidebarWidth: finalWidth });
-  }, []);
+  const handleSidebarWidthCommit = useCallback(
+    (finalWidth: number) => {
+      api.host.settings.save({ sidebarWidth: finalWidth });
+    },
+    [api]
+  );
 
   const launchTerminal = useCallback(
     (
@@ -242,14 +203,14 @@ export const App: React.FC = () => {
       targetTabId?: string,
       initialFile?: string
     ) => {
-      const destTabId = targetTabId || activeTabId;
+      const destTabId = targetTabId || ws.activeTabId;
       const command =
         cliKind === 'custom' ? (customCommand ?? '').trim() : CLI_PRESETS[cliKind].command;
       const normFile = initialFile ? normalizePath(initialFile) : null;
       const normCwd = normFile ? normalizePath(parentDirOf(normFile)) : normalizePath(cwd);
       const newSession: TerminalSession = {
         kind: 'terminal',
-        id: makeId('term'),
+        id: makeWorkspaceId('term'),
         tabId: destTabId,
         label: customLabel?.trim() || pathBasename(normFile || normCwd),
         cwd: normCwd,
@@ -266,64 +227,39 @@ export const App: React.FC = () => {
       };
 
       setLastCliKind(cliKind);
-      setMaximizedId(null);
-      setFocusedId(newSession.id);
-
-      setPanes((prev) => {
-        const visibleInTab = prev.filter((p) => p.tabId === destTabId && !p.minimized);
-        let updated = [...prev];
-        if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-          const toMinimize = visibleInTab[0].id;
-          updated = updated.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-        }
-        return [...updated, newSession];
-      });
+      ws.addPane(newSession);
     },
-    [activeTabId]
+    [ws.activeTabId, ws.addPane]
   );
 
   const launchCliInNewTab = useCallback(
     async (cliKind: CliKind) => {
-      const picked = await window.jcode.pickDirectory();
+      const picked = await api.host.fs.pickDirectory();
       if (!picked) return;
       if (cliKind === 'custom') {
         setCustomCmdModal({ open: true, targetDir: picked, newTab: true });
         return;
       }
-      const newTabId = makeId('tab');
-      setTabs((prev) => [...prev, { id: newTabId, title: basename(picked) }]);
-      setActiveTabId(newTabId);
+      const newTabId = ws.createTabWithTitle(basename(picked));
       launchTerminal(picked, cliKind, undefined, undefined, newTabId);
     },
-    [launchTerminal]
+    [api, ws.createTabWithTitle, launchTerminal]
   );
 
   const openFileEditor = useCallback(
     (filePath: string) => {
-      const current = panesRef.current;
+      const current = ws.panesRef.current;
       const existing = current.find((p) => p.kind === 'editor' && p.filePath === filePath);
       if (existing) {
-        setMaximizedId(null);
-        setActiveTabId(existing.tabId);
-        setFocusedId(existing.id);
-        if (!existing.minimized) return;
-        setPanes((prev) => {
-          const visibleInTab = prev.filter((p) => p.tabId === existing.tabId && !p.minimized);
-          let next = prev;
-          if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-            const toMinimize = visibleInTab[visibleInTab.length - 1].id;
-            next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-          }
-          return next.map((p) => (p.id === existing.id ? { ...p, minimized: false } : p));
-        });
+        ws.focusExistingPane(existing.id);
         return;
       }
 
       const editorsInTab = current.filter(
-        (p): p is EditorSession => p.kind === 'editor' && p.tabId === activeTabId
+        (p): p is EditorSession => p.kind === 'editor' && p.tabId === ws.activeTabId
       );
       const targetEditor =
-        editorsInTab.find((p) => p.id === focusedId && !p.minimized) ||
+        editorsInTab.find((p) => p.id === ws.focusedId && !p.minimized) ||
         editorsInTab.find((p) => !p.minimized) ||
         editorsInTab[0];
 
@@ -339,101 +275,58 @@ export const App: React.FC = () => {
 
         const nextEditor: EditorSession = {
           kind: 'editor',
-          id: makeId('edit'),
-          tabId: activeTabId,
+          id: makeWorkspaceId('edit'),
+          tabId: ws.activeTabId,
           label: basename(filePath),
           filePath,
           dirty: false,
           minimized: false,
           createdAt: Date.now(),
         };
-
-        setMaximizedId((prev) => (prev === targetEditor.id ? nextEditor.id : null));
-        setFocusedId(nextEditor.id);
-        setPanes((prev) => {
-          let next = prev;
-          if (targetEditor.minimized) {
-            const visibleInTab = prev.filter((p) => p.tabId === activeTabId && !p.minimized);
-            if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-              const toMinimize = visibleInTab[visibleInTab.length - 1].id;
-              next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-            }
-          }
-          return next.map((p) => (p.id === targetEditor.id ? nextEditor : p));
-        });
+        ws.replacePane(targetEditor.id, nextEditor);
         return;
       }
 
       const newEditor: EditorSession = {
         kind: 'editor',
-        id: makeId('edit'),
-        tabId: activeTabId,
+        id: makeWorkspaceId('edit'),
+        tabId: ws.activeTabId,
         label: pathBasename(filePath),
         filePath,
         dirty: false,
         minimized: false,
         createdAt: Date.now(),
       };
-      setMaximizedId(null);
-      setFocusedId(newEditor.id);
-
-      setPanes((prev) => {
-        const visibleInTab = prev.filter((p) => p.tabId === activeTabId && !p.minimized);
-        let updated = [...prev];
-        if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-          const toMinimize = visibleInTab[0].id;
-          updated = updated.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-        }
-        return [...updated, newEditor];
-      });
+      ws.addPane(newEditor);
     },
-    [activeTabId, focusedId]
+    [ws.activeTabId, ws.focusedId, ws.panesRef, ws.focusExistingPane, ws.replacePane, ws.addPane]
   );
 
   const openFileDiff = useCallback(
     (repoRoot: string, file: GitChangedFile) => {
-      setMaximizedId(null);
-      setPanes((prev) => {
-        const existing = prev.find(
-          (p) => p.kind === 'diff' && p.repoRoot === repoRoot && p.relPath === file.relPath
-        );
-        if (existing) {
-          setActiveTabId(existing.tabId);
-          setFocusedId(existing.id);
-          if (!existing.minimized) return prev;
-          const visibleInTab = prev.filter((p) => p.tabId === existing.tabId && !p.minimized);
-          let next = prev;
-          if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-            const toMinimize = visibleInTab[visibleInTab.length - 1].id;
-            next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-          }
-          return next.map((p) => (p.id === existing.id ? { ...p, minimized: false } : p));
-        }
+      const existing = ws.panesRef.current.find(
+        (p) => p.kind === 'diff' && p.repoRoot === repoRoot && p.relPath === file.relPath
+      );
+      if (existing) {
+        ws.focusExistingPane(existing.id);
+        return;
+      }
 
-        const newDiff: DiffSession = {
-          kind: 'diff',
-          id: makeId('diff'),
-          tabId: activeTabId,
-          label: basename(file.relPath),
-          repoRoot,
-          relPath: file.relPath,
-          absPath: file.absPath,
-          status: file.status,
-          minimized: false,
-          createdAt: Date.now(),
-        };
-        setFocusedId(newDiff.id);
-
-        const visibleInTab = prev.filter((p) => p.tabId === activeTabId && !p.minimized);
-        let updated = [...prev];
-        if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-          const toMinimize = visibleInTab[0].id;
-          updated = updated.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-        }
-        return [...updated, newDiff];
-      });
+      const newDiff: DiffSession = {
+        kind: 'diff',
+        id: makeWorkspaceId('diff'),
+        tabId: ws.activeTabId,
+        label: basename(file.relPath),
+        repoRoot,
+        relPath: file.relPath,
+        absPath: file.absPath,
+        status: file.status,
+        minimized: false,
+        createdAt: Date.now(),
+      };
+      ws.addPane(newDiff);
     },
-    [activeTabId]
+    [ws.activeTabId, ws.panesRef, ws.focusExistingPane, ws.addPane]
   );
 
   const handleNewFolderAndLaunch = useCallback(
@@ -443,145 +336,130 @@ export const App: React.FC = () => {
       cliKind: CliKind;
       customCommand: string;
     }) => {
-      const created = await window.jcode.createDir(opts.parentDir, opts.folderName);
+      const created = await api.host.fs.createDir(opts.parentDir, opts.folderName);
       setRefreshToken((t) => t + 1);
+      api.events.emit('fs:refresh');
       launchTerminal(created.path, opts.cliKind, opts.customCommand, created.name);
     },
-    [launchTerminal]
+    [api, launchTerminal]
   );
 
   // Keep open editors (and terminal cwds) pointing at a file/folder renamed in the sidebar,
   // so a later save doesn't recreate the old path.
-  const handlePathRenamed = useCallback((oldPath: string, newPath: string) => {
-    const remap = (p: string): string | null => {
-      if (p === oldPath) return newPath;
-      if (p.startsWith(`${oldPath}/`)) return newPath + p.slice(oldPath.length);
-      return null;
-    };
-    setPanes((prev) =>
-      prev.map((p) => {
-        if (p.kind === 'editor') {
-          const next = remap(p.filePath);
-          if (next === null) return p;
-          return {
-            ...p,
-            filePath: next,
-            label: p.filePath === oldPath ? basename(next) : p.label,
-          };
-        }
-        if (p.kind === 'terminal') {
-          const nextCwd = remap(p.cwd);
-          let permittedChanged = false;
-          const nextPermitted = p.permittedPaths.map((item) => {
-            const remapped = remap(item.path);
-            if (remapped === null) return item;
-            permittedChanged = true;
-            return { ...item, path: normalizePath(remapped) };
-          });
-          if (nextCwd === null && !permittedChanged) return p;
-          return {
-            ...p,
-            cwd: nextCwd === null ? p.cwd : normalizePath(nextCwd),
-            permittedPaths: nextPermitted,
-          };
-        }
-        return p;
-      })
-    );
-  }, []);
+  const handlePathRenamed = useCallback(
+    (oldPath: string, newPath: string) => {
+      api.events.emit('fs:renamed', { oldPath, newPath });
+      const remap = (p: string): string | null => {
+        if (p === oldPath) return newPath;
+        if (p.startsWith(`${oldPath}/`)) return newPath + p.slice(oldPath.length);
+        return null;
+      };
+      ws.setPanes((prev) =>
+        prev.map((p) => {
+          if (p.kind === 'editor') {
+            const next = remap(p.filePath);
+            if (next === null) return p;
+            return {
+              ...p,
+              filePath: next,
+              label: p.filePath === oldPath ? basename(next) : p.label,
+            };
+          }
+          if (p.kind === 'terminal') {
+            const nextCwd = remap(p.cwd);
+            let permittedChanged = false;
+            const nextPermitted = p.permittedPaths.map((item) => {
+              const remapped = remap(item.path);
+              if (remapped === null) return item;
+              permittedChanged = true;
+              return { ...item, path: normalizePath(remapped) };
+            });
+            if (nextCwd === null && !permittedChanged) return p;
+            return {
+              ...p,
+              cwd: nextCwd === null ? p.cwd : normalizePath(nextCwd),
+              permittedPaths: nextPermitted,
+            };
+          }
+          return p;
+        })
+      );
+    },
+    [api, ws.setPanes]
+  );
 
   // A trashed file's clean editors are closed; dirty ones stay open so their text isn't lost.
-  const handlePathTrashed = useCallback((trashedPath: string) => {
-    const normTrashed = normalizePath(trashedPath);
-    setPanes((prev) =>
-      prev
-        .filter(
-          (p) =>
-            !(
-              p.kind === 'editor' &&
-              !p.dirty &&
-              (p.filePath === trashedPath || p.filePath.startsWith(`${trashedPath}/`))
-            )
-        )
-        .map((p) => {
-          if (p.kind !== 'terminal') return p;
-          const remaining = p.permittedPaths.filter(
-            (item) => item.path !== normTrashed && !item.path.startsWith(`${normTrashed}/`)
-          );
-          if (remaining.length === p.permittedPaths.length || remaining.length === 0) return p;
-          const nextCwd = remaining.some((item) => item.isDirectory && item.path === p.cwd)
-            ? p.cwd
-            : remaining[0].isDirectory
-              ? remaining[0].path
-              : parentDirOf(remaining[0].path);
-          return {
-            ...p,
-            cwd: normalizePath(nextCwd),
-            permittedPaths: remaining,
-            contextNeedsRestart:
-              p.contextNeedsRestart || (p.status === 'running' && supportsAddDirCli(p.cliKind)),
-          };
-        })
-    );
-  }, []);
-
-  const handleRename = useCallback((id: string, nextLabel: string) => {
-    setPanes((prev) => prev.map((p) => (p.id === id ? { ...p, label: nextLabel } : p)));
-  }, []);
-
-  const handleDirtyChange = useCallback((id: string, dirty: boolean) => {
-    setPanes((prev) =>
-      prev.map((p) => (p.kind === 'editor' && p.id === id ? { ...p, dirty } : p))
-    );
-  }, []);
-
-  const handleMinimize = useCallback((id: string) => {
-    setMaximizedId((prev) => (prev === id ? null : prev));
-    setPanes((prev) => prev.map((p) => (p.id === id ? { ...p, minimized: true } : p)));
-  }, []);
-
-  const handleRestore = useCallback((id: string) => {
-    setMaximizedId(null);
-    setFocusedId(id);
-    setPanes((prev) => {
-      const target = prev.find((p) => p.id === id);
-      if (!target) return prev;
-      const visibleInTab = prev.filter((p) => p.tabId === target.tabId && !p.minimized);
-      let next = prev;
-      if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-        const toMinimize = visibleInTab[visibleInTab.length - 1].id;
-        next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-      }
-      return next.map((p) => (p.id === id ? { ...p, minimized: false } : p));
-    });
-  }, []);
-
-  const handleToggleMaximize = useCallback((id: string) => {
-    setMaximizedId((prev) => (prev === id ? null : id));
-    setFocusedId(id);
-  }, []);
-
-  const handleRestart = useCallback((id: string) => {
-    setPanes((prev) =>
-      prev.map((p) =>
-        p.kind === 'terminal' && p.id === id
-          ? {
+  const handlePathTrashed = useCallback(
+    (trashedPath: string) => {
+      api.events.emit('fs:trashed', { path: trashedPath });
+      const normTrashed = normalizePath(trashedPath);
+      ws.setPanes((prev) =>
+        prev
+          .filter(
+            (p) =>
+              !(
+                p.kind === 'editor' &&
+                !p.dirty &&
+                (p.filePath === trashedPath || p.filePath.startsWith(`${trashedPath}/`))
+              )
+          )
+          .map((p) => {
+            if (p.kind !== 'terminal') return p;
+            const remaining = p.permittedPaths.filter(
+              (item) => item.path !== normTrashed && !item.path.startsWith(`${normTrashed}/`)
+            );
+            if (remaining.length === p.permittedPaths.length || remaining.length === 0) return p;
+            const nextCwd = remaining.some((item) => item.isDirectory && item.path === p.cwd)
+              ? p.cwd
+              : remaining[0].isDirectory
+                ? remaining[0].path
+                : parentDirOf(remaining[0].path);
+            return {
               ...p,
-              status: 'running',
-              exitCode: undefined,
-              contextNeedsRestart: false,
-              restartCount: p.restartCount + 1,
-            }
-          : p
-      )
-    );
-    setFocusedId(id);
-  }, []);
+              cwd: normalizePath(nextCwd),
+              permittedPaths: remaining,
+              contextNeedsRestart:
+                p.contextNeedsRestart || (p.status === 'running' && supportsAddDirCli(p.cliKind)),
+            };
+          })
+      );
+    },
+    [api, ws.setPanes]
+  );
+
+  const handleDirtyChange = useCallback(
+    (id: string, dirty: boolean) => {
+      ws.setPanes((prev) =>
+        prev.map((p) => (p.kind === 'editor' && p.id === id ? { ...p, dirty } : p))
+      );
+    },
+    [ws.setPanes]
+  );
+
+  const handleRestart = useCallback(
+    (id: string) => {
+      ws.setPanes((prev) =>
+        prev.map((p) =>
+          p.kind === 'terminal' && p.id === id
+            ? {
+                ...p,
+                status: 'running',
+                exitCode: undefined,
+                contextNeedsRestart: false,
+                restartCount: p.restartCount + 1,
+              }
+            : p
+        )
+      );
+      ws.setFocusedId(id);
+    },
+    [ws.setPanes, ws.setFocusedId]
+  );
 
   const handleAddContextPath = useCallback(
     (sessionId: string, targetPath: string, isDirectory: boolean) => {
       const normPath = normalizePath(targetPath);
-      const target = panesRef.current.find(
+      const target = ws.panesRef.current.find(
         (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
       );
       if (!target) return;
@@ -598,13 +476,13 @@ export const App: React.FC = () => {
       if (target.status === 'running' && isNewDir) {
         if (target.cliKind === 'claude') {
           const arg = /\s/.test(targetDir) ? `"${targetDir.replace(/"/g, '\\"')}"` : targetDir;
-          window.jcode.writePty(target.id, `/add-dir ${arg}\r`);
+          api.host.pty.write(target.id, `/add-dir ${arg}\r`);
         } else if (target.cliKind === 'agy' || target.cliKind === 'codex') {
           needsRestart = true;
         }
       }
 
-      setPanes((prev) =>
+      ws.setPanes((prev) =>
         prev.map((p) => {
           if (p.kind !== 'terminal' || p.id !== sessionId) return p;
           if (p.permittedPaths.some((item) => item.path === normPath)) return p;
@@ -616,261 +494,240 @@ export const App: React.FC = () => {
         })
       );
     },
-    []
+    [api, ws.panesRef, ws.setPanes]
   );
 
-  const handleRemoveContextPath = useCallback((sessionId: string, targetPath: string) => {
-    const normPath = normalizePath(targetPath);
-    const target = panesRef.current.find(
-      (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
-    );
-    if (!target) return;
-    if (target.permittedPaths.length <= 1) return;
-    if (!target.permittedPaths.some((item) => item.path === normPath)) return;
-
-    const remaining = target.permittedPaths.filter((item) => item.path !== normPath);
-    if (remaining.length === 0) return;
-
-    const nextCwd =
-      normalizePath(target.cwd) === normPath
-        ? normalizePath(remaining[0].isDirectory ? remaining[0].path : parentDirOf(remaining[0].path))
-        : target.cwd;
-    const needsRestart =
-      Boolean(target.contextNeedsRestart) ||
-      (target.status === 'running' && supportsAddDirCli(target.cliKind));
-
-    setPanes((prev) =>
-      prev.map((p) => {
-        if (p.kind !== 'terminal' || p.id !== sessionId) return p;
-        if (p.permittedPaths.length <= 1) return p;
-        const nextPermitted = p.permittedPaths.filter((item) => item.path !== normPath);
-        if (nextPermitted.length === 0 || nextPermitted.length === p.permittedPaths.length) {
-          return p;
-        }
-        return {
-          ...p,
-          cwd: nextCwd,
-          permittedPaths: nextPermitted,
-          contextNeedsRestart: needsRestart,
-        };
-      })
-    );
-  }, []);
-
-  const handleDismissContextBanner = useCallback((sessionId: string) => {
-    setPanes((prev) =>
-      prev.map((p) =>
-        p.kind === 'terminal' && p.id === sessionId ? { ...p, contextNeedsRestart: false } : p
-      )
-    );
-  }, []);
-
-  const handleClose = useCallback((id: string) => {
-    const target = panesRef.current.find((p) => p.id === id);
-    if (
-      target?.kind === 'editor' &&
-      target.dirty &&
-      !window.confirm(`"${target.label}" has unsaved changes. Close it and discard them?`)
-    ) {
-      return;
-    }
-    if (target?.kind === 'terminal') {
-      window.jcode.killPty(id);
-    }
-    setPanes((prev) => prev.filter((p) => p.id !== id));
-    setMaximizedId((prev) => (prev === id ? null : prev));
-    setFocusedId((prev) => (prev === id ? null : prev));
-  }, []);
-
-  const handleDragStartPane = useCallback((id: string) => {
-    setDraggingPaneId(id);
-  }, []);
-
-  const handleDragEndPane = useCallback(() => {
-    setDraggingPaneId(null);
-    setWorkspaceDrop(null);
-  }, []);
-
-  const handleWorkspaceEdgeDrop = useCallback(
-    (sourceId: string, zone: Exclude<DropZone, 'center'>) => {
-      const nextLayout = zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
-      setTabs((prev) =>
-        prev.map((t) => (t.id === activeTabId ? { ...t, layoutOverride: nextLayout } : t))
+  const handleRemoveContextPath = useCallback(
+    (sessionId: string, targetPath: string) => {
+      const normPath = normalizePath(targetPath);
+      const target = ws.panesRef.current.find(
+        (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
       );
+      if (!target) return;
+      if (target.permittedPaths.length <= 1) return;
+      if (!target.permittedPaths.some((item) => item.path === normPath)) return;
 
-      setPanes((prev) => {
-        const sourceIdx = prev.findIndex((p) => p.id === sourceId);
-        if (sourceIdx === -1) return prev;
-        const next = [...prev];
-        const [moved] = next.splice(sourceIdx, 1);
+      const remaining = target.permittedPaths.filter((item) => item.path !== normPath);
+      if (remaining.length === 0) return;
 
-        const visibleIndices: number[] = [];
-        next.forEach((p, idx) => {
-          if (p.tabId === activeTabId && !p.minimized) {
-            visibleIndices.push(idx);
+      const nextCwd =
+        normalizePath(target.cwd) === normPath
+          ? normalizePath(
+              remaining[0].isDirectory ? remaining[0].path : parentDirOf(remaining[0].path)
+            )
+          : target.cwd;
+      const needsRestart =
+        Boolean(target.contextNeedsRestart) ||
+        (target.status === 'running' && supportsAddDirCli(target.cliKind));
+
+      ws.setPanes((prev) =>
+        prev.map((p) => {
+          if (p.kind !== 'terminal' || p.id !== sessionId) return p;
+          if (p.permittedPaths.length <= 1) return p;
+          const nextPermitted = p.permittedPaths.filter((item) => item.path !== normPath);
+          if (nextPermitted.length === 0 || nextPermitted.length === p.permittedPaths.length) {
+            return p;
           }
-        });
-
-        if (visibleIndices.length === 0) {
-          next.splice(sourceIdx, 0, moved);
-          return next;
-        }
-
-        if (zone === 'left' || zone === 'top') {
-          next.splice(visibleIndices[0], 0, moved);
-        } else {
-          next.splice(visibleIndices[visibleIndices.length - 1] + 1, 0, moved);
-        }
-        return next;
-      });
+          return {
+            ...p,
+            cwd: nextCwd,
+            permittedPaths: nextPermitted,
+            contextNeedsRestart: needsRestart,
+          };
+        })
+      );
     },
-    [activeTabId]
+    [ws.panesRef, ws.setPanes]
   );
 
-  const handleSwapPanes = useCallback((sourceId: string, targetId: string) => {
-    if (sourceId === targetId) return;
-    setPanes((prev) => {
-      const sourceIdx = prev.findIndex((p) => p.id === sourceId);
-      const targetIdx = prev.findIndex((p) => p.id === targetId);
-      if (sourceIdx === -1 || targetIdx === -1) return prev;
-      const next = [...prev];
-      [next[sourceIdx], next[targetIdx]] = [next[targetIdx], next[sourceIdx]];
-      return next;
-    });
-  }, []);
-
-  const movePaneToTab = useCallback((paneId: string, targetTabId: string) => {
-    setMaximizedId(null);
-    setActiveTabId(targetTabId);
-    setFocusedId(paneId);
-    setPanes((prev) => {
-      const visibleInTarget = prev.filter(
-        (p) => p.tabId === targetTabId && !p.minimized && p.id !== paneId
-      );
-      let next = prev;
-      if (visibleInTarget.length >= MAX_VISIBLE_PANES) {
-        const toMinimize = visibleInTarget[0].id;
-        next = next.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
-      }
-      return next.map((p) =>
-        p.id === paneId ? { ...p, tabId: targetTabId, minimized: false } : p
-      );
-    });
-  }, []);
-
-  const handleDropPaneOnNewTab = useCallback(
-    (paneId: string) => {
-      const pane = panes.find((p) => p.id === paneId);
-      const newTabId = makeId('tab');
-      const title = pane?.label || `Tab ${tabs.length + 1}`;
-      setTabs((prev) => [...prev, { id: newTabId, title }]);
-      movePaneToTab(paneId, newTabId);
-    },
-    [panes, tabs.length, movePaneToTab]
-  );
-
-  const handleCloseTab = useCallback(
-    (tabId: string) => {
-      if (tabs.length <= 1) return;
-      const inTab = panesRef.current.filter((p) => p.tabId === tabId);
-      const dirtyEditors = inTab.filter((p): p is EditorSession => p.kind === 'editor' && p.dirty);
-      if (
-        dirtyEditors.length > 0 &&
-        !window.confirm(
-          `This tab has unsaved changes in ${dirtyEditors.map((p) => `"${p.label}"`).join(', ')}. Close it and discard them?`
+  const handleDismissContextBanner = useCallback(
+    (sessionId: string) => {
+      ws.setPanes((prev) =>
+        prev.map((p) =>
+          p.kind === 'terminal' && p.id === sessionId ? { ...p, contextNeedsRestart: false } : p
         )
-      ) {
-        return;
-      }
-      for (const p of inTab) {
-        if (p.kind === 'terminal') {
-          window.jcode.killPty(p.id);
-        }
-      }
-      setPanes((prev) => prev.filter((p) => p.tabId !== tabId));
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === tabId);
-        const next = prev.filter((t) => t.id !== tabId);
-        if (activeTabId === tabId) {
-          const fallback = next[Math.max(0, idx - 1)] || next[0];
-          if (fallback) setActiveTabId(fallback.id);
-        }
-        return next;
-      });
-      setMaximizedId(null);
+      );
     },
-    [tabs.length, activeTabId]
+    [ws.setPanes]
   );
 
-  const commitTabRename = () => {
-    if (!editingTabId) return;
-    const trimmed = editingTabTitle.trim();
-    if (trimmed) {
-      setTabs((prev) => prev.map((t) => (t.id === editingTabId ? { ...t, title: trimmed } : t)));
-    }
-    setEditingTabId(null);
+  // Register pane descriptors in api.panes (moved into per-feature modules in Step 3).
+  const paneHandlersRef = useRef({
+    handleDirtyChange,
+    handleRenamePane: ws.handleRenamePane,
+    handleRestart,
+    handleDismissContextBanner,
+    openFileEditor,
+  });
+  paneHandlersRef.current = {
+    handleDirtyChange,
+    handleRenamePane: ws.handleRenamePane,
+    handleRestart,
+    handleDismissContextBanner,
+    openFileEditor,
   };
 
-  const tabPaneCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const p of panes) {
-      counts[p.tabId] = (counts[p.tabId] || 0) + 1;
-    }
-    return counts;
-  }, [panes]);
+  useMemo(() => {
+    api.panes.register<EditorSession>({
+      kind: 'editor',
+      layoutPreference: 'vertical',
+      isDirty: (pane) => pane.dirty,
+      confirmClose: (pane) =>
+        !pane.dirty ||
+        window.confirm(`"${pane.label}" has unsaved changes. Close it and discard them?`),
+      getWorkingDir: (pane) => dirname(pane.filePath),
+      render: (props) => (
+        <EditorPane
+          session={props.pane}
+          homeDir={props.homeDir}
+          keybindings={props.keybindings}
+          isVisible={props.isVisible}
+          isMaximized={props.isMaximized}
+          isFocused={props.isFocused}
+          isSwapTarget={props.isSwapTarget}
+          spanFullRow={props.spanFullRow}
+          gridOrder={props.gridOrder}
+          onFocus={props.onFocus}
+          onDirtyChange={(id, dirty) => paneHandlersRef.current.handleDirtyChange(id, dirty)}
+          onToggleMaximize={props.onToggleMaximize}
+          onMinimize={props.onMinimize}
+          onClose={props.onClose}
+          onDragStartPane={props.onDragStartPane}
+          onDragEndPane={props.onDragEndPane}
+        />
+      ),
+      renderTrayChip: ({ pane, onRestore, onClose }) => (
+        <div
+          className="tray-chip"
+          onClick={() => onRestore(pane.id)}
+          title={`Restore "${pane.label}" (${pane.filePath})`}
+        >
+          <FileCode2 size={12} style={{ color: '#60a5fa' }} />
+          <span style={{ fontWeight: 500 }}>{pane.label}</span>
+          {pane.dirty && <span className="status-dot" style={{ background: '#fbbf24' }} />}
+          <button
+            className="tray-chip-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose(pane.id);
+            }}
+            title="Close"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      ),
+    });
 
-  const activeTabPanes = useMemo(
-    () => panes.filter((p) => p.tabId === activeTabId),
-    [panes, activeTabId]
-  );
-  const visiblePanes = useMemo(
-    () => activeTabPanes.filter((p) => !p.minimized),
-    [activeTabPanes]
-  );
-  const minimizedPanes = useMemo(
-    () => activeTabPanes.filter((p) => p.minimized),
-    [activeTabPanes]
-  );
+    api.panes.register<DiffSession>({
+      kind: 'diff',
+      layoutPreference: 'vertical',
+      getWorkingDir: (pane) => pane.repoRoot,
+      render: (props) => (
+        <DiffPane
+          session={props.pane}
+          isVisible={props.isVisible}
+          isMaximized={props.isMaximized}
+          isFocused={props.isFocused}
+          isSwapTarget={props.isSwapTarget}
+          spanFullRow={props.spanFullRow}
+          gridOrder={props.gridOrder}
+          onFocus={props.onFocus}
+          onOpenEditor={(filePath) => paneHandlersRef.current.openFileEditor(filePath)}
+          onToggleMaximize={props.onToggleMaximize}
+          onMinimize={props.onMinimize}
+          onClose={props.onClose}
+          onDragStartPane={props.onDragStartPane}
+          onDragEndPane={props.onDragEndPane}
+        />
+      ),
+      renderTrayChip: ({ pane, onRestore, onClose }) => (
+        <div
+          className="tray-chip"
+          onClick={() => onRestore(pane.id)}
+          title={`Restore diff "${pane.label}" (${pane.relPath})`}
+        >
+          <FileDiff size={12} style={{ color: '#fbbf24' }} />
+          <span style={{ fontWeight: 500 }}>{pane.label}</span>
+          <button
+            className="tray-chip-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose(pane.id);
+            }}
+            title="Close"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      ),
+    });
 
-  const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeTabId),
-    [tabs, activeTabId]
-  );
-
-  // Default: side-by-side (horizontal) for CLIs only; up-and-down (vertical) if any pane is an editor/diff
-  const activeLayout: 'horizontal' | 'vertical' = useMemo(() => {
-    if (activeTab?.layoutOverride) return activeTab.layoutOverride;
-    const hasEditorOrDiff = visiblePanes.some((p) => p.kind === 'editor' || p.kind === 'diff');
-    return hasEditorOrDiff ? 'vertical' : 'horizontal';
-  }, [activeTab, visiblePanes]);
-
-  const effectiveMaximizedId =
-    maximizedId && activeTabPanes.some((p) => p.id === maximizedId) ? maximizedId : null;
-  const effectiveVisibleCount = effectiveMaximizedId
-    ? 1
-    : Math.min(4, Math.max(1, visiblePanes.length));
-  const gridClass =
-    visiblePanes.length === 0
-      ? 'count-1'
-      : `count-${effectiveVisibleCount} layout-${activeLayout}`;
-
-  const visibleOrderMap = useMemo(() => {
-    const map = new Map<string, number>();
-    visiblePanes.forEach((p, idx) => map.set(p.id, idx));
-    return map;
-  }, [visiblePanes]);
+    api.panes.register<TerminalSession>({
+      kind: 'terminal',
+      layoutPreference: 'horizontal',
+      isRunning: (pane) => pane.status === 'running',
+      onClose: (pane) => {
+        api.host.pty.kill(pane.id);
+      },
+      getWorkingDir: (pane) => pane.cwd,
+      render: (props) => (
+        <TerminalPane
+          session={props.pane}
+          homeDir={props.homeDir}
+          keybindings={props.keybindings}
+          isVisible={props.isVisible}
+          isMaximized={props.isMaximized}
+          isFocused={props.isFocused}
+          isSwapTarget={props.isSwapTarget}
+          spanFullRow={props.spanFullRow}
+          gridOrder={props.gridOrder}
+          onFocus={props.onFocus}
+          onRename={(id, nextLabel) => paneHandlersRef.current.handleRenamePane(id, nextLabel)}
+          onToggleMaximize={props.onToggleMaximize}
+          onMinimize={props.onMinimize}
+          onRestart={(id) => paneHandlersRef.current.handleRestart(id)}
+          onDismissContextBanner={(id) => paneHandlersRef.current.handleDismissContextBanner(id)}
+          onClose={props.onClose}
+          onDragStartPane={props.onDragStartPane}
+          onDragEndPane={props.onDragEndPane}
+        />
+      ),
+      renderTrayChip: ({ pane, onRestore, onClose }) => {
+        const preset = CLI_PRESETS[pane.cliKind];
+        return (
+          <div
+            className="tray-chip"
+            onClick={() => onRestore(pane.id)}
+            title={`Restore "${pane.label}" (${pane.cwd})`}
+          >
+            <span style={{ color: preset.accent, display: 'inline-flex' }}>
+              <CliIcon kind={pane.cliKind} size={12} />
+            </span>
+            <span style={{ fontWeight: 500 }}>{pane.label}</span>
+            <span className={`status-dot ${pane.status}`} />
+            <button
+              className="tray-chip-close"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(pane.id);
+              }}
+              title="Close"
+            >
+              <X size={11} />
+            </button>
+          </div>
+        );
+      },
+    });
+  }, [api]);
 
   const ghAvailableDirs = useMemo(() => {
     const seen = new Set<string>();
     const list: { label: string; path: string }[] = [];
-    for (const p of panes) {
-      const dir =
-        p.kind === 'terminal'
-          ? p.cwd
-          : p.kind === 'diff'
-            ? p.repoRoot
-            : dirname(p.filePath);
-      if (!seen.has(dir)) {
+    for (const p of ws.panes) {
+      const dir = api.panes.get(p.kind)?.getWorkingDir?.(p);
+      if (dir && !seen.has(dir)) {
         seen.add(dir);
         list.push({ label: `${p.label} (${basename(dir)})`, path: dir });
       }
@@ -882,12 +739,12 @@ export const App: React.FC = () => {
       }
     }
     return list;
-  }, [panes, pinnedRoots]);
+  }, [ws.panes, pinnedRoots, api]);
 
   const activeGhCwd = ghSelectedDir || ghAvailableDirs[0]?.path || '';
 
   const activeTerminalScope: ActiveTerminalScope | null = useMemo(() => {
-    const focused = activeTabPanes.find((p) => p.id === focusedId);
+    const focused = ws.activeTabPanes.find((p) => p.id === ws.focusedId);
     if (focused && focused.kind === 'terminal' && !focused.minimized) {
       return {
         sessionId: focused.id,
@@ -898,7 +755,7 @@ export const App: React.FC = () => {
         permittedPaths: focused.permittedPaths,
       };
     }
-    const visibleTerms = activeTabPanes.filter(
+    const visibleTerms = ws.activeTabPanes.filter(
       (p): p is TerminalSession => p.kind === 'terminal' && !p.minimized
     );
     if (visibleTerms.length === 1) {
@@ -913,11 +770,11 @@ export const App: React.FC = () => {
       };
     }
     return null;
-  }, [activeTabPanes, focusedId]);
+  }, [ws.activeTabPanes, ws.focusedId]);
 
   const cliCountByDir = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const p of panes) {
+    for (const p of ws.panes) {
       if (p.kind === 'terminal') {
         const seen = new Set<string>();
         for (const item of p.permittedPaths) {
@@ -930,81 +787,7 @@ export const App: React.FC = () => {
       }
     }
     return counts;
-  }, [panes]);
-
-  const computeWorkspaceDrop = (
-    e: React.DragEvent<HTMLDivElement>,
-    sourceId: string | null
-  ):
-    | { kind: 'edge'; zone: Exclude<DropZone, 'center'> }
-    | { kind: 'swap'; targetId: string }
-    | null => {
-    if (visiblePanes.length <= 1 || effectiveMaximizedId) return null;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
-    const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
-    const dLeft = rx;
-    const dRight = 1 - rx;
-    const dTop = ry;
-    const dBottom = 1 - ry;
-    const minEdge = Math.min(dLeft, dRight, dTop, dBottom);
-
-    if (minEdge <= 0.25) {
-      if (minEdge === dLeft) return { kind: 'edge', zone: 'left' };
-      if (minEdge === dRight) return { kind: 'edge', zone: 'right' };
-      if (minEdge === dTop) return { kind: 'edge', zone: 'top' };
-      return { kind: 'edge', zone: 'bottom' };
-    }
-
-    const paneEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-pane-id]');
-    const targetId = paneEl?.dataset.paneId || null;
-    if (targetId && targetId !== sourceId) {
-      return { kind: 'swap', targetId };
-    }
-    return null;
-  };
-
-  const handleGridDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes('text/jcode-pane')) return;
-    if (visiblePanes.length <= 1 || effectiveMaximizedId) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const nextDrop = computeWorkspaceDrop(e, draggingPaneId);
-    setWorkspaceDrop((prev) => {
-      if (prev === null && nextDrop === null) return prev;
-      if (
-        prev &&
-        nextDrop &&
-        prev.kind === nextDrop.kind &&
-        ((prev.kind === 'edge' && nextDrop.kind === 'edge' && prev.zone === nextDrop.zone) ||
-          (prev.kind === 'swap' && nextDrop.kind === 'swap' && prev.targetId === nextDrop.targetId))
-      ) {
-        return prev;
-      }
-      return nextDrop;
-    });
-  };
-
-  const handleGridDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      setWorkspaceDrop(null);
-    }
-  };
-
-  const handleGridDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes('text/jcode-pane')) return;
-    e.preventDefault();
-    const sourceId = e.dataTransfer.getData('text/jcode-pane') || draggingPaneId;
-    const target = computeWorkspaceDrop(e, sourceId);
-    setWorkspaceDrop(null);
-    setDraggingPaneId(null);
-    if (!sourceId || !target) return;
-    if (target.kind === 'edge') {
-      handleWorkspaceEdgeDrop(sourceId, target.zone);
-    } else {
-      handleSwapPanes(sourceId, target.targetId);
-    }
-  };
+  }, [ws.panes]);
 
   return (
     <div className="app-shell">
@@ -1044,344 +827,62 @@ export const App: React.FC = () => {
       />
 
       <main className="workspace-main">
-        <header
-          className={`workspace-topbar${dragOverTabTarget === '__new__' ? ' drag-over-new' : ''}`}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('text/jcode-pane')) {
-              e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
-              setDragOverTabTarget('__new__');
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-              setDragOverTabTarget((prev) => (prev === '__new__' ? null : prev));
-            }
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragOverTabTarget(null);
-            const paneId = e.dataTransfer.getData('text/jcode-pane');
-            if (paneId) handleDropPaneOnNewTab(paneId);
-          }}
-        >
-          <div className="topbar-tabs">
-            {tabs.map((tab) => {
-              const isActive = tab.id === activeTabId;
-              const isDragTarget = dragOverTabTarget === tab.id;
-              const count = tabPaneCounts[tab.id] || 0;
-              return (
-                <div
-                  key={tab.id}
-                  className={`workspace-tab${isActive ? ' active' : ''}${
-                    isDragTarget ? ' drag-over' : ''
-                  }`}
-                  onClick={() => {
-                    setActiveTabId(tab.id);
-                    setMaximizedId(null);
-                  }}
-                  onDoubleClick={() => {
-                    setEditingTabId(tab.id);
-                    setEditingTabTitle(tab.title);
-                  }}
-                  onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('text/jcode-pane')) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.dataTransfer.dropEffect = 'move';
-                      setDragOverTabTarget(tab.id);
-                    }
-                  }}
-                  onDragLeave={(e) => {
-                    e.stopPropagation();
-                    setDragOverTabTarget((prev) => (prev === tab.id ? null : prev));
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragOverTabTarget(null);
-                    const paneId = e.dataTransfer.getData('text/jcode-pane');
-                    if (paneId) movePaneToTab(paneId, tab.id);
-                  }}
-                  title="Double-click to rename, or drop a pane here"
-                >
-                  {editingTabId === tab.id ? (
-                    <input
-                      className="tab-rename-input"
-                      autoFocus
-                      value={editingTabTitle}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setEditingTabTitle(e.target.value)}
-                      onBlur={commitTabRename}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitTabRename();
-                        if (e.key === 'Escape') setEditingTabId(null);
-                      }}
-                    />
-                  ) : (
-                    <span className="workspace-tab-title">{tab.title}</span>
-                  )}
-                  {count > 0 && <span className="workspace-tab-count">{count}</span>}
-                  {tabs.length > 1 && (
-                    <button
-                      className="workspace-tab-close"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCloseTab(tab.id);
-                      }}
-                      title="Close tab"
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+        <WorkspaceTopbar
+          tabs={ws.tabs}
+          activeTabId={ws.activeTabId}
+          tabPaneCounts={ws.tabPaneCounts}
+          effectiveMaximizedId={ws.effectiveMaximizedId}
+          rightPanel={rightPanel}
+          keybindings={keybindings}
+          onSelectTab={ws.selectTab}
+          onRenameTab={ws.renameTab}
+          onCloseTab={ws.handleCloseTab}
+          onCreateEmptyTab={ws.createEmptyTab}
+          onMovePaneToTab={ws.movePaneToTab}
+          onDropPaneOnNewTab={ws.handleDropPaneOnNewTab}
+          onLaunchCliInNewTab={launchCliInNewTab}
+          onRestoreGrid={() => ws.setMaximizedId(null)}
+          onOpenNewFolder={() =>
+            setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
+          }
+          onToggleRightPanel={(panel) =>
+            setRightPanel((prev) => (prev === panel ? null : panel))
+          }
+        />
 
-            <div className="new-tab-wrapper">
-              <button
-                className={`workspace-tab-add${dragOverTabTarget === '__new__' ? ' drag-over' : ''}`}
-                onClick={createEmptyTab}
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes('text/jcode-pane')) {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    setDragOverTabTarget('__new__');
-                  }
-                }}
-                onDragLeave={() =>
-                  setDragOverTabTarget((prev) => (prev === '__new__' ? null : prev))
-                }
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragOverTabTarget(null);
-                  const paneId = e.dataTransfer.getData('text/jcode-pane');
-                  if (paneId) handleDropPaneOnNewTab(paneId);
-                }}
-                title={`New tab (${formatShortcut(keybindings.newTab)}) — or drag any terminal header here`}
-              >
-                <Plus size={14} />
-              </button>
-              <div className="new-tab-launchers">
-                <button
-                  className="cli-mini-btn agy"
-                  title="New tab with agy (pick folder)"
-                  onClick={() => launchCliInNewTab('agy')}
-                >
-                  <CliIcon kind="agy" size={14} />
-                </button>
-                <button
-                  className="cli-mini-btn claude"
-                  title="New tab with claude (pick folder)"
-                  onClick={() => launchCliInNewTab('claude')}
-                >
-                  <CliIcon kind="claude" size={14} />
-                </button>
-                <button
-                  className="cli-mini-btn codex"
-                  title="New tab with codex (pick folder)"
-                  onClick={() => launchCliInNewTab('codex')}
-                >
-                  <CliIcon kind="codex" size={14} />
-                </button>
-                <button
-                  className="cli-mini-btn shell"
-                  title="New tab with terminal (pick folder)"
-                  onClick={() => launchCliInNewTab('shell')}
-                >
-                  <CliIcon kind="shell" size={12} />
-                </button>
-                <button
-                  className="cli-mini-btn custom"
-                  title="New tab with custom command (pick folder)"
-                  onClick={() => launchCliInNewTab('custom')}
-                >
-                  <Ellipsis size={13} />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="topbar-right">
-            {effectiveMaximizedId && (
-              <button className="text-btn" onClick={() => setMaximizedId(null)}>
-                Restore Grid
-              </button>
-            )}
-            <button
-              className="text-btn"
-              onClick={() =>
-                setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
-              }
-              title={`Create a new folder and launch a CLI inside it (${formatShortcut(keybindings.newFolderLaunch)})`}
-            >
-              New Folder + Launch
-            </button>
-            <div className="panel-switcher" role="group" aria-label="Side panels">
-              <button
-                className={`text-btn${rightPanel === 'skills' ? ' active' : ''}`}
-                onClick={() => setRightPanel((prev) => (prev === 'skills' ? null : 'skills'))}
-                title="Universal j-code skills (~/.j-code/skills)"
-              >
-                Skills
-              </button>
-              <button
-                className={`text-btn${rightPanel === 'github' ? ' active' : ''}`}
-                onClick={() => setRightPanel((prev) => (prev === 'github' ? null : 'github'))}
-                title={`Toggle GitHub panel (${formatShortcut(keybindings.toggleGitHub)})`}
-              >
-                GitHub
-              </button>
-              <button
-                className={`text-btn${rightPanel === 'settings' ? ' active' : ''}`}
-                onClick={() => setRightPanel((prev) => (prev === 'settings' ? null : 'settings'))}
-                title={`Customize keybindings (${formatShortcut(keybindings.toggleSettings)})`}
-              >
-                Settings
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <div
-          className={`terminal-grid-container ${gridClass}`}
-          onDragOver={handleGridDragOver}
-          onDragLeave={handleGridDragLeave}
-          onDrop={handleGridDrop}
-        >
-          {workspaceDrop?.kind === 'edge' && (
-            <div className="workspace-drop-overlay">
-              <div className={`pane-drop-indicator zone-${workspaceDrop.zone}`} />
-            </div>
-          )}
-          {visiblePanes.length === 0 && (
-            <div className="workspace-empty">
-              <div className="empty-shortcuts">
-                <div className="empty-shortcut-row">
-                  <span>New folder & launch</span>
-                  <span className="kbd-hint">{formatShortcut(keybindings.newFolderLaunch)}</span>
-                </div>
-                <div className="empty-shortcut-row">
-                  <span>New tab</span>
-                  <span className="kbd-hint">{formatShortcut(keybindings.newTab)}</span>
-                </div>
-                <div className="empty-shortcut-row">
-                  <span>Launch CLI / terminal</span>
-                  <span>Hover any folder</span>
-                </div>
-                <div className="empty-shortcut-row">
-                  <span>Open code editor</span>
-                  <span>Click any file</span>
-                </div>
-                <div className="empty-shortcut-row">
-                  <span>Move pane to new tab</span>
-                  <span>Drag header onto +</span>
-                </div>
-              </div>
-              <div className="empty-actions">
-                {pinnedRoots.length === 0 && (
-                  <button className="primary-btn" onClick={handlePinRoot}>
-                    <Plus size={13} /> Pin Folder
-                  </button>
-                )}
-                <button
-                  className="secondary-btn"
-                  onClick={() =>
-                    setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
-                  }
-                >
-                  <FolderPlus size={13} /> New Folder & Launch
-                </button>
-              </div>
-            </div>
-          )}
-
-          {panes.map((pane) => {
-            const inActiveTab = pane.tabId === activeTabId;
-            const isVisible =
-              inActiveTab &&
-              (effectiveMaximizedId ? pane.id === effectiveMaximizedId : !pane.minimized);
-            const visibleIdx = inActiveTab ? (visibleOrderMap.get(pane.id) ?? 0) : 0;
-            const spanFullRow = false;
-            const isSwapTarget =
-              workspaceDrop?.kind === 'swap' && workspaceDrop.targetId === pane.id;
-
-            if (pane.kind === 'diff') {
-              return (
-                <DiffPane
-                  key={pane.id}
-                  session={pane}
-                  isVisible={isVisible}
-                  isMaximized={effectiveMaximizedId === pane.id}
-                  isFocused={focusedId === pane.id}
-                  isSwapTarget={isSwapTarget}
-                  spanFullRow={spanFullRow}
-                  gridOrder={visibleIdx}
-                  onFocus={setFocusedId}
-                  onOpenEditor={openFileEditor}
-                  onToggleMaximize={handleToggleMaximize}
-                  onMinimize={handleMinimize}
-                  onClose={handleClose}
-                  onDragStartPane={handleDragStartPane}
-                  onDragEndPane={handleDragEndPane}
-                />
-              );
-            }
-
-            if (pane.kind === 'editor') {
-              return (
-                <EditorPane
-                  key={pane.id}
-                  session={pane}
-                  homeDir={homeDir}
-                  keybindings={keybindings}
-                  isVisible={isVisible}
-                  isMaximized={effectiveMaximizedId === pane.id}
-                  isFocused={focusedId === pane.id}
-                  isSwapTarget={isSwapTarget}
-                  spanFullRow={spanFullRow}
-                  gridOrder={visibleIdx}
-                  onFocus={setFocusedId}
-                  onDirtyChange={handleDirtyChange}
-                  onToggleMaximize={handleToggleMaximize}
-                  onMinimize={handleMinimize}
-                  onClose={handleClose}
-                  onDragStartPane={handleDragStartPane}
-                  onDragEndPane={handleDragEndPane}
-                />
-              );
-            }
-
-            return (
-              <TerminalPane
-                key={pane.id}
-                session={pane}
-                homeDir={homeDir}
-                keybindings={keybindings}
-                isVisible={isVisible}
-                isMaximized={effectiveMaximizedId === pane.id}
-                isFocused={focusedId === pane.id}
-                isSwapTarget={isSwapTarget}
-                spanFullRow={spanFullRow}
-                gridOrder={visibleIdx}
-                onFocus={setFocusedId}
-                onRename={handleRename}
-                onToggleMaximize={handleToggleMaximize}
-                onMinimize={handleMinimize}
-                onRestart={handleRestart}
-                onDismissContextBanner={handleDismissContextBanner}
-                onClose={handleClose}
-                onDragStartPane={handleDragStartPane}
-                onDragEndPane={handleDragEndPane}
-              />
-            );
-          })}
-        </div>
+        <WorkspaceGrid
+          panes={ws.panes}
+          visiblePanes={ws.visiblePanes}
+          activeTabId={ws.activeTabId}
+          homeDir={homeDir}
+          keybindings={keybindings}
+          gridClass={ws.gridClass}
+          visibleOrderMap={ws.visibleOrderMap}
+          effectiveMaximizedId={ws.effectiveMaximizedId}
+          focusedId={ws.focusedId}
+          draggingPaneId={ws.draggingPaneId}
+          workspaceDrop={ws.workspaceDrop}
+          hasPinnedRoots={pinnedRoots.length > 0}
+          onSetWorkspaceDrop={ws.setWorkspaceDrop}
+          onSetDraggingPaneId={ws.setDraggingPaneId}
+          onFocus={ws.setFocusedId}
+          onToggleMaximize={ws.handleToggleMaximize}
+          onMinimize={ws.handleMinimize}
+          onClose={ws.handleClose}
+          onDragStartPane={ws.handleDragStartPane}
+          onDragEndPane={ws.handleDragEndPane}
+          onEdgeDrop={ws.handleWorkspaceEdgeDrop}
+          onSwapPanes={ws.handleSwapPanes}
+          onPinRoot={handlePinRoot}
+          onOpenNewFolder={() =>
+            setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
+          }
+        />
 
         <MinimizedTray
-          panes={minimizedPanes}
-          onRestore={handleRestore}
-          onClose={handleClose}
+          panes={ws.minimizedPanes}
+          onRestore={ws.handleRestore}
+          onClose={ws.handleClose}
         />
       </main>
 
@@ -1427,12 +928,7 @@ export const App: React.FC = () => {
         }
         onSubmit={({ cwd, command, label }) => {
           if (customCmdModal.newTab) {
-            const newTabId = makeId('tab');
-            setTabs((prev) => [
-              ...prev,
-              { id: newTabId, title: label?.trim() || basename(cwd) },
-            ]);
-            setActiveTabId(newTabId);
+            const newTabId = ws.createTabWithTitle(label?.trim() || basename(cwd));
             launchTerminal(cwd, 'custom', command, label, newTabId, customCmdModal.targetFile);
           } else {
             launchTerminal(cwd, 'custom', command, label, undefined, customCmdModal.targetFile);

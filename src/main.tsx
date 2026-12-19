@@ -3,6 +3,9 @@ import ReactDOM from 'react-dom/client';
 import '@xterm/xterm/css/xterm.css';
 import './index.css';
 import { App } from './App';
+import { createModuleApi, ModuleApiProvider } from './core';
+
+const moduleApi = createModuleApi(window.jcode);
 
 // Platform classes drive the per-OS styling in index.css (title bar layout, backdrop fallback).
 document.documentElement.classList.add(
@@ -22,6 +25,8 @@ window.addEventListener('drop', (e) => {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <ModuleApiProvider api={moduleApi}>
+      <App />
+    </ModuleApiProvider>
   </React.StrictMode>
 );
