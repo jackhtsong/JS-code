@@ -214,6 +214,21 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         return false;
       }
 
+      // Shift+Enter -> newline instead of submit. xterm sends a bare CR for it; send ESC+CR
+      // (Meta+Enter), which claude/codex/agy read as "insert newline" and zsh inserts as one.
+      if (
+        e.key === 'Enter' &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.isComposing
+      ) {
+        e.preventDefault();
+        host.pty.write(session.id, '\x1b\r');
+        return false;
+      }
+
       if (!IS_MAC) {
         const ctrlOnly = e.ctrlKey && !e.metaKey && !e.altKey;
         // Ctrl+C copies when text is selected, otherwise falls through to send SIGINT;
