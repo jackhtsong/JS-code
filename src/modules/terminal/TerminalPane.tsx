@@ -18,7 +18,7 @@ interface TerminalPaneProps {
   isMaximized: boolean;
   isFocused: boolean;
   isSwapTarget: boolean;
-  spanFullRow: boolean;
+  gridArea: string | undefined;
   gridOrder: number;
   onFocus: (id: string) => void;
   onRename: (id: string, nextLabel: string) => void;
@@ -77,7 +77,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   isMaximized,
   isFocused,
   isSwapTarget,
-  spanFullRow,
+  gridArea,
   gridOrder,
   onFocus,
   onRename,
@@ -422,7 +422,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [host, isVisible, isMaximized, spanFullRow, gridOrder, isFocused, session.id]);
+  }, [host, isVisible, isMaximized, gridArea, gridOrder, isFocused, session.id]);
 
   const commitRename = () => {
     const trimmed = draftLabel.trim();
@@ -456,10 +456,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   return (
     <div
       data-pane-id={session.id}
-      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${
-        spanFullRow ? ' span-full-row' : ''
-      }${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
-      style={{ order: gridOrder }}
+      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
+      style={{ order: gridOrder, gridArea }}
       onMouseDown={() => onFocus(session.id)}
     >
       <div

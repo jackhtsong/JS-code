@@ -205,7 +205,7 @@ export function createTerminalModule(
             isMaximized={props.isMaximized}
             isFocused={props.isFocused}
             isSwapTarget={props.isSwapTarget}
-            spanFullRow={props.spanFullRow}
+            gridArea={props.gridArea}
             gridOrder={props.gridOrder}
             onFocus={props.onFocus}
             onRename={ws.handleRenamePane}

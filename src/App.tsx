@@ -369,7 +369,7 @@ export const App: React.FC = () => {
           activeTabId={ws.activeTabId}
           homeDir={homeDir}
           keybindings={keybindings}
-          gridClass={ws.gridClass}
+          gridAreaMap={ws.gridAreaMap}
           visibleOrderMap={ws.visibleOrderMap}
           effectiveMaximizedId={ws.effectiveMaximizedId}
           focusedId={ws.focusedId}

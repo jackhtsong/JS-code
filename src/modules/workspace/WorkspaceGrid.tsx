@@ -11,7 +11,7 @@ interface WorkspaceGridProps {
   activeTabId: string;
   homeDir: string;
   keybindings: KeybindingsMap;
-  gridClass: string;
+  gridAreaMap: Map<string, string>;
   visibleOrderMap: Map<string, number>;
   effectiveMaximizedId: string | null;
   focusedId: string | null;
@@ -38,7 +38,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   activeTabId,
   homeDir,
   keybindings,
-  gridClass,
+  gridAreaMap,
   visibleOrderMap,
   effectiveMaximizedId,
   focusedId,
@@ -133,7 +133,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
 
   return (
     <div
-      className={`terminal-grid-container ${gridClass}`}
+      className="terminal-grid-container"
       onDragOver={handleGridDragOver}
       onDragLeave={handleGridDragLeave}
       onDrop={handleGridDrop}
@@ -203,7 +203,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
               isMaximized: effectiveMaximizedId === pane.id,
               isFocused: focusedId === pane.id,
               isSwapTarget,
-              spanFullRow: false,
+              gridArea: isVisible ? gridAreaMap.get(pane.id) : undefined,
               gridOrder: visibleIdx,
               onFocus,
               onToggleMaximize,

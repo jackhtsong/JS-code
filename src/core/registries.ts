@@ -18,7 +18,8 @@ export interface PaneRenderProps<TPane extends BasePane = BasePane> {
   isMaximized: boolean;
   isFocused: boolean;
   isSwapTarget: boolean;
-  spanFullRow: boolean;
+  /** CSS grid-area of this pane in the workspace's 2x2 grid (undefined when hidden). */
+  gridArea: string | undefined;
   gridOrder: number;
   onFocus: (id: string) => void;
   onToggleMaximize: (id: string) => void;

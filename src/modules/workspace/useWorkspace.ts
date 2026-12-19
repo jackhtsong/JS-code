@@ -9,6 +9,47 @@ export function makeWorkspaceId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export type BigSlot = NonNullable<WorkspaceTab['bigSlot']>;
+
+// The workspace is always a 2x2 grid; areas are "row-start / col-start / row-end / col-end".
+const AREA = {
+  full: '1 / 1 / 3 / 3',
+  left: '1 / 1 / 3 / 2',
+  right: '1 / 2 / 3 / 3',
+  top: '1 / 1 / 2 / 3',
+  bottom: '2 / 1 / 3 / 3',
+  tl: '1 / 1 / 2 / 2',
+  tr: '1 / 2 / 2 / 3',
+  bl: '2 / 1 / 3 / 2',
+  br: '2 / 2 / 3 / 3',
+} as const;
+
+/** Grid areas for `count` visible panes, in visible order. */
+export function layoutAreas(
+  count: number,
+  orientation: 'horizontal' | 'vertical',
+  bigSlot: BigSlot
+): string[] {
+  if (count <= 1) return [AREA.full];
+  if (count === 2) {
+    return orientation === 'horizontal' ? [AREA.left, AREA.right] : [AREA.top, AREA.bottom];
+  }
+  if (count === 3) {
+    // The big pane is first for left/top and last for right/bottom, matching edge drops.
+    switch (bigSlot) {
+      case 'left':
+        return [AREA.left, AREA.tr, AREA.br];
+      case 'right':
+        return [AREA.tl, AREA.bl, AREA.right];
+      case 'top':
+        return [AREA.top, AREA.bl, AREA.br];
+      case 'bottom':
+        return [AREA.tl, AREA.tr, AREA.bottom];
+    }
+  }
+  return [AREA.tl, AREA.tr, AREA.bl, AREA.br];
+}
+
 export type WorkspaceDropState =
   | { kind: 'edge'; zone: Exclude<DropZone, 'center'> }
   | { kind: 'swap'; targetId: string }
@@ -209,9 +250,12 @@ export function useWorkspace<TPane extends BasePane>() {
 
   const handleWorkspaceEdgeDrop = useCallback(
     (sourceId: string, zone: Exclude<DropZone, 'center'>) => {
+      // The dropped pane takes that edge: the big slot with three panes, a half with two.
       const nextLayout = zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
       setTabs((prev) =>
-        prev.map((t) => (t.id === activeTabId ? { ...t, layoutOverride: nextLayout } : t))
+        prev.map((t) =>
+          t.id === activeTabId ? { ...t, layoutOverride: nextLayout, bigSlot: zone } : t
+        )
       );
 
       setPanes((prev) => {
@@ -352,13 +396,20 @@ export function useWorkspace<TPane extends BasePane>() {
 
   const effectiveMaximizedId =
     maximizedId && activeTabPanes.some((p) => p.id === maximizedId) ? maximizedId : null;
-  const effectiveVisibleCount = effectiveMaximizedId
-    ? 1
-    : Math.min(MAX_VISIBLE_PANES, Math.max(1, visiblePanes.length));
-  const gridClass =
-    visiblePanes.length === 0
-      ? 'count-1'
-      : `count-${effectiveVisibleCount} layout-${activeLayout}`;
+  const bigSlot: BigSlot =
+    activeTab?.bigSlot ?? (activeLayout === 'vertical' ? 'top' : 'left');
+
+  const gridAreaMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (effectiveMaximizedId) {
+      map.set(effectiveMaximizedId, AREA.full);
+      return map;
+    }
+    const shown = visiblePanes.slice(0, MAX_VISIBLE_PANES);
+    const areas = layoutAreas(shown.length, activeLayout, bigSlot);
+    shown.forEach((p, idx) => map.set(p.id, areas[idx]));
+    return map;
+  }, [effectiveMaximizedId, visiblePanes, activeLayout, bigSlot]);
 
   const visibleOrderMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -402,7 +453,7 @@ export function useWorkspace<TPane extends BasePane>() {
     activeTabPanes,
     visiblePanes,
     minimizedPanes,
-    gridClass,
+    gridAreaMap,
     visibleOrderMap,
     createEmptyTab,
     createTabWithTitle,

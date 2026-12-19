@@ -19,6 +19,8 @@ export interface WorkspaceTab {
   id: string;
   title: string;
   layoutOverride?: 'horizontal' | 'vertical';
+  /** With three panes in the 2x2 grid: which side the big (1x2 or 2x1) pane sits on. */
+  bigSlot?: 'left' | 'right' | 'top' | 'bottom';
 }
 
 export interface PermittedContextItem {

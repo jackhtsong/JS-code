@@ -17,7 +17,7 @@ interface DiffPaneProps {
   isMaximized: boolean;
   isFocused: boolean;
   isSwapTarget: boolean;
-  spanFullRow: boolean;
+  gridArea: string | undefined;
   gridOrder: number;
   onFocus: (id: string) => void;
   onToggleMaximize: (id: string) => void;
@@ -47,7 +47,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   isMaximized,
   isFocused,
   isSwapTarget,
-  spanFullRow,
+  gridArea,
   gridOrder,
   onFocus,
   onToggleMaximize,
@@ -93,10 +93,8 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   return (
     <div
       data-pane-id={session.id}
-      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${
-        spanFullRow ? ' span-full-row' : ''
-      }${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
-      style={{ order: gridOrder }}
+      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
+      style={{ order: gridOrder, gridArea }}
       onMouseDown={() => onFocus(session.id)}
     >
       <div

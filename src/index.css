@@ -743,40 +743,13 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* Always 2x2: each pane takes a quarter, a half (1x2 / 2x1) or the whole grid. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
   padding: 0 6px 6px 0;
   background: transparent;
   position: relative;
-}
-
-.terminal-grid-container.count-1 {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr;
-}
-
-.terminal-grid-container.count-2.layout-horizontal {
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr;
-}
-
-.terminal-grid-container.count-2.layout-vertical {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr 1fr;
-}
-
-.terminal-grid-container.count-3.layout-horizontal {
-  grid-template-columns: 1fr 1fr 1fr;
-  grid-template-rows: 1fr;
-}
-
-.terminal-grid-container.count-3.layout-vertical {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr 1fr 1fr;
-}
-
-.terminal-grid-container.count-4 {
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
 }
 
 /* Empty Canvas — shaped like a single terminal pane */
@@ -837,10 +810,6 @@ body {
 
 .terminal-pane.hidden-pane {
   display: none;
-}
-
-.terminal-pane.span-full-row {
-  grid-column: 1 / -1;
 }
 
 .terminal-pane::after {

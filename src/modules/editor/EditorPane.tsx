@@ -51,7 +51,7 @@ interface EditorPaneProps {
   isMaximized: boolean;
   isFocused: boolean;
   isSwapTarget: boolean;
-  spanFullRow: boolean;
+  gridArea: string | undefined;
   gridOrder: number;
   onFocus: (id: string) => void;
   onDirtyChange: (id: string, dirty: boolean) => void;
@@ -173,7 +173,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   isMaximized,
   isFocused,
   isSwapTarget,
-  spanFullRow,
+  gridArea,
   gridOrder,
   onFocus,
   onDirtyChange,
@@ -363,10 +363,8 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   return (
     <div
       data-pane-id={session.id}
-      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${
-        spanFullRow ? ' span-full-row' : ''
-      }${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
-      style={{ order: gridOrder }}
+      className={`terminal-pane${!isVisible ? ' hidden-pane' : ''}${isFocused ? ' focused' : ''}${isSwapTarget ? ' drag-over' : ''}`}
+      style={{ order: gridOrder, gridArea }}
       onMouseDown={() => onFocus(session.id)}
     >
       <div
