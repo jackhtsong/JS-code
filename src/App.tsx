@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ActiveTerminalScope,
   CLI_PRESETS,
@@ -22,10 +22,10 @@ import {
   createTerminalModule,
   type LaunchTerminalPayload,
 } from './modules/terminal';
+import { createGitHubModule, type GitHubPanelState } from './modules/github';
+import { createSkillsModule } from './modules/skills';
+import { createSettingsModule, type SettingsPanelState } from './modules/settings';
 import { Sidebar } from './components/Sidebar';
-import { GitHubPanel } from './components/GitHubPanel';
-import { SkillsPanel } from './components/SkillsPanel';
-import { SettingsPanel } from './components/SettingsPanel';
 import {
   DEFAULT_KEYBINDINGS,
   KeyAction,
@@ -50,9 +50,10 @@ export const App: React.FC = () => {
   const [refreshToken, setRefreshToken] = useState(0);
 
   const [lastCliKind, setLastCliKind] = useState<CliKind>('claude');
-  const [rightPanel, setRightPanel] = useState<'github' | 'skills' | 'settings' | null>(null);
+  const [rightPanel, setRightPanel] = useState<string | null>(null);
   const [ghSelectedDir, setGhSelectedDir] = useState<string>('');
   const [keybindings, setKeybindings] = useState<KeybindingsMap>({ ...DEFAULT_KEYBINDINGS });
+  const [, setModulesVersion] = useState(0);
 
   const [newFolderModal, setNewFolderModal] = useState<{ open: boolean; parentDir: string }>({
     open: false,
@@ -68,12 +69,28 @@ export const App: React.FC = () => {
     targetDir: '',
   });
 
-  useEffect(() => {
-    return registerModules(api, [
+  const githubStateRef = useRef<GitHubPanelState>({
+    activeCwd: '',
+    availableDirs: [],
+    onSelectDir: setGhSelectedDir,
+  });
+  const settingsStateRef = useRef<SettingsPanelState>({
+    keybindings,
+    onUpdateKeybinding: () => {},
+    onResetKeybindings: () => {},
+  });
+
+  useLayoutEffect(() => {
+    const cleanup = registerModules(api, [
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
       createTerminalModule(ws.controller, { onLastCliKindChange: setLastCliKind }),
+      createSkillsModule(),
+      createGitHubModule(() => githubStateRef.current),
+      createSettingsModule(() => settingsStateRef.current),
     ]);
+    setModulesVersion((v) => v + 1);
+    return cleanup;
   }, [api, ws.controller]);
 
   useEffect(() => {
@@ -116,16 +133,16 @@ export const App: React.FC = () => {
       if (matchesShortcut(e, keybindings.newFolderLaunch)) {
         e.preventDefault();
         setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir });
-      } else if (matchesShortcut(e, keybindings.toggleGitHub)) {
-        e.preventDefault();
-        setRightPanel((prev) => (prev === 'github' ? null : 'github'));
-      } else if (matchesShortcut(e, keybindings.toggleSkills)) {
-        e.preventDefault();
-        setRightPanel((prev) => (prev === 'skills' ? null : 'skills'));
-      } else if (matchesShortcut(e, keybindings.toggleSettings)) {
-        e.preventDefault();
-        setRightPanel((prev) => (prev === 'settings' ? null : 'settings'));
-      } else if (matchesShortcut(e, keybindings.newTab)) {
+        return;
+      }
+      for (const panel of api.panels.list()) {
+        if (panel.shortcutAction && matchesShortcut(e, keybindings[panel.shortcutAction])) {
+          e.preventDefault();
+          setRightPanel((prev) => (prev === panel.id ? null : panel.id));
+          return;
+        }
+      }
+      if (matchesShortcut(e, keybindings.newTab)) {
         e.preventDefault();
         ws.createEmptyTab();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key >= '1' && e.key <= '9') {
@@ -138,7 +155,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings]);
+  }, [api, pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings]);
 
   const handlePinRoot = useCallback(async () => {
     const picked = await api.host.fs.pickDirectory();
@@ -281,6 +298,20 @@ export const App: React.FC = () => {
 
   const activeGhCwd = ghSelectedDir || ghAvailableDirs[0]?.path || '';
 
+  githubStateRef.current = {
+    activeCwd: activeGhCwd,
+    availableDirs: ghAvailableDirs,
+    onSelectDir: setGhSelectedDir,
+  };
+  settingsStateRef.current = {
+    keybindings,
+    onUpdateKeybinding: handleUpdateKeybinding,
+    onResetKeybindings: handleResetKeybindings,
+  };
+
+  const panels = api.panels.list();
+  const activePanel = rightPanel ? api.panels.get(rightPanel) : undefined;
+
   const activeTerminalScope: ActiveTerminalScope | null = useMemo(() => {
     const focused = ws.activeTabPanes.find((p) => p.id === ws.focusedId);
     if (focused && focused.kind === 'terminal' && !focused.minimized) {
@@ -370,6 +401,7 @@ export const App: React.FC = () => {
           activeTabId={ws.activeTabId}
           tabPaneCounts={ws.tabPaneCounts}
           effectiveMaximizedId={ws.effectiveMaximizedId}
+          panels={panels}
           rightPanel={rightPanel}
           keybindings={keybindings}
           onSelectTab={ws.selectTab}
@@ -424,25 +456,7 @@ export const App: React.FC = () => {
         />
       </main>
 
-      {rightPanel === 'github' && (
-        <GitHubPanel
-          activeCwd={activeGhCwd}
-          availableDirs={ghAvailableDirs}
-          onSelectDir={setGhSelectedDir}
-          onClose={() => setRightPanel(null)}
-        />
-      )}
-
-      {rightPanel === 'skills' && <SkillsPanel onClose={() => setRightPanel(null)} />}
-
-      {rightPanel === 'settings' && (
-        <SettingsPanel
-          keybindings={keybindings}
-          onUpdateKeybinding={handleUpdateKeybinding}
-          onResetKeybindings={handleResetKeybindings}
-          onClose={() => setRightPanel(null)}
-        />
-      )}
+      {activePanel?.render({ onClose: () => setRightPanel(null) })}
 
       <NewFolderModal
         isOpen={newFolderModal.open}

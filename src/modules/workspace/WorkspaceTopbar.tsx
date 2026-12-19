@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Ellipsis, Plus, X } from 'lucide-react';
+import type { PanelDescriptor } from '../../core';
 import type { CliKind, WorkspaceTab } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { formatShortcut, type KeybindingsMap } from '../../keybindings';
@@ -9,7 +10,8 @@ interface WorkspaceTopbarProps {
   activeTabId: string;
   tabPaneCounts: Record<string, number>;
   effectiveMaximizedId: string | null;
-  rightPanel: 'github' | 'skills' | 'settings' | null;
+  panels: PanelDescriptor[];
+  rightPanel: string | null;
   keybindings: KeybindingsMap;
   onSelectTab: (tabId: string) => void;
   onRenameTab: (tabId: string, title: string) => void;
@@ -20,7 +22,7 @@ interface WorkspaceTopbarProps {
   onLaunchCliInNewTab: (cliKind: CliKind) => void;
   onRestoreGrid: () => void;
   onOpenNewFolder: () => void;
-  onToggleRightPanel: (panel: 'github' | 'skills' | 'settings') => void;
+  onToggleRightPanel: (panelId: string) => void;
 }
 
 export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
@@ -28,6 +30,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   activeTabId,
   tabPaneCounts,
   effectiveMaximizedId,
+  panels,
   rightPanel,
   keybindings,
   onSelectTab,
@@ -221,27 +224,26 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
           New Folder + Launch
         </button>
         <div className="panel-switcher" role="group" aria-label="Side panels">
-          <button
-            className={`text-btn${rightPanel === 'skills' ? ' active' : ''}`}
-            onClick={() => onToggleRightPanel('skills')}
-            title="Universal j-code skills (~/.j-code/skills)"
-          >
-            Skills
-          </button>
-          <button
-            className={`text-btn${rightPanel === 'github' ? ' active' : ''}`}
-            onClick={() => onToggleRightPanel('github')}
-            title={`Toggle GitHub panel (${formatShortcut(keybindings.toggleGitHub)})`}
-          >
-            GitHub
-          </button>
-          <button
-            className={`text-btn${rightPanel === 'settings' ? ' active' : ''}`}
-            onClick={() => onToggleRightPanel('settings')}
-            title={`Customize keybindings (${formatShortcut(keybindings.toggleSettings)})`}
-          >
-            Settings
-          </button>
+          {panels.map((panel) => {
+            const shortcut = panel.shortcutAction
+              ? formatShortcut(keybindings[panel.shortcutAction])
+              : '';
+            const title = panel.tooltip
+              ? shortcut
+                ? `${panel.tooltip} (${shortcut})`
+                : panel.tooltip
+              : panel.title;
+            return (
+              <button
+                key={panel.id}
+                className={`text-btn${rightPanel === panel.id ? ' active' : ''}`}
+                onClick={() => onToggleRightPanel(panel.id)}
+                title={title}
+              >
+                {panel.title}
+              </button>
+            );
+          })}
         </div>
       </div>
     </header>

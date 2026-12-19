@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, FolderOpen, Plus, Trash2, ExternalLink } from 'lucide-react';
-import { PanelCloseButton } from './PanelCloseButton';
-import { CLI_PRESETS, LinkStatus, SkillsPayload, SkillTarget } from '../types';
-import { CliIcon } from './CliIcons';
+import { useModuleApi } from '../../core';
+import { PanelCloseButton } from '../../components/PanelCloseButton';
+import { CLI_PRESETS, LinkStatus, SkillsPayload, SkillTarget } from '../../types';
+import { CliIcon } from '../../components/CliIcons';
 
 interface SkillsPanelProps {
   onClose: () => void;
@@ -11,6 +12,7 @@ interface SkillsPanelProps {
 const TARGETS: SkillTarget[] = ['agy', 'claude', 'codex'];
 
 export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
+  const { host } = useModuleApi();
   const [data, setData] = useState<SkillsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -21,12 +23,12 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await window.jcode.listSkills();
+      const res = await host.skills.list();
       setData(res);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [host]);
 
   useEffect(() => {
     load();
@@ -40,7 +42,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
     }
     setError(null);
     try {
-      const { payload, skillMdPath } = await window.jcode.createSkill({
+      const { payload, skillMdPath } = await host.skills.create({
         name: name.trim(),
         description: description.trim(),
       });
@@ -48,7 +50,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
       setName('');
       setDescription('');
       setCreating(false);
-      window.jcode.openFileExternal(skillMdPath);
+      host.fs.openExternal(skillMdPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create skill');
     }
@@ -57,7 +59,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
   const handleSyncAll = async () => {
     setLoading(true);
     try {
-      const res = await window.jcode.syncAllSkills();
+      const res = await host.skills.syncAll();
       setData(res);
     } finally {
       setLoading(false);
@@ -65,7 +67,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
   };
 
   const handleToggle = async (slug: string, target: SkillTarget) => {
-    const res = await window.jcode.toggleSkillTarget(slug, target);
+    const res = await host.skills.toggleTarget(slug, target);
     setData(res);
   };
 
@@ -78,7 +80,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
       return;
     }
     try {
-      const res = await window.jcode.deleteSkill(slug);
+      const res = await host.skills.delete(slug);
       setData(res);
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Failed to delete skill');
@@ -104,7 +106,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
             {data?.rootDir && (
               <button
                 className="icon-btn"
-                onClick={() => window.jcode.revealInFinder(data.rootDir)}
+                onClick={() => host.fs.revealInFinder(data.rootDir)}
                 title={`Reveal ${data.rootDir} in Finder`}
               >
                 <FolderOpen size={13} />
@@ -127,7 +129,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
         <div className="skills-subbar">
           <span
             className="skills-path"
-            onClick={() => data?.rootDir && window.jcode.revealInFinder(data.rootDir)}
+            onClick={() => data?.rootDir && host.fs.revealInFinder(data.rootDir)}
             title="Click to open ~/.j-code/skills in Finder"
           >
             ~/.j-code/skills
@@ -194,7 +196,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
                 <span
                   className="gh-item-title"
                   style={{ cursor: 'pointer' }}
-                  onClick={() => window.jcode.openFileExternal(skill.skillMdPath)}
+                  onClick={() => host.fs.openExternal(skill.skillMdPath)}
                   title="Open SKILL.md"
                 >
                   {skill.name}
@@ -202,7 +204,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
                   <button
                     className="icon-btn"
-                    onClick={() => window.jcode.openFileExternal(skill.skillMdPath)}
+                    onClick={() => host.fs.openExternal(skill.skillMdPath)}
                     title="Open SKILL.md"
                   >
                     <ExternalLink size={12} />

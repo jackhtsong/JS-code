@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { PanelCloseButton } from './PanelCloseButton';
+import { PanelCloseButton } from '../../components/PanelCloseButton';
 import {
   DEFAULT_KEYBINDINGS,
   KEY_ACTIONS,
@@ -9,9 +9,9 @@ import {
   eventToShortcut,
   formatShortcut,
   IS_MAC,
-} from '../keybindings';
+} from '../../keybindings';
 
-interface SettingsPanelProps {
+export interface SettingsPanelProps {
   keybindings: KeybindingsMap;
   onUpdateKeybinding: (action: KeyAction, shortcut: string) => void;
   onResetKeybindings: () => void;
@@ -73,8 +73,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <div className="skills-subbar">
           <span className="skills-path" style={{ cursor: 'default' }}>
             {IS_MAC
-              ? "Click a shortcut to rebind — include ⌘, ⌃ or ⌥ (Esc to cancel)"
-              : "Click a shortcut to rebind — include Ctrl or Alt (Esc to cancel)"}
+              ? 'Click a shortcut to rebind — include ⌘, ⌃ or ⌥ (Esc to cancel)'
+              : 'Click a shortcut to rebind — include Ctrl or Alt (Esc to cancel)'}
           </span>
         </div>
       </div>

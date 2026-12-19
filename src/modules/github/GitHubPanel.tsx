@@ -11,12 +11,13 @@ import {
   XCircle,
   Clock,
 } from 'lucide-react';
-import { PanelCloseButton } from './PanelCloseButton';
-import { GhRepoPayload } from '../types';
+import { useModuleApi } from '../../core';
+import { PanelCloseButton } from '../../components/PanelCloseButton';
+import { GhRepoPayload } from '../../types';
 
 type GhTab = 'prs' | 'issues' | 'ci';
 
-interface GitHubPanelProps {
+export interface GitHubPanelProps {
   activeCwd: string;
   availableDirs: { label: string; path: string }[];
   onSelectDir: (dir: string) => void;
@@ -63,6 +64,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
   onSelectDir,
   onClose,
 }) => {
+  const { host } = useModuleApi();
   const [tab, setTab] = useState<GhTab>('prs');
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<GhRepoPayload | null>(null);
@@ -81,7 +83,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     setLoading(true);
     lastLoadAtRef.current = Date.now();
     try {
-      const res = await window.jcode.fetchGitHub(activeCwd);
+      const res = await host.github.fetch(activeCwd);
       if (seq === requestSeqRef.current) setData(res);
     } catch (err) {
       if (seq === requestSeqRef.current) {
@@ -96,7 +98,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [activeCwd]);
+  }, [host, activeCwd]);
 
   useEffect(() => {
     load();
@@ -180,7 +182,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             {data?.repo ? (
               <span
                 className="gh-repo-name"
-                onClick={() => data.repo?.url && window.jcode.openUrlExternal(data.repo.url)}
+                onClick={() => data.repo?.url && host.url.openExternal(data.repo.url)}
                 title={`Open ${data.repo.nameWithOwner} on GitHub`}
               >
                 {data.repo.nameWithOwner}
@@ -195,7 +197,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             {data?.repo?.url && (
               <button
                 className="icon-btn"
-                onClick={() => window.jcode.openUrlExternal(data.repo!.url)}
+                onClick={() => host.url.openExternal(data.repo!.url)}
                 title="Open repo on GitHub"
               >
                 <ExternalLink size={13} />
@@ -284,7 +286,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                 <div
                   key={pr.number}
                   className="gh-item-card"
-                  onClick={() => window.jcode.openUrlExternal(pr.url)}
+                  onClick={() => host.url.openExternal(pr.url)}
                   title={`Open PR #${pr.number} on GitHub`}
                 >
                   <div className="gh-item-top">
@@ -328,7 +330,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                 <div
                   key={issue.number}
                   className="gh-item-card"
-                  onClick={() => window.jcode.openUrlExternal(issue.url)}
+                  onClick={() => host.url.openExternal(issue.url)}
                   title={`Open Issue #${issue.number} on GitHub`}
                 >
                   <div className="gh-item-top">
@@ -380,7 +382,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   <div
                     key={run.databaseId}
                     className="gh-item-card"
-                    onClick={() => window.jcode.openUrlExternal(run.url)}
+                    onClick={() => host.url.openExternal(run.url)}
                     title={`Open workflow run on GitHub`}
                   >
                     <div className="gh-item-top">
