@@ -3,7 +3,6 @@ import {
   ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
-  GitChangedFile,
   TerminalSession,
   WorkspacePane,
 } from './types';
@@ -25,7 +24,7 @@ import {
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createSkillsModule } from './modules/skills';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar } from './modules/sidebar';
 import {
   DEFAULT_KEYBINDINGS,
   KeyAction,
@@ -47,7 +46,6 @@ export const App: React.FC = () => {
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(282);
   const [showHiddenFiles, setShowHiddenFiles] = useState(false);
-  const [refreshToken, setRefreshToken] = useState(0);
 
   const [lastCliKind, setLastCliKind] = useState<CliKind>('claude');
   const [rightPanel, setRightPanel] = useState<string | null>(null);
@@ -223,7 +221,6 @@ export const App: React.FC = () => {
       customCommand: string;
     }) => {
       const created = await api.host.fs.createDir(opts.parentDir, opts.folderName);
-      setRefreshToken((t) => t + 1);
       api.events.emit('fs:refresh');
       launchTerminal({
         cwd: created.path,
@@ -233,48 +230,6 @@ export const App: React.FC = () => {
       });
     },
     [api, launchTerminal]
-  );
-
-  const handlePathRenamed = useCallback(
-    (oldPath: string, newPath: string) => {
-      api.events.emit('fs:renamed', { oldPath, newPath });
-    },
-    [api]
-  );
-
-  const handlePathTrashed = useCallback(
-    (trashedPath: string) => {
-      api.events.emit('fs:trashed', { path: trashedPath });
-    },
-    [api]
-  );
-
-  const handleOpenFile = useCallback(
-    (filePath: string) => {
-      api.files.open(filePath);
-    },
-    [api]
-  );
-
-  const handleOpenDiff = useCallback(
-    (repoRoot: string, file: GitChangedFile) => {
-      api.commands.execute('diff:open', { repoRoot, file });
-    },
-    [api]
-  );
-
-  const handleAddContextPath = useCallback(
-    (sessionId: string, targetPath: string, isDirectory: boolean) => {
-      api.commands.execute('terminal:addContext', { sessionId, targetPath, isDirectory });
-    },
-    [api]
-  );
-
-  const handleRemoveContextPath = useCallback(
-    (sessionId: string, targetPath: string) => {
-      api.commands.execute('terminal:removeContext', { sessionId, targetPath });
-    },
-    [api]
   );
 
   const ghAvailableDirs = useMemo(() => {
@@ -364,7 +319,6 @@ export const App: React.FC = () => {
         width={sidebarWidth}
         pinnedRoots={pinnedRoots}
         showHiddenFiles={showHiddenFiles}
-        refreshToken={refreshToken}
         activeTerminalScope={activeTerminalScope}
         cliCountByDir={cliCountByDir}
         onWidthChange={setSidebarWidth}
@@ -372,17 +326,6 @@ export const App: React.FC = () => {
         onPinRoot={handlePinRoot}
         onUnpinRoot={handleUnpinRoot}
         onToggleHidden={handleToggleHidden}
-        onLaunchCli={(targetPath, cliKind, opts) =>
-          opts?.isFile
-            ? launchTerminal({ cwd: dirname(targetPath), cliKind, initialFile: targetPath })
-            : launchTerminal({ cwd: targetPath, cliKind })
-        }
-        onOpenFile={handleOpenFile}
-        onOpenDiff={handleOpenDiff}
-        onPathRenamed={handlePathRenamed}
-        onPathTrashed={handlePathTrashed}
-        onAddContextPath={handleAddContextPath}
-        onRemoveContextPath={handleRemoveContextPath}
         onOpenCustomCmd={(targetPath, opts) =>
           setCustomCmdModal({
             open: true,

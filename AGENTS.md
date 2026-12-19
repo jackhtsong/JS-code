@@ -9,27 +9,30 @@ JS-Code is a lightweight macOS Electron + React + TypeScript desktop app for man
 ## Architecture
 
 - **Renderer (`src/`)** — React 19 + Vite + TypeScript (`tsconfig.json`, `strict: true`)
-  - `src/App.tsx`: Top-level state for workspace tabs, panes (terminals, editors, diffs), drag-and-drop layout, keybindings, and side panels.
+  - `src/main.tsx`: App entry; creates `ModuleApi` from `window.jcode` and wraps `<App />` in `ModuleApiProvider`.
+  - `src/App.tsx`: Top-level shell; wires settings, global shortcuts, modals, and registers feature modules via `registerModules(...)`.
   - `src/types.ts`: Shared renderer types and the `Window['jcode']` (`JCodeApi`) IPC contract.
   - `src/keybindings.ts`: Default keyboard shortcuts and shortcut matching/formatting helpers.
   - `src/index.css`: All application styles.
-  - `src/components/`:
-    - `Sidebar.tsx`: Pinned project folders, file tree, file CRUD, Git changed files, CLI launchers.
-    - `TerminalPane.tsx`: xterm.js terminal bound to a `node-pty` session.
-    - `EditorPane.tsx`: CodeMirror 6 editor with syntax highlighting and save/reload controls.
-    - `DiffPane.tsx`: Unified Git diff viewer.
-    - `MinimizedTray.tsx`: Tray for minimized panes in the active tab.
-    - `GitHubPanel.tsx`, `SkillsPanel.tsx`, `SettingsPanel.tsx`: Toggleable right-hand panels.
-    - `NewFolderModal.tsx`, `CustomCmdModal.tsx`, `UsageBar.tsx`, `CliIcons.tsx`: Modals and chrome.
+  - `src/core/`: Shared module wiring (`HostClient` wrapper over `window.jcode`, `EventBus`, and registries for panes, file openers, side panels, and commands).
+  - `src/modules/`: Feature modules:
+    - `workspace/`: `useWorkspace.ts`, `WorkspaceTopbar.tsx`, `WorkspaceGrid.tsx`, `MinimizedTray.tsx`.
+    - `terminal/`: `TerminalPane.tsx`, `CustomCmdModal.tsx`, `NewFolderModal.tsx`, and terminal module registration.
+    - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
+    - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
+    - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
+    - `github/`, `skills/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
+  - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
-  - `electron/main.ts`: Window lifecycle, atomic settings persistence (`j-code-settings.json` in `userData`), and IPC handlers.
+  - `electron/main.ts`: Window and app lifecycle; calls `registerAllIpc(...)`.
+  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `skills.ts`, `usage.ts`, `clipboard.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jcode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
   - `electron/ptyManager.ts`: `node-pty` process management.
   - `electron/gitService.ts`, `electron/githubService.ts`, `electron/skillsService.ts`, `electron/usageService.ts`: Feature services.
 
 ## Key Behaviors & Conventions
 
-- **IPC boundary**: Every renderer-to-main call goes through `window.jcode`. When adding or changing an IPC channel, update all three places in sync: `electron/main.ts`, `electron/preload.ts`, and `JCodeApi` in `src/types.ts`.
+- **IPC boundary**: Every renderer-to-main call goes through `window.jcode` (accessed in feature modules via `useModuleApi().host`). When adding or changing an IPC channel, update all four places in sync: `electron/ipc/<domain>.ts`, `electron/preload.ts`, `JCodeApi` in `src/types.ts`, and `src/core/hostClient.ts`.
 - **Workspace tabs & panes**:
   - Each workspace tab shows up to `MAX_VISIBLE_PANES = 4` panes at once; overflow panes are minimized to `MinimizedTray`.
   - Clicking a file in the sidebar reuses the existing editor pane in the active tab (changing the displayed file in place rather than opening a new editor pane/tab). If the current editor has unsaved changes (`dirty`), prompt before discarding them.

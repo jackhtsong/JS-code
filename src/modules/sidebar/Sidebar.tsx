@@ -16,16 +16,16 @@ import {
   FileDiff,
   Pencil,
 } from 'lucide-react';
-import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../types';
-import { CliIcon } from './CliIcons';
+import { useModuleApi } from '../../core';
+import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
+import { CliIcon } from '../../components/CliIcons';
 import { UsageBar } from './UsageBar';
-import { basename, dirname, trimTrailingSep } from '../paths';
+import { basename, dirname, trimTrailingSep } from '../../paths';
 
 interface SidebarProps {
   width: number;
   pinnedRoots: string[];
   showHiddenFiles: boolean;
-  refreshToken: number;
   activeTerminalScope: ActiveTerminalScope | null;
   cliCountByDir: Record<string, number>;
   onWidthChange: (nextWidth: number) => void;
@@ -33,13 +33,6 @@ interface SidebarProps {
   onPinRoot: () => void;
   onUnpinRoot: (rootPath: string) => void;
   onToggleHidden: () => void;
-  onLaunchCli: (targetPath: string, cliKind: CliKind, opts?: { isFile?: boolean }) => void;
-  onOpenFile: (filePath: string) => void;
-  onOpenDiff: (repoRoot: string, file: GitChangedFile) => void;
-  onPathRenamed: (oldPath: string, newPath: string) => void;
-  onPathTrashed: (path: string) => void;
-  onAddContextPath: (sessionId: string, path: string, isDirectory: boolean) => void;
-  onRemoveContextPath: (sessionId: string, path: string) => void;
   onOpenCustomCmd: (targetPath: string, opts?: { isFile?: boolean }) => void;
   onOpenNewFolder: (parentDir: string) => void;
 }
@@ -124,7 +117,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   width,
   pinnedRoots,
   showHiddenFiles,
-  refreshToken,
   activeTerminalScope,
   cliCountByDir,
   onWidthChange,
@@ -132,16 +124,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onPinRoot,
   onUnpinRoot,
   onToggleHidden,
-  onLaunchCli,
-  onOpenFile,
-  onOpenDiff,
-  onPathRenamed,
-  onPathTrashed,
-  onAddContextPath,
-  onRemoveContextPath,
   onOpenCustomCmd,
   onOpenNewFolder,
 }) => {
+  const api = useModuleApi();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [childrenMap, setChildrenMap] = useState<Record<string, DirEntry[]>>({});
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -155,12 +141,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const gitSeqRef = useRef(0);
   const lastHoverRefreshRef = useRef(0);
 
+  const onLaunchCli = (targetPath: string, cliKind: CliKind, opts?: { isFile?: boolean }) => {
+    api.commands.execute(
+      'terminal:launch',
+      opts?.isFile
+        ? { cwd: dirname(targetPath), cliKind, initialFile: targetPath }
+        : { cwd: targetPath, cliKind }
+    );
+  };
+  const onOpenFile = (filePath: string) => api.files.open(filePath);
+  const onOpenDiff = (repoRoot: string, file: GitChangedFile) =>
+    api.commands.execute('diff:open', { repoRoot, file });
+  const onPathRenamed = (oldPath: string, newPath: string) =>
+    api.events.emit('fs:renamed', { oldPath, newPath });
+  const onPathTrashed = (path: string) => api.events.emit('fs:trashed', { path });
+  const onAddContextPath = (sessionId: string, targetPath: string, isDirectory: boolean) =>
+    api.commands.execute('terminal:addContext', { sessionId, targetPath, isDirectory });
+  const onRemoveContextPath = (sessionId: string, targetPath: string) =>
+    api.commands.execute('terminal:removeContext', { sessionId, targetPath });
+
   const loadDir = useCallback(
     async (dirPath: string) => {
-      const entries = await window.jcode.readDir(dirPath, showHiddenFiles);
+      const entries = await api.host.fs.readDir(dirPath, showHiddenFiles);
       setChildrenMap((prev) => ({ ...prev, [dirPath]: entries }));
     },
-    [showHiddenFiles]
+    [api, showHiddenFiles]
   );
 
   const loadGitStatuses = useCallback(async () => {
@@ -172,7 +177,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     {
       const results = await Promise.all(
-        pinnedRoots.map((root) => window.jcode.getGitChanges(root).catch(() => null))
+        pinnedRoots.map((root) => api.host.git.getChanges(root).catch(() => null))
       );
       const nextFiles = new Map<string, FileGitMeta>();
       const nextDirs = new Map<string, GitChangedFile['status']>();
@@ -201,7 +206,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setFileGitMap(nextFiles);
       setDirGitMap(nextDirs);
     }
-  }, [pinnedRoots]);
+  }, [api, pinnedRoots]);
 
   useEffect(() => {
     const dirsToRefresh = new Set<string>();
@@ -212,7 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       loadDir(dir);
     });
     loadGitStatuses();
-  }, [pinnedRoots, showHiddenFiles, refreshToken, loadDir, loadGitStatuses]);
+  }, [pinnedRoots, showHiddenFiles, loadDir, loadGitStatuses]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -245,12 +250,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     loadGitStatuses();
   }, [expanded, loadDir, loadGitStatuses]);
 
-  // Auto-refresh expanded folders & git dots when window regains focus
+  // Auto-refresh expanded folders & git dots when window regains focus or fs:refresh fires
   useEffect(() => {
     const onFocus = () => handleRefreshAll();
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [handleRefreshAll]);
+    const unsubRefresh = api.events.on('fs:refresh', handleRefreshAll);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      unsubRefresh();
+    };
+  }, [api, handleRefreshAll]);
 
   const commitInlineRename = async () => {
     if (!inlineRename) return;
@@ -259,7 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setInlineRename(null);
     if (!trimmed || trimmed === basename(targetPath)) return;
     try {
-      const renamed = await window.jcode.renamePath(targetPath, trimmed);
+      const renamed = await api.host.fs.renamePath(targetPath, trimmed);
       onPathRenamed(targetPath, renamed.path);
       await loadDir(parentPath);
       loadGitStatuses();
@@ -272,7 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleTrash = async (targetPath: string) => {
     const parentPath = dirname(targetPath);
     try {
-      await window.jcode.trashPath(targetPath);
+      await api.host.fs.trashPath(targetPath);
       onPathTrashed(targetPath);
       await loadDir(parentPath);
       loadGitStatuses();
@@ -423,9 +432,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (!trimmed) return;
     try {
       if (kind === 'folder') {
-        await window.jcode.createDir(parentPath, trimmed);
+        await api.host.fs.createDir(parentPath, trimmed);
       } else {
-        const created = await window.jcode.createFile(parentPath, trimmed);
+        const created = await api.host.fs.createFile(parentPath, trimmed);
         onOpenFile(created.path);
       }
       await loadDir(parentPath);
@@ -1077,7 +1086,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 className="context-menu-item"
                 onClick={() => {
-                  window.jcode.openFileExternal(contextMenu.path);
+                  api.host.fs.openExternal(contextMenu.path);
                   setContextMenu(null);
                 }}
               >
@@ -1093,7 +1102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 className="context-menu-item"
                 onClick={() => {
-                  window.jcode.revealInFinder(contextMenu.path);
+                  api.host.fs.revealInFinder(contextMenu.path);
                   setContextMenu(null);
                 }}
               >
@@ -1103,7 +1112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 className="context-menu-item"
                 onClick={() => {
-                  window.jcode.copyToClipboard(contextMenu.path);
+                  api.host.clipboard.write(contextMenu.path);
                   setContextMenu(null);
                 }}
               >

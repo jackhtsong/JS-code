@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { CLI_PRESETS, UsagePayload } from '../types';
-import { CliIcon } from './CliIcons';
+import { useModuleApi } from '../../core';
+import { CLI_PRESETS, UsagePayload } from '../../types';
+import { CliIcon } from '../../components/CliIcons';
 
 const RING_STROKE_COLORS: Record<'agy' | 'claude' | 'codex', string> = {
   agy: '#4b9bfe',
@@ -66,6 +67,7 @@ const UsageRing: React.FC<{
 };
 
 export const UsageBar: React.FC = () => {
+  const { host } = useModuleApi();
   const [usage, setUsage] = useState<UsagePayload | null>(null);
   const inFlightRef = useRef(false);
   const pendingForceRef = useRef(false);
@@ -79,7 +81,7 @@ export const UsageBar: React.FC = () => {
     let shouldForce = force;
     try {
       while (true) {
-        const res = await window.jcode.getCliUsage(shouldForce);
+        const res = await host.usage.get(shouldForce);
         setUsage(res);
         if (!pendingForceRef.current) break;
         pendingForceRef.current = false;
@@ -89,7 +91,7 @@ export const UsageBar: React.FC = () => {
       pendingForceRef.current = false;
       inFlightRef.current = false;
     }
-  }, []);
+  }, [host]);
 
   useEffect(() => {
     refresh();
