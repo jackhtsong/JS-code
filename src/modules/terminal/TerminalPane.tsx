@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { Maximize2, Minimize2, Minus, RotateCw, X, Check } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { CLI_PRESETS, TerminalSession } from '../../types';
@@ -405,6 +406,35 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         }
       });
   }, [host, session.id, session.restartCount]);
+
+  // Render visible terminals with WebGL. The default DOM renderer draws block and box
+  // characters (agent banners, TUI borders) from the font, which leaves gaps between rows at
+  // our lineHeight; WebGL draws them as custom glyphs that fill the whole cell. Hidden panes
+  // drop their context, since browsers cap live WebGL contexts (~16) and old ones get lost.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!isVisible || !term) return;
+    let addon: WebglAddon | null = null;
+    try {
+      addon = new WebglAddon();
+      addon.onContextLoss(() => {
+        // Falls back to the DOM renderer until the pane is shown again.
+        addon?.dispose();
+        addon = null;
+      });
+      term.loadAddon(addon);
+    } catch {
+      // No WebGL available: keep the DOM renderer.
+      addon = null;
+    }
+    return () => {
+      try {
+        addon?.dispose();
+      } catch {
+        // The terminal may already be disposed.
+      }
+    };
+  }, [host, isVisible, session.id]);
 
   useEffect(() => {
     if (!isVisible) return;
