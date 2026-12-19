@@ -63,7 +63,7 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      additionalArguments: [`--jcode-backdrop=${windowBackdrop()}`],
+      additionalArguments: [`--jscode-backdrop=${windowBackdrop()}`],
     },
   });
 
@@ -78,7 +78,7 @@ function createWindow(): void {
     mainWindow.loadFile(indexHtml);
   } else {
     // Never fall back to a localhost URL in a packaged build: that page would get the full preload API.
-    dialog.showErrorBox('J-Code', 'The app bundle is missing dist/index.html and cannot start.');
+    dialog.showErrorBox('JS Code', 'The app bundle is missing dist/index.html and cannot start.');
     app.quit();
     return;
   }
@@ -125,7 +125,7 @@ function createWindow(): void {
           buttons: ['Quit Anyway', 'Cancel'],
           defaultId: 1,
           cancelId: 1,
-          title: 'Quit J-Code?',
+          title: 'Quit JS Code?',
           message: 'You have unsaved editor changes or running terminals.',
           detail: 'Unsaved changes will be lost and running CLI sessions will be stopped.',
         })

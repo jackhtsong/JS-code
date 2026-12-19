@@ -5,12 +5,12 @@ import './index.css';
 import { App } from './App';
 import { createModuleApi, ModuleApiProvider } from './core';
 
-const moduleApi = createModuleApi(window.jcode);
+const moduleApi = createModuleApi(window.jscode);
 
 // Platform classes drive the per-OS styling in index.css (title bar layout, backdrop fallback).
 document.documentElement.classList.add(
-  `platform-${window.jcode.platform}`,
-  `backdrop-${window.jcode.backdrop}`
+  `platform-${window.jscode.platform}`,
+  `backdrop-${window.jscode.backdrop}`
 );
 
 // Dropping a file anywhere the app doesn't handle it would navigate the window to that file.

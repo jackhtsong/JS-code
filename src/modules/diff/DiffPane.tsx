@@ -82,7 +82,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   }, [loadDiff]);
 
   const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData('text/jcode-pane', session.id);
+    e.dataTransfer.setData('text/jscode-pane', session.id);
     e.dataTransfer.effectAllowed = 'move';
     onDragStartPane(session.id);
   };

@@ -12,7 +12,7 @@ export interface AppSettings {
   showHiddenFiles: boolean;
 }
 
-const backdropArg = process.argv.find((arg) => arg.startsWith('--jcode-backdrop='));
+const backdropArg = process.argv.find((arg) => arg.startsWith('--jscode-backdrop='));
 
 const api = {
   // Platform
@@ -105,4 +105,4 @@ const api = {
   },
 };
 
-contextBridge.exposeInMainWorld('jcode', api);
+contextBridge.exposeInMainWorld('jscode', api);

@@ -1,62 +1,62 @@
-import type { JCodeApi } from '../types';
+import type { JsCodeApi } from '../types';
 
 export interface HostClient {
   readonly platform: string;
   readonly backdrop: 'vibrancy' | 'acrylic' | 'solid';
   readonly settings: {
-    get: JCodeApi['getSettings'];
-    save: JCodeApi['saveSettings'];
+    get: JsCodeApi['getSettings'];
+    save: JsCodeApi['saveSettings'];
   };
   readonly fs: {
-    getHomeDir: JCodeApi['getHomeDir'];
-    pickDirectory: JCodeApi['pickDirectory'];
-    readDir: JCodeApi['readDir'];
-    createDir: JCodeApi['createDir'];
-    createFile: JCodeApi['createFile'];
-    renamePath: JCodeApi['renamePath'];
-    trashPath: JCodeApi['trashPath'];
-    readFile: JCodeApi['readFile'];
-    writeFile: JCodeApi['writeFile'];
-    openExternal: JCodeApi['openFileExternal'];
-    revealInFinder: JCodeApi['revealInFinder'];
-    getPathForFile: JCodeApi['getPathForFile'];
+    getHomeDir: JsCodeApi['getHomeDir'];
+    pickDirectory: JsCodeApi['pickDirectory'];
+    readDir: JsCodeApi['readDir'];
+    createDir: JsCodeApi['createDir'];
+    createFile: JsCodeApi['createFile'];
+    renamePath: JsCodeApi['renamePath'];
+    trashPath: JsCodeApi['trashPath'];
+    readFile: JsCodeApi['readFile'];
+    writeFile: JsCodeApi['writeFile'];
+    openExternal: JsCodeApi['openFileExternal'];
+    revealInFinder: JsCodeApi['revealInFinder'];
+    getPathForFile: JsCodeApi['getPathForFile'];
   };
   readonly url: {
-    openExternal: JCodeApi['openUrlExternal'];
+    openExternal: JsCodeApi['openUrlExternal'];
   };
   readonly pty: {
-    create: JCodeApi['createPty'];
-    write: JCodeApi['writePty'];
-    resize: JCodeApi['resizePty'];
-    kill: JCodeApi['killPty'];
-    onData: JCodeApi['onPtyData'];
-    onExit: JCodeApi['onPtyExit'];
+    create: JsCodeApi['createPty'];
+    write: JsCodeApi['writePty'];
+    resize: JsCodeApi['resizePty'];
+    kill: JsCodeApi['killPty'];
+    onData: JsCodeApi['onPtyData'];
+    onExit: JsCodeApi['onPtyExit'];
   };
   readonly git: {
-    getChanges: JCodeApi['getGitChanges'];
-    getFileDiff: JCodeApi['getGitFileDiff'];
+    getChanges: JsCodeApi['getGitChanges'];
+    getFileDiff: JsCodeApi['getGitFileDiff'];
   };
   readonly github: {
-    fetch: JCodeApi['fetchGitHub'];
+    fetch: JsCodeApi['fetchGitHub'];
   };
   readonly skills: {
-    list: JCodeApi['listSkills'];
-    create: JCodeApi['createSkill'];
-    syncAll: JCodeApi['syncAllSkills'];
-    toggleTarget: JCodeApi['toggleSkillTarget'];
-    delete: JCodeApi['deleteSkill'];
+    list: JsCodeApi['listSkills'];
+    create: JsCodeApi['createSkill'];
+    syncAll: JsCodeApi['syncAllSkills'];
+    toggleTarget: JsCodeApi['toggleSkillTarget'];
+    delete: JsCodeApi['deleteSkill'];
   };
   readonly usage: {
-    get: JCodeApi['getCliUsage'];
+    get: JsCodeApi['getCliUsage'];
   };
   readonly clipboard: {
-    write: JCodeApi['copyToClipboard'];
-    read: JCodeApi['readFromClipboard'];
-    saveImage: JCodeApi['saveClipboardImage'];
+    write: JsCodeApi['copyToClipboard'];
+    read: JsCodeApi['readFromClipboard'];
+    saveImage: JsCodeApi['saveClipboardImage'];
   };
 }
 
-export function createHostClient(bridge: JCodeApi = window.jcode): HostClient {
+export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient {
   return {
     get platform() {
       return bridge.platform;

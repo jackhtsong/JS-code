@@ -58,7 +58,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
     <header
       className={`workspace-topbar${dragOverTabTarget === '__new__' ? ' drag-over-new' : ''}`}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('text/jcode-pane')) {
+        if (e.dataTransfer.types.includes('text/jscode-pane')) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
           setDragOverTabTarget('__new__');
@@ -72,7 +72,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
       onDrop={(e) => {
         e.preventDefault();
         setDragOverTabTarget(null);
-        const paneId = e.dataTransfer.getData('text/jcode-pane');
+        const paneId = e.dataTransfer.getData('text/jscode-pane');
         if (paneId) onDropPaneOnNewTab(paneId);
       }}
     >
@@ -93,7 +93,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 setEditingTabTitle(tab.title);
               }}
               onDragOver={(e) => {
-                if (e.dataTransfer.types.includes('text/jcode-pane')) {
+                if (e.dataTransfer.types.includes('text/jscode-pane')) {
                   e.preventDefault();
                   e.stopPropagation();
                   e.dataTransfer.dropEffect = 'move';
@@ -108,7 +108,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 e.preventDefault();
                 e.stopPropagation();
                 setDragOverTabTarget(null);
-                const paneId = e.dataTransfer.getData('text/jcode-pane');
+                const paneId = e.dataTransfer.getData('text/jscode-pane');
                 if (paneId) onMovePaneToTab(paneId, tab.id);
               }}
               title="Double-click to rename, or drop a pane here"
@@ -151,7 +151,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             className={`workspace-tab-add${dragOverTabTarget === '__new__' ? ' drag-over' : ''}`}
             onClick={onCreateEmptyTab}
             onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('text/jcode-pane')) {
+              if (e.dataTransfer.types.includes('text/jscode-pane')) {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
                 setDragOverTabTarget('__new__');
@@ -163,7 +163,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             onDrop={(e) => {
               e.preventDefault();
               setDragOverTabTarget(null);
-              const paneId = e.dataTransfer.getData('text/jcode-pane');
+              const paneId = e.dataTransfer.getData('text/jscode-pane');
               if (paneId) onDropPaneOnNewTab(paneId);
             }}
             title={`New tab (${formatShortcut(keybindings.newTab)}) — or drag any terminal header here`}

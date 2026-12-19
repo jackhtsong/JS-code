@@ -5,12 +5,12 @@ import {
   syncAllSkills,
   toggleSkillTarget,
   deleteSkill,
-  ensureJCodeSkillsDir,
+  ensureJsCodeSkillsDir,
   SkillTarget,
 } from '../skillsService';
 
 export function registerSkillsIpc(): void {
-  ensureJCodeSkillsDir().catch((err) => console.error('Failed to init skills dir:', err));
+  ensureJsCodeSkillsDir().catch((err) => console.error('Failed to init skills dir:', err));
 
   ipcMain.handle('skills:list', async () => listSkills());
   ipcMain.handle('skills:create', async (_event, opts: { name: string; description: string }) =>

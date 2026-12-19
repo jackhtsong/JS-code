@@ -231,7 +231,7 @@ export interface UsagePayload {
   items: CliUsageSummary[];
 }
 
-export interface JCodeApi {
+export interface JsCodeApi {
   platform: string;
   backdrop: 'vibrancy' | 'acrylic' | 'solid';
   getSettings: () => Promise<AppSettings>;
@@ -286,6 +286,6 @@ export interface JCodeApi {
 
 declare global {
   interface Window {
-    jcode: JCodeApi;
+    jscode: JsCodeApi;
   }
 }

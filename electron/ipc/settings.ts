@@ -17,6 +17,10 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 function getSettingsPath(): string {
+  return path.join(app.getPath('userData'), 'js-code-settings.json');
+}
+
+function getLegacySettingsPath(): string {
   return path.join(app.getPath('userData'), 'j-code-settings.json');
 }
 
@@ -25,7 +29,11 @@ export function loadSettings(): AppSettings {
   try {
     raw = fsSync.readFileSync(getSettingsPath(), 'utf-8');
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    try {
+      raw = fsSync.readFileSync(getLegacySettingsPath(), 'utf-8');
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
   }
   try {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;

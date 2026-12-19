@@ -26,12 +26,12 @@ const TARGET_DIRS: Record<SkillTarget, string> = {
   codex: path.join(os.homedir(), '.codex', 'skills'),
 };
 
-export function getJCodeSkillsDir(): string {
-  return path.join(os.homedir(), '.j-code', 'skills');
+export function getJsCodeSkillsDir(): string {
+  return path.join(os.homedir(), '.js-code', 'skills');
 }
 
-export async function ensureJCodeSkillsDir(): Promise<string> {
-  const dir = getJCodeSkillsDir();
+export async function ensureJsCodeSkillsDir(): Promise<string> {
+  const dir = getJsCodeSkillsDir();
   await fs.mkdir(dir, { recursive: true });
   return dir;
 }
@@ -73,7 +73,7 @@ function assertValidSlug(slug: unknown): asserts slug is string {
     slug.includes('/') ||
     slug.includes('\\') ||
     slug.includes('\0') ||
-    path.dirname(path.resolve(getJCodeSkillsDir(), slug)) !== path.resolve(getJCodeSkillsDir())
+    path.dirname(path.resolve(getJsCodeSkillsDir(), slug)) !== path.resolve(getJsCodeSkillsDir())
   ) {
     throw new Error(`Invalid skill name: ${String(slug)}`);
   }
@@ -99,7 +99,7 @@ async function getTargetStatus(target: SkillTarget, slug: string, sourcePath: st
 
 export async function linkSkillToTarget(slug: string, target: SkillTarget): Promise<LinkStatus> {
   assertValidSlug(slug);
-  const sourcePath = path.join(getJCodeSkillsDir(), slug);
+  const sourcePath = path.join(getJsCodeSkillsDir(), slug);
   const targetDir = TARGET_DIRS[target];
   const linkPath = path.join(targetDir, slug);
 
@@ -115,7 +115,7 @@ export async function linkSkillToTarget(slug: string, target: SkillTarget): Prom
 
 export async function unlinkSkillFromTarget(slug: string, target: SkillTarget): Promise<LinkStatus> {
   assertValidSlug(slug);
-  const sourcePath = path.join(getJCodeSkillsDir(), slug);
+  const sourcePath = path.join(getJsCodeSkillsDir(), slug);
   const linkPath = path.join(TARGET_DIRS[target], slug);
 
   const current = await getTargetStatus(target, slug, sourcePath);
@@ -127,7 +127,7 @@ export async function unlinkSkillFromTarget(slug: string, target: SkillTarget): 
 }
 
 export async function listSkills(): Promise<SkillsPayload> {
-  const rootDir = await ensureJCodeSkillsDir();
+  const rootDir = await ensureJsCodeSkillsDir();
   const entries = await fs.readdir(rootDir, { withFileTypes: true });
   const skills: SkillItem[] = [];
 
@@ -174,7 +174,7 @@ export async function createSkill(opts: {
   name: string;
   description: string;
 }): Promise<{ payload: SkillsPayload; skillMdPath: string }> {
-  const rootDir = await ensureJCodeSkillsDir();
+  const rootDir = await ensureJsCodeSkillsDir();
   const slug = opts.name
     .trim()
     .toLowerCase()
@@ -233,7 +233,7 @@ export async function syncAllSkills(): Promise<SkillsPayload> {
 
 export async function toggleSkillTarget(slug: string, target: SkillTarget): Promise<SkillsPayload> {
   assertValidSlug(slug);
-  const sourcePath = path.join(getJCodeSkillsDir(), slug);
+  const sourcePath = path.join(getJsCodeSkillsDir(), slug);
   const status = await getTargetStatus(target, slug, sourcePath);
   if (status === 'linked') {
     await unlinkSkillFromTarget(slug, target);
@@ -250,7 +250,7 @@ export async function deleteSkill(slug: string): Promise<SkillsPayload> {
     unlinkSkillFromTarget(slug, 'claude'),
     unlinkSkillFromTarget(slug, 'codex'),
   ]);
-  const dirPath = path.join(getJCodeSkillsDir(), slug);
+  const dirPath = path.join(getJsCodeSkillsDir(), slug);
   try {
     await fs.lstat(dirPath);
   } catch {

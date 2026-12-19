@@ -16,7 +16,7 @@ export function registerClipboardIpc(): void {
   ipcMain.handle('clipboard:saveImage', async (): Promise<string | null> => {
     const image = clipboard.readImage();
     if (image.isEmpty()) return null;
-    const dir = path.join(os.tmpdir(), 'j-code-images');
+    const dir = path.join(os.tmpdir(), 'js-code-images');
     await fs.mkdir(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const filePath = path.join(dir, `paste-${stamp}.png`);

@@ -12,7 +12,7 @@ export type KeyAction =
 export type KeybindingsMap = Record<KeyAction, string>;
 
 // 'Mod' is Cmd on macOS and Ctrl everywhere else.
-export const IS_MAC = window.jcode?.platform === 'darwin';
+export const IS_MAC = window.jscode?.platform === 'darwin';
 
 const MAC_KEYBINDINGS: KeybindingsMap = {
   newFolderLaunch: 'Mod+Shift+N',

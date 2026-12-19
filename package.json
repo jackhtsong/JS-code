@@ -1,5 +1,5 @@
 {
-  "name": "j-code",
+  "name": "js-code",
   "version": "0.1.0",
   "description": "Lightweight multi-CLI manager with directory browser and labeled terminal grid",
   "main": "dist-electron/main.js",
@@ -51,8 +51,8 @@
     "wait-on": "^8.0.2"
   },
   "build": {
-    "appId": "com.jcode.app",
-    "productName": "J-Code",
+    "appId": "com.jscode.app",
+    "productName": "JS Code",
     "files": [
       "dist/**",
       "dist-electron/**",

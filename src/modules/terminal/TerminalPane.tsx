@@ -104,7 +104,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const [fileDragActive, setFileDragActive] = useState(false);
 
   const isFileDrag = (e: React.DragEvent) =>
-    e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes('text/jcode-pane');
+    e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes('text/jscode-pane');
 
   const handleFileDragOver = (e: React.DragEvent) => {
     if (!isFileDrag(e)) return;
@@ -433,7 +433,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       e.preventDefault();
       return;
     }
-    e.dataTransfer.setData('text/jcode-pane', session.id);
+    e.dataTransfer.setData('text/jscode-pane', session.id);
     e.dataTransfer.effectAllowed = 'move';
     onDragStartPane(session.id);
   };

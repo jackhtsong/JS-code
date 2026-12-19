@@ -11,7 +11,7 @@ export function createSkillsModule(): FeatureModule {
       return api.panels.register({
         id: 'skills',
         title: 'Skills',
-        tooltip: 'Universal j-code skills (~/.j-code/skills)',
+        tooltip: 'Universal JS Code skills (~/.js-code/skills)',
         shortcutAction: 'toggleSkills',
         order: 10,
         render: ({ onClose }) => <SkillsPanel onClose={onClose} />,

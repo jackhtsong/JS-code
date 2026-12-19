@@ -10,7 +10,7 @@ import {
   type PanelRegistry,
 } from './registries';
 import { createHostClient, type HostClient } from './hostClient';
-import type { JCodeApi } from '../types';
+import type { JsCodeApi } from '../types';
 
 export interface ModuleApi {
   readonly host: HostClient;
@@ -26,7 +26,7 @@ export interface FeatureModule {
   register: (api: ModuleApi) => void | (() => void);
 }
 
-export function createModuleApi(bridge?: JCodeApi): ModuleApi {
+export function createModuleApi(bridge?: JsCodeApi): ModuleApi {
   return {
     host: createHostClient(bridge),
     events: createEventBus(),

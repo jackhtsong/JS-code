@@ -90,7 +90,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   };
 
   const handleGridDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes('text/jcode-pane')) return;
+    if (!e.dataTransfer.types.includes('text/jscode-pane')) return;
     if (visiblePanes.length <= 1 || effectiveMaximizedId) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -117,9 +117,9 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   };
 
   const handleGridDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes('text/jcode-pane')) return;
+    if (!e.dataTransfer.types.includes('text/jscode-pane')) return;
     e.preventDefault();
-    const sourceId = e.dataTransfer.getData('text/jcode-pane') || draggingPaneId;
+    const sourceId = e.dataTransfer.getData('text/jscode-pane') || draggingPaneId;
     const target = computeWorkspaceDrop(e, sourceId);
     onSetWorkspaceDrop(null);
     onSetDraggingPaneId(null);

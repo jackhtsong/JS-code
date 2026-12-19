@@ -130,9 +130,9 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
           <span
             className="skills-path"
             onClick={() => data?.rootDir && host.fs.revealInFinder(data.rootDir)}
-            title="Click to open ~/.j-code/skills in Finder"
+            title="Click to open ~/.js-code/skills in Finder"
           >
-            ~/.j-code/skills
+            ~/.js-code/skills
           </span>
           <div style={{ display: 'flex', gap: 4 }}>
             <button className="text-btn" style={{ height: 22, fontSize: 12 }} onClick={handleSyncAll}>
@@ -186,7 +186,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({ onClose }) => {
       <div className="gh-body">
         {!data || data.skills.length === 0 ? (
           <div className="gh-status-msg">
-            No skills in <code>~/.j-code/skills</code> yet. Click <strong>+ New</strong> to create
+            No skills in <code>~/.js-code/skills</code> yet. Click <strong>+ New</strong> to create
             one and sync it to agy, claude, and codex.
           </div>
         ) : (

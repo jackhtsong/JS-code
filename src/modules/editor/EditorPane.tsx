@@ -116,7 +116,7 @@ function detectLanguage(filePath: string): LangInfo {
   }
 }
 
-const jcodeEditorTheme = EditorView.theme(
+const jscodeEditorTheme = EditorView.theme(
   {
     '&': {
       height: '100%',
@@ -250,7 +250,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     const extensions: Extension[] = [
       basicSetup,
       oneDark,
-      jcodeEditorTheme,
+      jscodeEditorTheme,
       Prec.highest(
         EditorView.domEventHandlers({
           keydown(e, view) {
@@ -355,7 +355,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   };
 
   const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData('text/jcode-pane', session.id);
+    e.dataTransfer.setData('text/jscode-pane', session.id);
     e.dataTransfer.effectAllowed = 'move';
     onDragStartPane(session.id);
   };

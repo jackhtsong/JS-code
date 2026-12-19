@@ -1,4 +1,4 @@
-# JS-Code
+# JS Code
 
 A small desktop app for launching coding agents and terminals in specific folders.
 
@@ -9,7 +9,7 @@ A small desktop app for launching coding agents and terminals in specific folder
 - **Split panes and tabs**: Show up to 4 panes at once per tab. Mix terminals, file editors, and Git diffs. Drag panes to move or swap them.
 - **File editor and diffs**: Edit code files with syntax highlighting and view Git diffs inside the app.
 - **GitHub panel**: View pull requests, issues, and workflow runs for the current repo (uses the `gh` CLI).
-- **Skills panel**: Keep shared skills in `~/.j-code/skills` and link them to `agy`, `claude`, and `codex`.
+- **Skills panel**: Keep shared skills in `~/.js-code/skills` and link them to `agy`, `claude`, and `codex`.
 - **Usage bar**: Shows local usage estimates for `agy`, `claude`, and `codex`.
 - **Custom shortcuts**: Rebind keyboard shortcuts in Settings.
 
@@ -59,4 +59,3 @@ All shortcuts can be changed in Settings (`Cmd + ,`).
 
 - `src/` — React UI (sidebar, terminal, editor, diff viewer, side panels)
 - `electron/` — Electron main process, terminal sessions (`node-pty`), Git/GitHub, skills, and usage tracking
-# JS-code
