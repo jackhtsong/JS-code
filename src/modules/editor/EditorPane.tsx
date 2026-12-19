@@ -38,9 +38,10 @@ import {
   Check,
   ExternalLink,
 } from 'lucide-react';
-import { EditorSession } from '../types';
-import { KeybindingsMap, formatShortcut, matchesShortcut } from '../keybindings';
-import { formatShortPath } from '../paths';
+import { useModuleApi } from '../../core';
+import { EditorSession } from '../../types';
+import { KeybindingsMap, formatShortcut, matchesShortcut } from '../../keybindings';
+import { formatShortPath } from '../../paths';
 
 interface EditorPaneProps {
   session: EditorSession;
@@ -182,6 +183,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   onDragStartPane,
   onDragEndPane,
 }) => {
+  const { host } = useModuleApi();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const savedContentRef = useRef<string>('');
@@ -205,7 +207,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     const view = viewRef.current;
     if (!view) return;
     const text = view.state.doc.toString();
-    const res = await window.jcode.writeFile(session.filePath, text);
+    const res = await host.fs.writeFile(session.filePath, text);
     if (res.ok) {
       setSaveError(null);
       savedContentRef.current = text;
@@ -215,7 +217,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     } else {
       setSaveError(res.error || 'Failed to save file');
     }
-  }, [session.filePath, session.id, onDirtyChange]);
+  }, [host, session.filePath, session.id, onDirtyChange]);
 
   useEffect(() => {
     saveFnRef.current = handleSave;
@@ -225,7 +227,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     setLoading(true);
     setError(null);
     setSaveError(null);
-    const res = await window.jcode.readFile(session.filePath);
+    const res = await host.fs.readFile(session.filePath);
     setLoading(false);
     if (!res.ok) {
       setError(res.error || 'Failed to read file');
@@ -329,7 +331,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       state,
       parent: container,
     });
-  }, [session.filePath, session.id, onDirtyChange]);
+  }, [host, session.filePath, session.id, onDirtyChange]);
 
   useEffect(() => {
     loadFile();
@@ -347,7 +349,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
   const handleCopyPath = (e: React.MouseEvent) => {
     e.stopPropagation();
-    window.jcode.copyToClipboard(session.filePath);
+    host.clipboard.write(session.filePath);
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
@@ -453,7 +455,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             className="icon-btn"
             onClick={(e) => {
               e.stopPropagation();
-              window.jcode.openFileExternal(session.filePath);
+              host.fs.openExternal(session.filePath);
             }}
             title="Open in default app"
           >

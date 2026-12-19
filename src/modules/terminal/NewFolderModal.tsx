@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Ellipsis } from 'lucide-react';
-import { CLI_PRESETS, CliKind } from '../types';
-import { CliIcon } from './CliIcons';
+import { useModuleApi } from '../../core';
+import { CLI_PRESETS, CliKind } from '../../types';
+import { CliIcon } from '../../components/CliIcons';
 
 interface NewFolderModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const { host } = useModuleApi();
   const [parentDir, setParentDir] = useState(defaultParentDir);
   const [folderName, setFolderName] = useState('');
   const [cliKind, setCliKind] = useState<CliKind>(defaultCliKind);
@@ -54,7 +56,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
   if (!isOpen) return null;
 
   const handleBrowseParent = async () => {
-    const picked = await window.jcode.pickDirectory();
+    const picked = await host.fs.pickDirectory();
     if (picked) setParentDir(picked);
   };
 

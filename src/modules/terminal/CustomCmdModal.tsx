@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { basename } from '../paths';
+import { basename } from '../../paths';
 
 interface CustomCmdModalProps {
   isOpen: boolean;

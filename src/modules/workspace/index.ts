@@ -5,5 +5,6 @@ export {
   MAX_VISIBLE_PANES,
   makeWorkspaceId,
   useWorkspace,
+  type WorkspaceController,
   type WorkspaceDropState,
 } from './useWorkspace';

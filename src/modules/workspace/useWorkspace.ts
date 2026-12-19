@@ -14,17 +14,36 @@ export type WorkspaceDropState =
   | { kind: 'swap'; targetId: string }
   | null;
 
+export interface WorkspaceController<TPane extends BasePane = BasePane> {
+  panesRef: React.MutableRefObject<TPane[]>;
+  activeTabIdRef: React.MutableRefObject<string>;
+  focusedIdRef: React.MutableRefObject<string | null>;
+  setPanes: React.Dispatch<React.SetStateAction<TPane[]>>;
+  setFocusedId: React.Dispatch<React.SetStateAction<string | null>>;
+  addPane: (pane: TPane) => void;
+  focusExistingPane: (paneId: string) => void;
+  replacePane: (targetId: string, nextPane: TPane) => void;
+  handleRenamePane: (id: string, nextLabel: string) => void;
+  createTabWithTitle: (title: string) => string;
+}
+
 export function useWorkspace<TPane extends BasePane>() {
   const api = useModuleApi();
 
   const [tabs, setTabs] = useState<WorkspaceTab[]>([{ id: INITIAL_TAB_ID, title: 'Tab 1' }]);
+  const tabsRef = useRef<WorkspaceTab[]>(tabs);
+  tabsRef.current = tabs;
   const [activeTabId, setActiveTabId] = useState<string>(INITIAL_TAB_ID);
+  const activeTabIdRef = useRef<string>(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const [panes, setPanes] = useState<TPane[]>([]);
   // Latest panes for event handlers that must read state before deciding (confirm prompts).
   const panesRef = useRef<TPane[]>(panes);
   panesRef.current = panes;
 
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const focusedIdRef = useRef<string | null>(focusedId);
+  focusedIdRef.current = focusedId;
   const [maximizedId, setMaximizedId] = useState<string | null>(null);
   const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null);
   const [workspaceDrop, setWorkspaceDrop] = useState<WorkspaceDropState>(null);
@@ -268,7 +287,8 @@ export function useWorkspace<TPane extends BasePane>() {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
-      if (tabs.length <= 1) return;
+      const currentTabs = tabsRef.current;
+      if (currentTabs.length <= 1) return;
       const inTab = panesRef.current.filter((p) => p.tabId === tabId);
       const dirtyPanes = inTab.filter((p) => Boolean(api.panes.get(p.kind)?.isDirty?.(p)));
       if (
@@ -282,19 +302,17 @@ export function useWorkspace<TPane extends BasePane>() {
       for (const p of inTab) {
         api.panes.get(p.kind)?.onClose?.(p);
       }
+      const idx = currentTabs.findIndex((t) => t.id === tabId);
+      const nextTabs = currentTabs.filter((t) => t.id !== tabId);
       setPanes((prev) => prev.filter((p) => p.tabId !== tabId));
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === tabId);
-        const next = prev.filter((t) => t.id !== tabId);
-        if (activeTabId === tabId) {
-          const fallback = next[Math.max(0, idx - 1)] || next[0];
-          if (fallback) setActiveTabId(fallback.id);
-        }
-        return next;
-      });
+      setTabs((prev) => prev.filter((t) => t.id !== tabId));
+      if (activeTabId === tabId) {
+        const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0];
+        if (fallback) setActiveTabId(fallback.id);
+      }
       setMaximizedId(null);
     },
-    [tabs.length, activeTabId, api]
+    [activeTabId, api]
   );
 
   const tabPaneCounts = useMemo(() => {
@@ -348,7 +366,24 @@ export function useWorkspace<TPane extends BasePane>() {
     return map;
   }, [visiblePanes]);
 
+  const controller = useMemo<WorkspaceController<TPane>>(
+    () => ({
+      panesRef,
+      activeTabIdRef,
+      focusedIdRef,
+      setPanes,
+      setFocusedId,
+      addPane,
+      focusExistingPane,
+      replacePane,
+      handleRenamePane,
+      createTabWithTitle,
+    }),
+    [addPane, focusExistingPane, replacePane, handleRenamePane, createTabWithTitle]
+  );
+
   return {
+    controller,
     tabs,
     activeTabId,
     panes,

@@ -3,11 +3,12 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Maximize2, Minimize2, Minus, RotateCw, X, Check } from 'lucide-react';
-import { CLI_PRESETS, TerminalSession } from '../types';
-import { CliIcon } from './CliIcons';
-import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../keybindings';
-import { MONO_FONT_STACK } from '../fonts';
-import { dirname, formatShortPath, trimTrailingSep } from '../paths';
+import { useModuleApi } from '../../core';
+import { CLI_PRESETS, TerminalSession } from '../../types';
+import { CliIcon } from '../../components/CliIcons';
+import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keybindings';
+import { MONO_FONT_STACK } from '../../fonts';
+import { dirname, formatShortPath, trimTrailingSep } from '../../paths';
 
 interface TerminalPaneProps {
   session: TerminalSession;
@@ -67,6 +68,7 @@ function buildLaunchCommand(session: TerminalSession): string {
   const flags = extraDirs.map((d) => `--add-dir ${shellQuote(d)}`).join(' ');
   return `${base} ${flags}`;
 }
+
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   session,
   homeDir,
@@ -87,6 +89,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onDragStartPane,
   onDragEndPane,
 }) => {
+  const { host } = useModuleApi();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -122,7 +125,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     e.stopPropagation();
     setFileDragActive(false);
     const paths = Array.from(e.dataTransfer.files)
-      .map((file) => window.jcode.getPathForFile(file))
+      .map((file) => host.fs.getPathForFile(file))
       .filter(Boolean);
     if (paths.length === 0 || !termRef.current) return;
     termRef.current.paste(`${paths.map(escapeDroppedPath).join(' ')} `);
@@ -131,10 +134,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   };
 
   const preset = CLI_PRESETS[session.cliKind];
-  const badgeText =
-    session.cliKind === 'custom'
-      ? session.command.trim() || 'zsh'
-      : preset.name;
 
   useEffect(() => {
     setDraftLabel(session.label);
@@ -181,7 +180,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     const fitAddon = new FitAddon();
     const webLinksAddon = new WebLinksAddon((event, uri) => {
       event.preventDefault();
-      void window.jcode.openUrlExternal(uri);
+      void host.url.openExternal(uri);
     });
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
@@ -194,14 +193,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (!container.offsetWidth || !container.offsetHeight) return;
       try {
         fitAddon.fit();
-        window.jcode.resizePty(session.id, term.cols, term.rows);
+        host.pty.resize(session.id, term.cols, term.rows);
       } catch {
         // Ignore teardown races
       }
     };
 
     const dataDisposable = term.onData((data) => {
-      window.jcode.writePty(session.id, data);
+      host.pty.write(session.id, data);
     });
 
     term.attachCustomKeyEventHandler((e) => {
@@ -222,7 +221,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         if (ctrlOnly && lowerKey === 'c' && (e.shiftKey || term.hasSelection())) {
           e.preventDefault();
           if (term.hasSelection()) {
-            window.jcode.copyToClipboard(term.getSelection());
+            host.clipboard.write(term.getSelection());
             term.clearSelection();
           }
           return false;
@@ -230,7 +229,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         // Ctrl+V / Ctrl+Shift+V paste.
         if (ctrlOnly && lowerKey === 'v') {
           e.preventDefault();
-          window.jcode.readFromClipboard().then((text) => {
+          host.clipboard.read().then((text) => {
             if (text) term.paste(text);
           });
           return false;
@@ -242,7 +241,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         if (term.hasSelection()) {
           e.preventDefault();
           e.stopPropagation();
-          window.jcode.copyToClipboard(term.getSelection());
+          host.clipboard.write(term.getSelection());
           term.clearSelection();
           return false;
         }
@@ -254,13 +253,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         e.preventDefault();
         e.stopPropagation();
         void (async () => {
-          const text = await window.jcode.readFromClipboard();
+          const text = await host.clipboard.read();
           if (text) {
             term.paste(text);
             return;
           }
           // No text: if the clipboard holds an image (e.g. a screenshot), paste its saved path.
-          const imagePath = await window.jcode.saveClipboardImage();
+          const imagePath = await host.clipboard.saveImage();
           if (imagePath) term.paste(`${escapeDroppedPath(imagePath)} `);
         })();
         return false;
@@ -270,7 +269,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'z') {
         e.preventDefault();
         e.stopPropagation();
-        window.jcode.writePty(session.id, '\x1f');
+        host.pty.write(session.id, '\x1f');
         return false;
       }
 
@@ -289,7 +288,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        window.jcode.writePty(session.id, '\x17');
+        host.pty.write(session.id, '\x17');
         return false;
       }
 
@@ -297,31 +296,31 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (matchesShortcut(e, keybindingsRef.current.deleteLine)) {
         e.preventDefault();
         e.stopPropagation();
-        window.jcode.writePty(session.id, '\x15');
+        host.pty.write(session.id, '\x15');
         return false;
       }
 
       // Cmd+Left / Cmd+Right -> start / end of line (Ctrl+A / Ctrl+E)
       if (e.metaKey && !e.shiftKey && !e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault();
-        window.jcode.writePty(session.id, '\x01');
+        host.pty.write(session.id, '\x01');
         return false;
       }
       if (e.metaKey && !e.shiftKey && !e.altKey && e.key === 'ArrowRight') {
         e.preventDefault();
-        window.jcode.writePty(session.id, '\x05');
+        host.pty.write(session.id, '\x05');
         return false;
       }
 
       // Option+Left / Option+Right -> jump word backward / forward
       if (e.altKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault();
-        window.jcode.writePty(session.id, '\x1bb');
+        host.pty.write(session.id, '\x1bb');
         return false;
       }
       if (e.altKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault();
-        window.jcode.writePty(session.id, '\x1bf');
+        host.pty.write(session.id, '\x1bf');
         return false;
       }
 
@@ -335,7 +334,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       return true;
     });
 
-    const unsubData = window.jcode.onPtyData(({ id, data }) => {
+    const unsubData = host.pty.onData(({ id, data }) => {
       if (id === session.id) {
         term.write(data);
       }
@@ -356,7 +355,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [session.id]);
+  }, [host, session.id]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -375,8 +374,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         // Use defaults
       }
     }
-    window.jcode
-      .createPty({
+    host.pty
+      .create({
         id: session.id,
         cwd: session.cwd,
         command: buildLaunchCommand(session),
@@ -390,7 +389,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           );
         }
       });
-  }, [session.id, session.restartCount]);
+  }, [host, session.id, session.restartCount]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -398,7 +397,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (fitRef.current && termRef.current && mountRef.current?.offsetWidth) {
         try {
           fitRef.current.fit();
-          window.jcode.resizePty(session.id, termRef.current.cols, termRef.current.rows);
+          host.pty.resize(session.id, termRef.current.cols, termRef.current.rows);
           if (isFocused) {
             termRef.current.focus();
           }
@@ -408,7 +407,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [isVisible, isMaximized, spanFullRow, gridOrder, isFocused, session.id]);
+  }, [host, isVisible, isMaximized, spanFullRow, gridOrder, isFocused, session.id]);
 
   const commitRename = () => {
     const trimmed = draftLabel.trim();
@@ -424,7 +423,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const handleCopyPath = (e: React.MouseEvent) => {
     e.stopPropagation();
-    window.jcode.copyToClipboard(primaryPath);
+    host.clipboard.write(primaryPath);
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };

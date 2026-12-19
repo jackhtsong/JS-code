@@ -8,7 +8,8 @@ import {
   Minus,
   X,
 } from 'lucide-react';
-import { DiffSession } from '../types';
+import { useModuleApi } from '../../core';
+import { DiffSession } from '../../types';
 
 interface DiffPaneProps {
   session: DiffSession;
@@ -19,7 +20,6 @@ interface DiffPaneProps {
   spanFullRow: boolean;
   gridOrder: number;
   onFocus: (id: string) => void;
-  onOpenEditor: (filePath: string) => void;
   onToggleMaximize: (id: string) => void;
   onMinimize: (id: string) => void;
   onClose: (id: string) => void;
@@ -50,13 +50,13 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   spanFullRow,
   gridOrder,
   onFocus,
-  onOpenEditor,
   onToggleMaximize,
   onMinimize,
   onClose,
   onDragStartPane,
   onDragEndPane,
 }) => {
+  const api = useModuleApi();
   const [diffText, setDiffText] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +64,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   const loadDiff = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const res = await window.jcode.getGitFileDiff({
+    const res = await api.host.git.getFileDiff({
       repoRoot: session.repoRoot,
       relPath: session.relPath,
       status: session.status,
@@ -75,7 +75,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
     } else {
       setDiffText(res.diff);
     }
-  }, [session.repoRoot, session.relPath, session.status]);
+  }, [api, session.repoRoot, session.relPath, session.status]);
 
   useEffect(() => {
     loadDiff();
@@ -127,7 +127,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
               className="icon-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenEditor(session.absPath);
+                api.files.open(session.absPath);
               }}
               title="Open file in editor"
             >
@@ -195,7 +195,10 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
               // inside a hunk, a line like "--- old comment" is a removed line.
               if (
                 !inHunk &&
-                (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git') || line.startsWith('index '))
+                (line.startsWith('+++') ||
+                  line.startsWith('---') ||
+                  line.startsWith('diff --git') ||
+                  line.startsWith('index '))
               ) {
                 cls += ' meta';
               } else if (line.startsWith('@@')) {
