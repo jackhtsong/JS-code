@@ -28,7 +28,7 @@ export interface GitFileDiffPayload {
   error?: string;
 }
 
-function buildEnv(): NodeJS.ProcessEnv {
+export function buildEnv(): NodeJS.ProcessEnv {
   const extraPaths = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
   const currentPath = process.env.PATH || '';
   const merged = Array.from(new Set([...extraPaths, ...currentPath.split(':').filter(Boolean)])).join(':');

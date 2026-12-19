@@ -200,21 +200,32 @@ export interface GhRepoPayload {
   runsError?: string;
 }
 
-export type SkillTarget = 'agy' | 'claude' | 'codex';
+export type AgentTarget = 'agy' | 'claude' | 'codex';
 export type LinkStatus = 'linked' | 'unlinked' | 'conflict';
 
-export interface SkillItem {
+export interface PluginSkill {
   slug: string;
   name: string;
   description: string;
   dirPath: string;
   skillMdPath: string;
-  targets: Record<SkillTarget, LinkStatus>;
+  targets: Record<AgentTarget, LinkStatus>;
 }
 
-export interface SkillsPayload {
+export interface PluginItem {
+  id: string;
+  name: string;
+  description: string;
+  version?: string;
+  source?: string;
+  local: boolean;
   rootDir: string;
-  skills: SkillItem[];
+  skills: PluginSkill[];
+}
+
+export interface PluginsPayload {
+  rootDir: string;
+  plugins: PluginItem[];
 }
 
 export interface CliUsageSummary {
@@ -254,14 +265,18 @@ export interface JsCodeApi {
     status: string;
   }) => Promise<GitFileDiffPayload>;
   getCliUsage: (force?: boolean) => Promise<UsagePayload>;
-  listSkills: () => Promise<SkillsPayload>;
-  createSkill: (opts: { name: string; description: string }) => Promise<{
-    payload: SkillsPayload;
+  listPlugins: () => Promise<PluginsPayload>;
+  installPlugin: (url: string) => Promise<PluginsPayload>;
+  updatePlugin: (id: string) => Promise<PluginsPayload>;
+  removePlugin: (id: string) => Promise<PluginsPayload>;
+  syncAllPlugins: () => Promise<PluginsPayload>;
+  setPluginTarget: (id: string, target: AgentTarget, enabled: boolean) => Promise<PluginsPayload>;
+  togglePluginSkill: (id: string, slug: string, target: AgentTarget) => Promise<PluginsPayload>;
+  createLocalSkill: (opts: { name: string; description: string }) => Promise<{
+    payload: PluginsPayload;
     skillMdPath: string;
   }>;
-  syncAllSkills: () => Promise<SkillsPayload>;
-  toggleSkillTarget: (slug: string, target: SkillTarget) => Promise<SkillsPayload>;
-  deleteSkill: (slug: string) => Promise<SkillsPayload>;
+  deleteLocalSkill: (slug: string) => Promise<PluginsPayload>;
   revealInFinder: (targetPath: string) => Promise<void>;
   copyToClipboard: (text: string) => Promise<void>;
   readFromClipboard: () => Promise<string>;

@@ -1,6 +1,6 @@
 {
   "name": "js-code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lightweight multi-CLI manager with directory browser and labeled terminal grid",
   "main": "dist-electron/main.js",
   "scripts": {

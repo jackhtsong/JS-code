@@ -22,7 +22,7 @@ import {
   type LaunchTerminalPayload,
 } from './modules/terminal';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
-import { createSkillsModule } from './modules/skills';
+import { createPluginsModule } from './modules/plugins';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
 import { Sidebar } from './modules/sidebar';
 import {
@@ -83,7 +83,7 @@ export const App: React.FC = () => {
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
       createTerminalModule(ws.controller, { onLastCliKindChange: setLastCliKind }),
-      createSkillsModule(),
+      createPluginsModule(),
       createGitHubModule(() => githubStateRef.current),
       createSettingsModule(() => settingsStateRef.current),
     ]);

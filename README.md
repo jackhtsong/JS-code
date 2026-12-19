@@ -48,7 +48,7 @@ All shortcuts can be changed in Settings (`Cmd + ,`).
 | `Cmd + Shift + N` | Create a new folder and launch |
 | `Cmd + T` | New tab |
 | `Cmd + G` | Toggle GitHub panel |
-| `Cmd + Shift + S` | Toggle Skills panel |
+| `Cmd + Shift + S` | Toggle Plugins panel |
 | `Cmd + ,` | Toggle Settings |
 | `Cmd + S` | Save file |
 | `Cmd + K` | Clear terminal |
@@ -58,4 +58,4 @@ All shortcuts can be changed in Settings (`Cmd + ,`).
 ## Project structure
 
 - `src/` — React UI (sidebar, terminal, editor, diff viewer, side panels)
-- `electron/` — Electron main process, terminal sessions (`node-pty`), Git/GitHub, skills, and usage tracking
+- `electron/` — Electron main process, terminal sessions (`node-pty`), Git/GitHub, plugins/skills, and usage tracking

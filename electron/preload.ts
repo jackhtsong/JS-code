@@ -51,13 +51,18 @@ const api = {
   getGitFileDiff: (opts: { repoRoot: string; relPath: string; status: string }): Promise<unknown> =>
     ipcRenderer.invoke('git:fileDiff', opts),
   getCliUsage: (force?: boolean): Promise<unknown> => ipcRenderer.invoke('usage:get', force),
-  listSkills: (): Promise<unknown> => ipcRenderer.invoke('skills:list'),
-  createSkill: (opts: { name: string; description: string }): Promise<unknown> =>
-    ipcRenderer.invoke('skills:create', opts),
-  syncAllSkills: (): Promise<unknown> => ipcRenderer.invoke('skills:syncAll'),
-  toggleSkillTarget: (slug: string, target: 'agy' | 'claude' | 'codex'): Promise<unknown> =>
-    ipcRenderer.invoke('skills:toggleTarget', { slug, target }),
-  deleteSkill: (slug: string): Promise<unknown> => ipcRenderer.invoke('skills:delete', slug),
+  listPlugins: (): Promise<unknown> => ipcRenderer.invoke('plugins:list'),
+  installPlugin: (url: string): Promise<unknown> => ipcRenderer.invoke('plugins:install', url),
+  updatePlugin: (id: string): Promise<unknown> => ipcRenderer.invoke('plugins:update', id),
+  removePlugin: (id: string): Promise<unknown> => ipcRenderer.invoke('plugins:remove', id),
+  syncAllPlugins: (): Promise<unknown> => ipcRenderer.invoke('plugins:syncAll'),
+  setPluginTarget: (id: string, target: 'agy' | 'claude' | 'codex', enabled: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('plugins:setTarget', { id, target, enabled }),
+  togglePluginSkill: (id: string, slug: string, target: 'agy' | 'claude' | 'codex'): Promise<unknown> =>
+    ipcRenderer.invoke('plugins:toggleSkill', { id, slug, target }),
+  createLocalSkill: (opts: { name: string; description: string }): Promise<unknown> =>
+    ipcRenderer.invoke('plugins:createSkill', opts),
+  deleteLocalSkill: (slug: string): Promise<unknown> => ipcRenderer.invoke('plugins:deleteSkill', slug),
   revealInFinder: (targetPath: string): Promise<void> =>
     ipcRenderer.invoke('fs:revealInFinder', targetPath),
   copyToClipboard: (text: string): Promise<void> =>

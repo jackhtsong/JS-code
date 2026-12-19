@@ -39,12 +39,16 @@ export interface HostClient {
   readonly github: {
     fetch: JsCodeApi['fetchGitHub'];
   };
-  readonly skills: {
-    list: JsCodeApi['listSkills'];
-    create: JsCodeApi['createSkill'];
-    syncAll: JsCodeApi['syncAllSkills'];
-    toggleTarget: JsCodeApi['toggleSkillTarget'];
-    delete: JsCodeApi['deleteSkill'];
+  readonly plugins: {
+    list: JsCodeApi['listPlugins'];
+    install: JsCodeApi['installPlugin'];
+    update: JsCodeApi['updatePlugin'];
+    remove: JsCodeApi['removePlugin'];
+    syncAll: JsCodeApi['syncAllPlugins'];
+    setTarget: JsCodeApi['setPluginTarget'];
+    toggleSkill: JsCodeApi['togglePluginSkill'];
+    createSkill: JsCodeApi['createLocalSkill'];
+    deleteSkill: JsCodeApi['deleteLocalSkill'];
   };
   readonly usage: {
     get: JsCodeApi['getCliUsage'];
@@ -100,12 +104,16 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     github: {
       fetch: (...args) => bridge.fetchGitHub(...args),
     },
-    skills: {
-      list: (...args) => bridge.listSkills(...args),
-      create: (...args) => bridge.createSkill(...args),
-      syncAll: (...args) => bridge.syncAllSkills(...args),
-      toggleTarget: (...args) => bridge.toggleSkillTarget(...args),
-      delete: (...args) => bridge.deleteSkill(...args),
+    plugins: {
+      list: (...args) => bridge.listPlugins(...args),
+      install: (...args) => bridge.installPlugin(...args),
+      update: (...args) => bridge.updatePlugin(...args),
+      remove: (...args) => bridge.removePlugin(...args),
+      syncAll: (...args) => bridge.syncAllPlugins(...args),
+      setTarget: (...args) => bridge.setPluginTarget(...args),
+      toggleSkill: (...args) => bridge.togglePluginSkill(...args),
+      createSkill: (...args) => bridge.createLocalSkill(...args),
+      deleteSkill: (...args) => bridge.deleteLocalSkill(...args),
     },
     usage: {
       get: (...args) => bridge.getCliUsage(...args),

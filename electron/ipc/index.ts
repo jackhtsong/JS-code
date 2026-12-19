@@ -4,7 +4,7 @@ import { registerFsIpc } from './fs';
 import { registerPtyIpc } from './pty';
 import { registerGitIpc } from './git';
 import { registerGitHubIpc } from './github';
-import { registerSkillsIpc } from './skills';
+import { registerPluginsIpc } from './plugins';
 import { registerUsageIpc } from './usage';
 import { registerClipboardIpc } from './clipboard';
 
@@ -18,7 +18,7 @@ export function registerAllIpc(ctx: IpcContext): () => void {
   const disposePty = registerPtyIpc(ctx);
   registerGitIpc();
   registerGitHubIpc();
-  registerSkillsIpc();
+  registerPluginsIpc();
   registerUsageIpc();
   registerClipboardIpc();
 

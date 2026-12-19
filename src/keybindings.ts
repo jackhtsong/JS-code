@@ -2,7 +2,7 @@ export type KeyAction =
   | 'newFolderLaunch'
   | 'newTab'
   | 'toggleGitHub'
-  | 'toggleSkills'
+  | 'togglePlugins'
   | 'toggleSettings'
   | 'deleteWord'
   | 'deleteLine'
@@ -18,7 +18,7 @@ const MAC_KEYBINDINGS: KeybindingsMap = {
   newFolderLaunch: 'Mod+Shift+N',
   newTab: 'Mod+T',
   toggleGitHub: 'Mod+G',
-  toggleSkills: 'Mod+Shift+S',
+  togglePlugins: 'Mod+Shift+S',
   toggleSettings: 'Mod+,',
   deleteWord: 'Mod+Backspace',
   deleteLine: 'Shift+Backspace',
@@ -43,6 +43,11 @@ export const DEFAULT_KEYBINDINGS: KeybindingsMap = IS_MAC ? MAC_KEYBINDINGS : OT
 export function resolveKeybindings(saved?: Partial<KeybindingsMap>): KeybindingsMap {
   const result = { ...DEFAULT_KEYBINDINGS };
   if (!saved) return result;
+  // The Skills panel became the Plugins panel; carry over a customized shortcut.
+  const legacy = (saved as Record<string, string | undefined>).toggleSkills;
+  if (!saved.togglePlugins && legacy) {
+    saved = { ...saved, togglePlugins: legacy };
+  }
   for (const action of Object.keys(result) as KeyAction[]) {
     const value = saved[action];
     if (!value) continue;
@@ -57,7 +62,7 @@ export const APP_ACTIONS: KeyAction[] = [
   'newFolderLaunch',
   'newTab',
   'toggleGitHub',
-  'toggleSkills',
+  'togglePlugins',
   'toggleSettings',
 ];
 
@@ -71,7 +76,7 @@ export const KEY_ACTIONS: KeyActionMeta[] = [
   { action: 'newFolderLaunch', label: 'New folder + launch', group: 'Workspace' },
   { action: 'newTab', label: 'New tab', group: 'Workspace' },
   { action: 'toggleGitHub', label: 'Toggle GitHub panel', group: 'Workspace' },
-  { action: 'toggleSkills', label: 'Toggle Skills panel', group: 'Workspace' },
+  { action: 'togglePlugins', label: 'Toggle Plugins panel', group: 'Workspace' },
   { action: 'toggleSettings', label: 'Toggle Settings', group: 'Workspace' },
   { action: 'deleteWord', label: 'Delete entire word', group: 'Terminal & Editor' },
   { action: 'deleteLine', label: 'Delete entire line', group: 'Terminal & Editor' },

@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository (**JS Code**).
 
 ## Overview
 
-JS Code is a lightweight macOS Electron + React + TypeScript desktop app for managing multiple coding-agent CLIs (`agy`, `claude`, `codex`), shells (`zsh`), custom commands, a CodeMirror file editor, Git diffs, GitHub info (`gh`), and shared skills (`~/.js-code/skills`).
+JS Code is a lightweight macOS Electron + React + TypeScript desktop app for managing multiple coding-agent CLIs (`agy`, `claude`, `codex`), shells (`zsh`), custom commands, a CodeMirror file editor, Git diffs, GitHub info (`gh`), and plugins (git-installed skill packs like pstack in `~/.js-code/plugins`, plus your own skills in `~/.js-code/skills`) linked into every agent.
 
 ## Architecture
 
@@ -21,14 +21,14 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
-    - `github/`, `skills/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
+    - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
   - `electron/main.ts`: Window and app lifecycle; calls `registerAllIpc(...)`.
-  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `skills.ts`, `usage.ts`, `clipboard.ts`, `index.ts`).
+  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jscode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
   - `electron/ptyManager.ts`: `node-pty` process management.
-  - `electron/gitService.ts`, `electron/githubService.ts`, `electron/skillsService.ts`, `electron/usageService.ts`: Feature services.
+  - `electron/gitService.ts`, `electron/githubService.ts`, `electron/pluginsService.ts`, `electron/usageService.ts`: Feature services.
 
 ## Key Behaviors & Conventions
 
