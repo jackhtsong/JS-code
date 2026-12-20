@@ -21,13 +21,15 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
+    - `overlord/`: Overlord mode (launch command, spawn/close handlers, crown icon, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
   - `electron/main.ts`: Window and app lifecycle; calls `registerAllIpc(...)`.
-  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `index.ts`).
+  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `overlord.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jscode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
-  - `electron/ptyManager.ts`: `node-pty` process management.
+  - `electron/ptyManager.ts`: `node-pty` process management, plus a per-session output ring buffer.
+  - `electron/overlordService.ts`: Localhost MCP server (JSON-RPC over HTTP, no SDK) that gives overlord agents their tools.
   - `electron/gitService.ts`, `electron/githubService.ts`, `electron/pluginsService.ts`, `electron/usageService.ts`: Feature services.
 
 ## Key Behaviors & Conventions
@@ -38,6 +40,12 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - Clicking a file in the sidebar reuses the existing editor pane in the active tab (changing the displayed file in place rather than opening a new editor pane/tab). If the current editor has unsaved changes (`dirty`), prompt before discarding them.
   - Replacing an editor pane with a new `id` in `panes` ensures `EditorPane` remounts cleanly with fresh CodeMirror state and language highlighting, while `handlePathRenamed` preserves the existing `id` so renaming a file does not discard unsaved edits.
 - **Unsaved changes & running PTYs**: Guard destructive actions (closing dirty editors/tabs, replacing a dirty editor, quitting with running terminals or dirty editors) with confirmation prompts using `panesRef.current`.
+- **Overlord mode**: An overlord is a `claude` terminal that orchestrates by spawning real terminal panes, not in-process subagents.
+  - Each terminal's `lineage` is `solo`, `overlord`, or `spawned` (with its `overlordId`). Derive an overlord's children from `panes`. Never store a second list.
+  - Each overlord gets a private MCP URL from `overlord:register`. JS Code launches it with `claude --mcp-config <url> --append-system-prompt <instructions>`, so the tools exist only in that session.
+  - Tools: `spawn_agent`, `list_agents`, `read_agent_output`, `send_to_agent`, `close_agent`. The main process rejects any `cwd` outside the overlord's root (resolved with `realpath`) and any `agentId` that the calling overlord did not spawn.
+  - Spawned panes never steal focus or switch the active tab. Closing an overlord leaves its children running.
+  - Only `claude` can be an overlord for now, because it is the only CLI with per-session MCP config and system-prompt flags. Children can be any CLI. To add `agy` or `codex` as overlords later, find a per-session way to load the MCP server (agy's `--settings`, codex's `-c mcp_servers.<name>.url=...`). Don't use a global `agy mcp add`, because every agy session would then see the overlord tools.
 - **State updates**: Keep `setPanes` / `setTabs` updater functions pure—avoid calling other state setters or `window.confirm` inside state updaters.
 
 ## Commands
