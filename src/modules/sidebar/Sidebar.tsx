@@ -134,35 +134,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const [inlineRename, setInlineRename] = useState<InlineRenameState | null>(null);
   const [draggingResize, setDraggingResize] = useState(false);
-  const treeRef = useRef<HTMLDivElement | null>(null);
-  const [scrollFade, setScrollFade] = useState<{ top: boolean; bottom: boolean }>({
-    top: false,
-    bottom: false,
-  });
-
-  const updateScrollFade = useCallback(() => {
-    const el = treeRef.current;
-    if (!el) return;
-    const top = el.scrollTop > 1;
-    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-    setScrollFade((prev) =>
-      prev.top === top && prev.bottom === bottom ? prev : { top, bottom }
-    );
-  }, []);
-
-  useEffect(() => {
-    const el = treeRef.current;
-    if (!el) return;
-    updateScrollFade();
-    const ro = new ResizeObserver(updateScrollFade);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [updateScrollFade]);
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(updateScrollFade);
-    return () => cancelAnimationFrame(raf);
-  }, [pinnedRoots, expanded, childrenMap, inlineCreate, updateScrollFade]);
 
   const [fileGitMap, setFileGitMap] = useState<Map<string, FileGitMeta>>(() => new Map());
   const [dirGitMap, setDirGitMap] = useState<Map<string, GitChangedFile['status']>>(() => new Map());
@@ -771,9 +742,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div
-        ref={treeRef}
-        className={`sidebar-tree${scrollFade.top ? ' scroll-fade-top' : ''}${scrollFade.bottom ? ' scroll-fade-bottom' : ''}`}
-        onScroll={updateScrollFade}
+        className="sidebar-tree"
         onContextMenu={(e) => {
           e.preventDefault();
           const defaultTarget =

@@ -147,47 +147,12 @@ body {
   background: var(--bg-active);
 }
 
-@property --tree-fade-top {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --tree-fade-bottom {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
 .sidebar-tree {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
   padding: 12px 0 12px 10px;
-  transition: --tree-fade-top 180ms ease, --tree-fade-bottom 180ms ease;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0px,
-    #000 var(--tree-fade-top),
-    #000 calc(100% - var(--tree-fade-bottom)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0px,
-    #000 var(--tree-fade-top),
-    #000 calc(100% - var(--tree-fade-bottom)),
-    transparent 100%
-  );
-}
-
-.sidebar-tree.scroll-fade-top {
-  --tree-fade-top: 28px;
-}
-
-.sidebar-tree.scroll-fade-bottom {
-  --tree-fade-bottom: 28px;
 }
 
 /* Center the 6px thumb inside a 14px gutter (4px gap on both sides) between the file rows and workspace */
@@ -718,16 +683,19 @@ body {
 }
 
 .tab-rename-input {
-  width: 100px;
+  width: 96px;
   height: 22px;
-  padding: 0 6px;
+  padding: 0;
   border: none;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 500;
   outline: none;
+  caret-color: #ffffff;
+  user-select: text;
 }
 
 .new-tab-wrapper {
