@@ -5,7 +5,7 @@ import { randomBytes } from 'crypto';
 import type { AddressInfo } from 'net';
 import type { PtyManager } from './ptyManager';
 
-export type AgentCli = 'claude' | 'codex' | 'agy' | 'shell';
+export type AgentCli = 'claude' | 'codex' | 'agy';
 export type AgentPlacement = 'overlord_tab' | 'new_tab';
 
 export interface OverlordSpawnRequest {
@@ -46,14 +46,14 @@ interface JsonRpcRequest {
 
 type ToolResult = { text: string; isError?: boolean };
 
-const CLIS: AgentCli[] = ['claude', 'codex', 'agy', 'shell'];
+const CLIS: AgentCli[] = ['claude', 'codex', 'agy'];
 const PLACEMENTS: AgentPlacement[] = ['overlord_tab', 'new_tab'];
 
 const TOOLS = [
   {
     name: 'spawn_agent',
     description:
-      'Launch a new full terminal agent as a JS Code pane. Returns its agentId. The prompt is ignored for cli "shell"; use send_to_agent instead.',
+      'Launch a new full terminal agent as a JS Code pane. Returns its agentId.',
     inputSchema: {
       type: 'object',
       properties: {

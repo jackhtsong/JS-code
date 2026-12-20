@@ -45,7 +45,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - Each overlord gets a private MCP URL from `overlord:register`. JS Code launches it with `claude --mcp-config <url> --append-system-prompt <instructions>`, so the tools exist only in that session.
   - Tools: `spawn_agent`, `list_agents`, `read_agent_output`, `send_to_agent`, `close_agent`. The main process rejects any `cwd` outside the overlord's root (resolved with `realpath`) and any `agentId` that the calling overlord did not spawn.
   - Spawned panes never steal focus or switch the active tab. Closing an overlord leaves its children running.
-  - Only `claude` can be an overlord for now, because it is the only CLI with per-session MCP config and system-prompt flags. Children can be any CLI. To add `agy` or `codex` as overlords later, find a per-session way to load the MCP server (agy's `--settings`, codex's `-c mcp_servers.<name>.url=...`). Don't use a global `agy mcp add`, because every agy session would then see the overlord tools.
+  - Only `claude` can be an overlord for now, because it is the only CLI with per-session MCP config and system-prompt flags. Children can be `claude`, `codex`, or `agy`, never a plain shell, so every child still asks the user before risky commands or edits outside its folder. The root check covers only where a child starts. To add `agy` or `codex` as overlords later, find a per-session way to load the MCP server (agy's `--settings`, codex's `-c mcp_servers.<name>.url=...`). Don't use a global `agy mcp add`, because every agy session would then see the overlord tools.
 - **State updates**: Keep `setPanes` / `setTabs` updater functions pure—avoid calling other state setters or `window.confirm` inside state updaters.
 
 ## Commands

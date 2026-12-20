@@ -45,7 +45,7 @@ export type TerminalLineage =
 export interface OverlordSpawnRequest {
   overlordId: string;
   agentId: string;
-  cli: 'claude' | 'codex' | 'agy' | 'shell';
+  cli: 'claude' | 'codex' | 'agy';
   cwd: string;
   prompt?: string;
   label: string;

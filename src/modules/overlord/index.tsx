@@ -24,7 +24,7 @@ function overlordCommand(mcpUrl: string, root: string): string {
 
 function childCommand({ cli, prompt }: OverlordSpawnRequest): string {
   const base = CLI_PRESETS[cli].command;
-  if (!prompt || cli === 'shell') return base;
+  if (!prompt) return base;
   return cli === 'agy' ? `agy -i ${shellQuote(prompt)}` : `${base} ${shellQuote(prompt)}`;
 }
 
