@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron';
 import { registerSettingsIpc } from './settings';
 import { registerFsIpc } from './fs';
 import { registerPtyIpc } from './pty';
+import { registerOverlordIpc } from './overlord';
 import { registerGitIpc } from './git';
 import { registerGitHubIpc } from './github';
 import { registerPluginsIpc } from './plugins';
@@ -15,7 +16,8 @@ export interface IpcContext {
 export function registerAllIpc(ctx: IpcContext): () => void {
   registerSettingsIpc();
   registerFsIpc(ctx);
-  const disposePty = registerPtyIpc(ctx);
+  const pty = registerPtyIpc(ctx);
+  const disposeOverlord = registerOverlordIpc(ctx, pty.ptyManager);
   const disposeGit = registerGitIpc(ctx);
   registerGitHubIpc();
   registerPluginsIpc();
@@ -23,7 +25,8 @@ export function registerAllIpc(ctx: IpcContext): () => void {
   registerClipboardIpc();
 
   return () => {
-    disposePty();
+    disposeOverlord();
+    pty.dispose();
     disposeGit();
   };
 }

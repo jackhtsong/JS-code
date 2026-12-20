@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { OverlordSpawnRequest } from './overlordService';
 
 export interface DirEntry {
   name: string;
@@ -118,6 +119,26 @@ const api = {
     };
     ipcRenderer.on('pty:exit', listener);
     return () => ipcRenderer.removeListener('pty:exit', listener);
+  },
+
+  // Overlord
+  registerOverlord: (opts: { overlordId: string; root: string }): Promise<{ mcpUrl: string }> =>
+    ipcRenderer.invoke('overlord:register', opts),
+  unregisterOverlord: (overlordId: string): Promise<void> =>
+    ipcRenderer.invoke('overlord:unregister', overlordId),
+  onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: OverlordSpawnRequest) => {
+      callback(payload);
+    };
+    ipcRenderer.on('overlord:spawn', listener);
+    return () => ipcRenderer.removeListener('overlord:spawn', listener);
+  },
+  onOverlordClose: (callback: (payload: { agentId: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { agentId: string }) => {
+      callback(payload);
+    };
+    ipcRenderer.on('overlord:close', listener);
+    return () => ipcRenderer.removeListener('overlord:close', listener);
   },
 };
 

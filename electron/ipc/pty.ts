@@ -5,7 +5,7 @@ export interface PtyIpcContext {
   getMainWindow: () => BrowserWindow | null;
 }
 
-export function registerPtyIpc(ctx: PtyIpcContext): () => void {
+export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; dispose: () => void } {
   const ptyManager = new PtyManager(
     (id, data) => {
       const win = ctx.getMainWindow();
@@ -49,7 +49,5 @@ export function registerPtyIpc(ctx: PtyIpcContext): () => void {
     ptyManager.kill(id);
   });
 
-  return () => {
-    ptyManager.killAll();
-  };
+  return { ptyManager, dispose: () => ptyManager.killAll() };
 }
