@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import * as path from 'path';
-import { OVERLORD_BIN_DIR, OverlordService } from '../overlordService';
+import { OVERLORD_BIN_DIR, OverlordService } from '../mcp/overlord';
 import type { PtyManager } from '../ptyManager';
 
 export interface OverlordIpcContext {

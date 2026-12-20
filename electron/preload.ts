@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { OverlordSpawnRequest } from './overlordService';
+import type { OverlordSpawnRequest } from './mcp/tools';
 
 export interface DirEntry {
   name: string;

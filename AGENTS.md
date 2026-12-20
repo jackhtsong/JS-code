@@ -29,7 +29,10 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `overlord.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jscode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
   - `electron/ptyManager.ts`: `node-pty` process management, plus a per-session output ring buffer.
-  - `electron/overlordService.ts`: Localhost server for overlords: the `overlord` command's start/stop routes and the MCP endpoint (JSON-RPC over HTTP, no SDK) with their tools.
+  - `electron/mcp/`: Localhost MCP layer for overlords.
+    - `server.ts`: HTTP server and MCP JSON-RPC, no SDK.
+    - `tools.ts`: the agent tools and the folder check.
+    - `overlord.ts`: overlord sessions, the `overlord` script, and its start/stop routes.
   - `electron/gitService.ts`, `electron/githubService.ts`, `electron/pluginsService.ts`, `electron/usageService.ts`: Feature services.
 
 ## Key Behaviors & Conventions
