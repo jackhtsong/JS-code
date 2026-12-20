@@ -20,8 +20,8 @@ const MAC_KEYBINDINGS: KeybindingsMap = {
   toggleGitHub: 'Mod+G',
   togglePlugins: 'Mod+Shift+S',
   toggleSettings: 'Mod+,',
-  deleteWord: 'Mod+Backspace',
-  deleteLine: 'Shift+Backspace',
+  deleteWord: 'Shift+Backspace',
+  deleteLine: 'Mod+Backspace',
   clearTerminal: 'Mod+K',
   saveFile: 'Mod+S',
 };
