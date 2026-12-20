@@ -1,5 +1,6 @@
-import { BrowserWindow, ipcMain } from 'electron';
-import { OverlordService } from '../overlordService';
+import { BrowserWindow } from 'electron';
+import * as path from 'path';
+import { OVERLORD_BIN_DIR, OverlordService } from '../overlordService';
 import type { PtyManager } from '../ptyManager';
 
 export interface OverlordIpcContext {
@@ -18,14 +19,23 @@ export function registerOverlordIpc(ctx: OverlordIpcContext, ptyManager: PtyMana
     close: (agentId) => {
       send('overlord:close', { agentId });
     },
+    started: (paneId) => {
+      send('overlord:started', { paneId });
+    },
+    ended: (paneId) => {
+      send('overlord:ended', { paneId });
+    },
   });
 
-  ipcMain.handle('overlord:register', (_event, opts: { overlordId: string; root: string }) =>
-    service.register(opts)
-  );
-  ipcMain.handle('overlord:unregister', (_event, overlordId: string) => {
-    service.unregister(overlordId);
+  ptyManager.extraEnv = service.listen().then((port) => ({
+    JSCODE_OVERLORD_URL: `http://127.0.0.1:${port}`,
+    JSCODE_OVERLORD_SECRET: service.secret,
+    PATH: [OVERLORD_BIN_DIR, process.env.PATH].filter(Boolean).join(path.delimiter),
+  })).catch((err) => {
+    console.error('Overlord server failed to start:', err);
+    return {};
   });
+  service.installScript().catch((err) => console.error('Failed to install overlord script:', err));
 
   return () => service.dispose();
 }

@@ -28,7 +28,7 @@ export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; di
       opts: { id: string; cwd: string; command?: string; cols?: number; rows?: number }
     ) => {
       try {
-        ptyManager.create(opts);
+        await ptyManager.create(opts);
         return { ok: true };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

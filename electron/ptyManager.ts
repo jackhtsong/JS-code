@@ -20,6 +20,8 @@ export class PtyManager {
   private outputs = new Map<string, string>();
   private exitCodes = new Map<string, number>();
   private closed = new Set<string>();
+  private endListeners: ((id: string) => void)[] = [];
+  extraEnv: Promise<Record<string, string>> = Promise.resolve({});
   private onDataCallback: (id: string, data: string) => void;
   private onExitCallback: (id: string, exitCode: number, signal?: number) => void;
 
@@ -31,7 +33,12 @@ export class PtyManager {
     this.onExitCallback = onExit;
   }
 
-  create(options: PtyCreateOptions): void {
+  onEnd(listener: (id: string) => void): void {
+    this.endListeners.push(listener);
+  }
+
+  async create(options: PtyCreateOptions): Promise<void> {
+    const extraEnv = await this.extraEnv;
     // Clean up existing session with same id (e.g. on Restart)
     if (this.sessions.has(options.id)) {
       this.kill(options.id);
@@ -60,6 +67,7 @@ export class PtyManager {
     env.TERM = 'xterm-256color';
     env.COLORTERM = 'truecolor';
     env.LANG = env.LANG || 'en_US.UTF-8';
+    Object.assign(env, extraEnv, { JSCODE_PTY_ID: options.id });
 
     const ptyProcess = pty.spawn(shell, args, {
       name: 'xterm-256color',
@@ -88,6 +96,7 @@ export class PtyManager {
       if (this.sessions.get(options.id) !== ptyProcess) return;
       this.sessions.delete(options.id);
       this.exitCodes.set(options.id, exitCode);
+      this.emitEnd(options.id);
       this.onExitCallback(options.id, exitCode, signal);
     });
   }
@@ -126,12 +135,17 @@ export class PtyManager {
     const proc = this.sessions.get(id);
     if (proc) {
       this.sessions.delete(id);
+      this.emitEnd(id);
       try {
         proc.kill();
       } catch {
         // Already exited
       }
     }
+  }
+
+  private emitEnd(id: string): void {
+    for (const listener of this.endListeners) listener(id);
   }
 
   killAll(): void {
