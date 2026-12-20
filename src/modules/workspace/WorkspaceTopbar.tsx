@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Ellipsis, Plus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Ellipsis, Pencil, Plus, X } from 'lucide-react';
 import type { PanelDescriptor } from '../../core';
 import type { CliKind, WorkspaceTab } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -47,12 +48,42 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState('');
   const [dragOverTabTarget, setDragOverTabTarget] = useState<string | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: WorkspaceTab } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const startTabRename = (tab: WorkspaceTab) => {
+    setEditingTabId(tab.id);
+    setEditingTabTitle(tab.title);
+  };
 
   const commitTabRename = () => {
     if (!editingTabId) return;
     onRenameTab(editingTabId, editingTabTitle);
     setEditingTabId(null);
   };
+
+  useEffect(() => {
+    if (!editingTabId) return;
+    const raf = requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editingTabId]);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabMenu]);
 
   return (
     <header
@@ -87,10 +118,17 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
               className={`workspace-tab${isActive ? ' active' : ''}${
                 isDragTarget ? ' drag-over' : ''
               }`}
-              onClick={() => onSelectTab(tab.id)}
-              onDoubleClick={() => {
-                setEditingTabId(tab.id);
-                setEditingTabTitle(tab.title);
+              onClick={() => {
+                if (editingTabId !== tab.id) onSelectTab(tab.id);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                startTabRename(tab);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setTabMenu({ x: e.clientX, y: e.clientY, tab });
               }}
               onDragOver={(e) => {
                 if (e.dataTransfer.types.includes('text/jscode-pane')) {
@@ -111,19 +149,27 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 const paneId = e.dataTransfer.getData('text/jscode-pane');
                 if (paneId) onMovePaneToTab(paneId, tab.id);
               }}
-              title="Double-click to rename, or drop a pane here"
+              title="Double-click or right-click to rename, or drop a pane here"
             >
               {editingTabId === tab.id ? (
                 <input
+                  ref={renameInputRef}
                   className="tab-rename-input"
                   autoFocus
                   value={editingTabTitle}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
                   onChange={(e) => setEditingTabTitle(e.target.value)}
                   onBlur={commitTabRename}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitTabRename();
-                    if (e.key === 'Escape') setEditingTabId(null);
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitTabRename();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingTabId(null);
+                    }
                   }}
                 />
               ) : (
@@ -246,6 +292,43 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
           })}
         </div>
       </div>
+      {tabMenu &&
+        createPortal(
+          <div
+            className="context-menu"
+            style={{
+              left: Math.min(tabMenu.x, window.innerWidth - 180),
+              top: Math.min(tabMenu.y, window.innerHeight - 100),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button
+              className="context-menu-item"
+              onClick={() => {
+                const target = tabMenu.tab;
+                setTabMenu(null);
+                startTabRename(target);
+              }}
+            >
+              <Pencil size={12} style={{ color: '#a1a1aa' }} />
+              Rename tab...
+            </button>
+            {tabs.length > 1 && (
+              <button
+                className="context-menu-item danger"
+                onClick={() => {
+                  const targetId = tabMenu.tab.id;
+                  setTabMenu(null);
+                  onCloseTab(targetId);
+                }}
+              >
+                <X size={12} />
+                Close tab
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
     </header>
   );
 };

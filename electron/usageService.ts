@@ -22,8 +22,6 @@ const CLAUDE_5H_WEIGHTED_LIMIT = 450_000;
 const CLAUDE_WK_WEIGHTED_LIMIT = 4_500_000;
 const CODEX_5H_TOKEN_LIMIT = 2_000_000;
 const CODEX_WK_TOKEN_LIMIT = 20_000_000;
-const AGY_5H_PROMPT_LIMIT = 60;
-const AGY_WK_PROMPT_LIMIT = 600;
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
@@ -473,97 +471,120 @@ async function getCodexUsage(now: number): Promise<CliUsageSummary> {
   };
 }
 
-// Antigravity transcript lines look like
-//   {"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-17T02:53:42Z",...}
-// (older builds used {"role":"user","timestamp":...}). One record per explicit user prompt.
-interface AgyRecord {
-  ts: number;
+interface AgyBucket {
+  group: string;
+  window: '5h' | 'weekly';
+  usedPct: number;
+  resetsAt: string | null;
 }
 
-const agyCache = new Map<string, FileCache<AgyRecord>>();
+// A Finder-launched app gets a minimal PATH, so check the usual install locations first.
+const AGY_BIN_CANDIDATES = [
+  path.join(os.homedir(), '.local', 'bin', 'agy'),
+  '/opt/homebrew/bin/agy',
+  '/usr/local/bin/agy',
+];
 
-function parseAgyLine(line: string): AgyRecord | null {
-  if (!line.includes('USER_INPUT') && !line.includes('"role"')) return null;
-  try {
-    const parsed = JSON.parse(line) as {
-      type?: string;
-      source?: string;
-      created_at?: string;
-      role?: string;
-      timestamp?: string;
-    };
-    let tsRaw: string | undefined;
-    if (parsed.type === 'USER_INPUT') {
-      if (parsed.source && parsed.source !== 'USER_EXPLICIT') return null;
-      tsRaw = parsed.created_at;
-    } else if (parsed.role === 'user') {
-      tsRaw = parsed.timestamp;
-    } else {
-      return null;
-    }
-    const ts = tsRaw ? Date.parse(tsRaw) : NaN;
-    return Number.isNaN(ts) ? null : { ts };
-  } catch {
-    return null; // Ignore partial line
-  }
-}
-
-async function getAgyUsage(now: number): Promise<CliUsageSummary> {
-  const geminiDir = path.join(os.homedir(), '.gemini');
-  // The desktop app and the `agy` CLI keep separate brain dirs.
-  const brainDirs = [path.join(geminiDir, 'antigravity', 'brain'), path.join(geminiDir, 'antigravity-cli', 'brain')];
-  const fiveHoursAgo = now - 5 * 60 * 60 * 1000;
-  const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
-
-  const files: string[] = [];
-  for (const brainDir of brainDirs) {
-    let entries;
+async function resolveAgyBin(): Promise<string> {
+  for (const candidate of AGY_BIN_CANDIDATES) {
     try {
-      entries = await fs.readdir(brainDir, { withFileTypes: true });
+      await fs.access(candidate, fs.constants.X_OK);
+      return candidate;
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const transcriptPath = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+  }
+  return 'agy';
+}
+
+function parseAgyUsage(stdout: string): AgyBucket[] {
+  const parsed = JSON.parse(stdout) as { command?: { data?: { groups?: unknown } } };
+  const groups = parsed.command?.data?.groups;
+  if (!Array.isArray(groups)) return [];
+  const buckets: AgyBucket[] = [];
+  for (const g of groups as Array<{ name?: unknown; buckets?: unknown }>) {
+    if (typeof g?.name !== 'string' || !Array.isArray(g.buckets)) continue;
+    for (const b of g.buckets as Array<{ window?: unknown; remaining_fraction?: unknown; reset_time?: unknown }>) {
+      if (b?.window !== '5h' && b?.window !== 'weekly') continue;
+      if (typeof b.remaining_fraction !== 'number' || !Number.isFinite(b.remaining_fraction)) continue;
+      buckets.push({
+        group: g.name,
+        window: b.window,
+        usedPct: Math.min(100, Math.max(0, Math.round((1 - b.remaining_fraction) * 100))),
+        resetsAt: typeof b.reset_time === 'string' ? b.reset_time : null,
+      });
+    }
+  }
+  return buckets;
+}
+
+async function runAgyUsage(): Promise<AgyBucket[] | null> {
+  const bin = await resolveAgyBin();
+  return new Promise((resolve) => {
+    execFile(bin, ['usage', '--json'], { timeout: 10_000 }, (err, stdout) => {
+      if (err) return resolve(null);
       try {
-        const stat = await fs.stat(transcriptPath);
-        if (stat.mtimeMs >= weekAgo) files.push(transcriptPath);
+        const buckets = parseAgyUsage(stdout);
+        resolve(buckets.length ? buckets : null);
       } catch {
-        // No transcript in this dir
+        resolve(null);
       }
-    }
-  }
-  pruneCache(agyCache, files);
+    });
+  });
+}
 
-  let turns5h = 0;
-  let turnsWk = 0;
-  for (const file of files) {
-    const records = await readJsonlRecords(agyCache, file, parseAgyLine);
-    for (const r of records) {
-      if (r.ts < weekAgo) continue;
-      turnsWk += 1;
-      if (r.ts >= fiveHoursAgo) turns5h += 1;
-    }
+const AGY_TTL_MS = 60_000;
+let agyLiveCache: { at: number; value: AgyBucket[] | null } | null = null;
+
+async function fetchAgyUsage(now: number, force = false): Promise<AgyBucket[] | null> {
+  if (!force && agyLiveCache && now - agyLiveCache.at < AGY_TTL_MS) return agyLiveCache.value;
+  let value = await runAgyUsage();
+  if (!value && agyLiveCache?.value) value = agyLiveCache.value;
+  agyLiveCache = { at: now, value };
+  return value;
+}
+
+async function getAgyUsage(now: number, force = false): Promise<CliUsageSummary> {
+  const buckets = await fetchAgyUsage(now, force);
+  if (!buckets) {
+    return {
+      kind: 'agy',
+      pct5h: 0,
+      pctWk: 0,
+      primaryText: '—',
+      detailTooltip: 'Antigravity — usage unavailable (is agy installed and signed in?)',
+      active: false,
+    };
   }
 
-  const pct5h = toPct(turns5h, AGY_5H_PROMPT_LIMIT);
-  const pctWk = toPct(turnsWk, AGY_WK_PROMPT_LIMIT);
+  const maxUsed = (window: AgyBucket['window']) =>
+    buckets.filter((b) => b.window === window).reduce((max, b) => Math.max(max, b.usedPct), 0);
+  const pct5h = maxUsed('5h');
+  const pctWk = maxUsed('weekly');
+
+  const groups = [...new Set(buckets.map((b) => b.group))];
+  const describe = (group: string, window: AgyBucket['window'], label: string) => {
+    const b = buckets.find((x) => x.group === group && x.window === window);
+    return b ? `${label}: ${b.usedPct}%${formatReset(b.resetsAt)}` : `${label}: —`;
+  };
+  const detail = groups
+    .map((g) => `${g} ${describe(g, '5h', '5h')} | ${describe(g, 'weekly', 'wk')}`)
+    .join(' · ');
 
   return {
     kind: 'agy',
     pct5h,
     pctWk,
     primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
-    detailTooltip: `Antigravity (estimate from prompt count) — 5h: ${pct5h}% (${turns5h}/${AGY_5H_PROMPT_LIMIT} prompts) | 7d: ${pctWk}% (${turnsWk}/${AGY_WK_PROMPT_LIMIT} prompts)`,
-    active: turns5h > 0 || turnsWk > 0,
+    detailTooltip: `Antigravity — ${detail}`,
+    active: true,
   };
 }
 
 export async function getAllCliUsage(force = false): Promise<UsagePayload> {
   const now = Date.now();
   const [agy, claude, codex] = await Promise.all([
-    getAgyUsage(now),
+    getAgyUsage(now, force),
     getClaudeUsage(now, force),
     getCodexUsage(now),
   ]);

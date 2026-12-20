@@ -512,7 +512,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           } else {
             term.scrollToLine(Math.min(line, term.buffer.active.baseY));
           }
-          if (isFocused) {
+          const activeTag = document.activeElement?.tagName;
+          if (isFocused && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
             term.focus();
           }
         } catch {

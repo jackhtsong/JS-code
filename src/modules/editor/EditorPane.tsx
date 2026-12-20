@@ -366,7 +366,12 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
   useEffect(() => {
     if (isVisible && isFocused) {
-      requestAnimationFrame(() => viewRef.current?.focus());
+      requestAnimationFrame(() => {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+          viewRef.current?.focus();
+        }
+      });
     }
   }, [isVisible, isFocused, isMaximized]);
 
