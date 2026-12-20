@@ -23,6 +23,7 @@ import {
 } from './modules/terminal';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
+import { createOverlordModule } from './modules/overlord';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
 import { Sidebar } from './modules/sidebar';
 import {
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
       createTerminalModule(ws.controller, { onLastCliKindChange: setLastCliKind }),
+      createOverlordModule(ws.controller),
       createPluginsModule(),
       createGitHubModule(() => githubStateRef.current),
       createSettingsModule(() => settingsStateRef.current),

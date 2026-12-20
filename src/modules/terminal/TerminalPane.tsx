@@ -3,13 +3,14 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { Maximize2, Minimize2, Minus, RotateCw, X, Check } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { CLI_PRESETS, TerminalSession } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keybindings';
 import { MONO_FONT_STACK } from '../../fonts';
 import { dirname, formatShortPath, trimTrailingSep } from '../../paths';
+import { shellQuote } from '../../shell';
 
 interface TerminalPaneProps {
   session: TerminalSession;
@@ -30,6 +31,7 @@ interface TerminalPaneProps {
   onClose: (id: string) => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
+  strip: React.ReactNode;
 }
 
 function parentDirOf(filePath: string): string {
@@ -38,10 +40,6 @@ function parentDirOf(filePath: string): string {
 
 function normalizePath(p: string): string {
   return trimTrailingSep(p) || p;
-}
-
-function shellQuote(arg: string): string {
-  return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
 // Escape a path the way Terminal.app/iTerm do on file drop, which agent CLIs recognize as attachments.
@@ -95,6 +93,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onClose,
   onDragStartPane,
   onDragEndPane,
+  strip,
 }) => {
   const { host } = useModuleApi();
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -580,6 +579,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         title="Drag header to reorder"
       >
         <div className="pane-header-left">
+          {session.lineage.kind === 'overlord' && (
+            <Crown size={13} className="overlord-crown" aria-label="Overlord" />
+          )}
           <span
             className="pane-cli-mark"
             style={{ color: preset.accent }}
@@ -708,6 +710,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         </div>
       </div>
+
+      {strip}
 
       {session.contextNeedsRestart && session.status === 'running' && (
         <div

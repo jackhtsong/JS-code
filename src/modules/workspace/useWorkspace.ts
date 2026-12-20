@@ -55,17 +55,23 @@ export type WorkspaceDropState =
   | { kind: 'swap'; targetId: string }
   | null;
 
+/** Background additions don't take focus, switch tabs, or reflow the tab's layout. */
+export interface AddOptions {
+  background?: boolean;
+}
+
 export interface WorkspaceController<TPane extends BasePane = BasePane> {
   panesRef: React.MutableRefObject<TPane[]>;
   activeTabIdRef: React.MutableRefObject<string>;
   focusedIdRef: React.MutableRefObject<string | null>;
   setPanes: React.Dispatch<React.SetStateAction<TPane[]>>;
   setFocusedId: React.Dispatch<React.SetStateAction<string | null>>;
-  addPane: (pane: TPane) => void;
+  addPane: (pane: TPane, opts?: AddOptions) => void;
   focusExistingPane: (paneId: string) => void;
   replacePane: (targetId: string, nextPane: TPane) => void;
   handleRenamePane: (id: string, nextLabel: string) => void;
-  createTabWithTitle: (title: string) => string;
+  handleClose: (id: string) => void;
+  createTabWithTitle: (title: string, opts?: AddOptions) => string;
 }
 
 export function useWorkspace<TPane extends BasePane>() {
@@ -124,11 +130,13 @@ export function useWorkspace<TPane extends BasePane>() {
     return newId;
   }, []);
 
-  const createTabWithTitle = useCallback((title: string) => {
+  const createTabWithTitle = useCallback((title: string, opts?: AddOptions) => {
     const newId = makeWorkspaceId('tab');
     setTabs((prev) => [...prev, { id: newId, title }]);
-    setActiveTabId(newId);
-    setMaximizedId(null);
+    if (!opts?.background) {
+      setActiveTabId(newId);
+      setMaximizedId(null);
+    }
     return newId;
   }, []);
 
@@ -143,7 +151,14 @@ export function useWorkspace<TPane extends BasePane>() {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, title: trimmed } : t)));
   }, []);
 
-  const addPane = useCallback((newPane: TPane) => {
+  const addPane = useCallback((newPane: TPane, opts?: AddOptions) => {
+    if (opts?.background) {
+      setPanes((prev) => {
+        const visibleInTab = prev.filter((p) => p.tabId === newPane.tabId && !p.minimized);
+        return [...prev, { ...newPane, minimized: visibleInTab.length >= MAX_VISIBLE_PANES }];
+      });
+      return;
+    }
     setMaximizedId(null);
     setFocusedId(newPane.id);
     // Place the new pane in the tall-left slot whenever the layout allows it (2 or 3 panes).
@@ -428,9 +443,10 @@ export function useWorkspace<TPane extends BasePane>() {
       focusExistingPane,
       replacePane,
       handleRenamePane,
+      handleClose,
       createTabWithTitle,
     }),
-    [addPane, focusExistingPane, replacePane, handleRenamePane, createTabWithTitle]
+    [addPane, focusExistingPane, replacePane, handleRenamePane, handleClose, createTabWithTitle]
   );
 
   return {

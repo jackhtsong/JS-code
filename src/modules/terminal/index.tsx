@@ -1,11 +1,18 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Crown, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
-import { CLI_PRESETS, type CliKind, type TerminalSession, type WorkspacePane } from '../../types';
+import {
+  CLI_PRESETS,
+  type CliKind,
+  type TerminalLineage,
+  type TerminalSession,
+  type WorkspacePane,
+} from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { basename, dirname, trimTrailingSep } from '../../paths';
 import { makeWorkspaceId, type WorkspaceController } from '../workspace';
 import { TerminalPane } from './TerminalPane';
+import { OverlordStrip } from '../overlord/OverlordStrip';
 
 export { TerminalPane } from './TerminalPane';
 export { CustomCmdModal } from './CustomCmdModal';
@@ -14,6 +21,11 @@ export { NewFolderModal } from './NewFolderModal';
 export interface LaunchTerminalPayload {
   cwd: string;
   cliKind: CliKind;
+  id?: string;
+  /** Overrides the preset command for non-custom kinds. */
+  command?: string;
+  lineage?: TerminalLineage;
+  background?: boolean;
   customCommand?: string;
   customLabel?: string;
   targetTabId?: string;
@@ -75,6 +87,10 @@ export function createTerminalModule(
   const launchTerminal = ({
     cwd,
     cliKind,
+    id,
+    command: commandOverride,
+    lineage = { kind: 'solo' },
+    background,
     customCommand,
     customLabel,
     targetTabId,
@@ -82,12 +98,14 @@ export function createTerminalModule(
   }: LaunchTerminalPayload) => {
     const destTabId = targetTabId || ws.activeTabIdRef.current;
     const command =
-      cliKind === 'custom' ? (customCommand ?? '').trim() : CLI_PRESETS[cliKind].command;
+      cliKind === 'custom'
+        ? (customCommand ?? '').trim()
+        : (commandOverride ?? CLI_PRESETS[cliKind].command);
     const normFile = initialFile ? normalizePath(initialFile) : null;
     const normCwd = normFile ? normalizePath(dirname(normFile)) : normalizePath(cwd);
     const newSession: TerminalSession = {
       kind: 'terminal',
-      id: makeWorkspaceId('term'),
+      id: id ?? makeWorkspaceId('term'),
       tabId: destTabId,
       label: customLabel?.trim() || basename(normFile || normCwd),
       cwd: normCwd,
@@ -101,10 +119,11 @@ export function createTerminalModule(
       minimized: false,
       createdAt: Date.now(),
       restartCount: 0,
+      lineage,
     };
 
     options.onLastCliKindChange?.(cliKind);
-    ws.addPane(newSession);
+    ws.addPane(newSession, { background });
   };
 
   return {
@@ -194,6 +213,7 @@ export function createTerminalModule(
         isRunning: (pane) => pane.status === 'running',
         onClose: (pane) => {
           api.host.pty.kill(pane.id);
+          if (pane.lineage.kind === 'overlord') api.host.overlord.unregister(pane.id);
         },
         getWorkingDir: (pane) => pane.cwd,
         render: (props) => (
@@ -216,6 +236,19 @@ export function createTerminalModule(
             onClose={props.onClose}
             onDragStartPane={props.onDragStartPane}
             onDragEndPane={props.onDragEndPane}
+            strip={
+              props.pane.lineage.kind === 'overlord' ? (
+                <OverlordStrip
+                  agents={ws.panesRef.current.filter(
+                    (p): p is TerminalSession =>
+                      p.kind === 'terminal' &&
+                      p.lineage.kind === 'spawned' &&
+                      p.lineage.overlordId === props.pane.id
+                  )}
+                  onSelect={ws.focusExistingPane}
+                />
+              ) : null
+            }
           />
         ),
         renderTrayChip: ({ pane, onRestore, onClose }) => {
@@ -226,6 +259,7 @@ export function createTerminalModule(
               onClick={() => onRestore(pane.id)}
               title={`Restore "${pane.label}" (${pane.cwd})`}
             >
+              {pane.lineage.kind === 'overlord' && <Crown size={11} className="overlord-crown" />}
               <span style={{ color: preset.accent, display: 'inline-flex' }}>
                 <CliIcon kind={pane.cliKind} size={12} />
               </span>

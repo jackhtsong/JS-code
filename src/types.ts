@@ -37,6 +37,22 @@ export interface ActiveTerminalScope {
   permittedPaths: PermittedContextItem[];
 }
 
+export type TerminalLineage =
+  | { kind: 'solo' }
+  | { kind: 'overlord'; mcpUrl: string }
+  | { kind: 'spawned'; overlordId: string };
+
+export interface OverlordSpawnRequest {
+  overlordId: string;
+  agentId: string;
+  cli: 'claude' | 'codex' | 'agy' | 'shell';
+  cwd: string;
+  prompt?: string;
+  label: string;
+  placement: 'overlord_tab' | 'new_tab';
+  tabTitle?: string;
+}
+
 export interface TerminalSession {
   kind: 'terminal';
   id: string;
@@ -52,6 +68,7 @@ export interface TerminalSession {
   minimized: boolean;
   createdAt: number;
   restartCount: number;
+  lineage: TerminalLineage;
 }
 
 export interface EditorSession {
@@ -302,6 +319,10 @@ export interface JsCodeApi {
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number }) => void
   ) => () => void;
+  registerOverlord: (opts: { overlordId: string; root: string }) => Promise<{ mcpUrl: string }>;
+  unregisterOverlord: (overlordId: string) => Promise<void>;
+  onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
+  onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
 }
 
 declare global {
