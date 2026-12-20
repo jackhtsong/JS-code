@@ -21,7 +21,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
-    - `overlord/`: Overlord mode (launch command, spawn/close handlers, crown icon, child-agent strip).
+    - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
@@ -29,7 +29,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `overlord.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jscode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
   - `electron/ptyManager.ts`: `node-pty` process management, plus a per-session output ring buffer.
-  - `electron/overlordService.ts`: Localhost MCP server (JSON-RPC over HTTP, no SDK) that gives overlord agents their tools.
+  - `electron/overlordService.ts`: Localhost server for overlords: the `overlord` command's start/stop routes and the MCP endpoint (JSON-RPC over HTTP, no SDK) with their tools.
   - `electron/gitService.ts`, `electron/githubService.ts`, `electron/pluginsService.ts`, `electron/usageService.ts`: Feature services.
 
 ## Key Behaviors & Conventions
@@ -42,7 +42,10 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
 - **Unsaved changes & running PTYs**: Guard destructive actions (closing dirty editors/tabs, replacing a dirty editor, quitting with running terminals or dirty editors) with confirmation prompts using `panesRef.current`.
 - **Overlord mode**: An overlord is a `claude` terminal that orchestrates by spawning real terminal panes, not in-process subagents.
   - Each terminal's `lineage` is `solo`, `overlord`, or `spawned` (with its `overlordId`). Derive an overlord's children from `panes`. Never store a second list.
-  - Each overlord gets a private MCP URL from `overlord:register`. JS Code launches it with `claude --mcp-config <url> --append-system-prompt <instructions>`, so the tools exist only in that session.
+  - Typing `overlord` in a JS Code terminal turns it into an overlord rooted at the shell's current folder. There is no button for it.
+  - At startup the main process writes `~/.js-code/bin/overlord`. Every pty gets that folder on `PATH`, plus `JSCODE_PTY_ID`, `JSCODE_OVERLORD_URL`, and `JSCODE_OVERLORD_SECRET`.
+  - The script POSTs to `/overlord/start`, which returns a private MCP config and the instructions. It runs `claude --mcp-config <config> --append-system-prompt <instructions>`, so the tools exist only in that session. When claude quits, the script POSTs `/overlord/stop` and the terminal is back at zsh.
+  - Main owns the overlord's lifetime. It sends `overlord:started` and `overlord:ended`. The overlord ends on stop, or when its pty is killed, exits, or restarts. While a pane is an overlord it shows the crown and the claude icon. Its `cliKind` does not change.
   - Tools: `spawn_agent`, `list_agents`, `read_agent_output`, `send_to_agent`, `close_agent`. The main process rejects any `cwd` outside the overlord's root (resolved with `realpath`) and any `agentId` that the calling overlord did not spawn.
   - Spawned panes never steal focus or switch the active tab. Closing an overlord leaves its children running.
   - Only `claude` can be an overlord for now, because it is the only CLI with per-session MCP config and system-prompt flags. Children can be `claude`, `codex`, or `agy`, never a plain shell, so every child still asks the user before risky commands or edits outside its folder. The root check covers only where a child starts. To add `agy` or `codex` as overlords later, find a per-session way to load the MCP server (agy's `--settings`, codex's `-c mcp_servers.<name>.url=...`). Don't use a global `agy mcp add`, because every agy session would then see the overlord tools.
