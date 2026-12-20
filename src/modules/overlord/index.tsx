@@ -17,7 +17,7 @@ function overlordCommand(mcpUrl: string, root: string): string {
     "You decide placement: 'overlord_tab' puts an agent next to you, 'new_tab' opens it in a new workspace tab.",
     'Check on agents with read_agent_output and talk to them with send_to_agent.',
     `All work stays inside ${root}; agent cwd values are relative to it.`,
-    'Do not use wordsoup (jargon and overcomplication) unless absolutely necessary, in your replies and in the prompts you give agents.',
+    'Do not use wordsoup (jargon and overcomplication) unless absolutely necessary.',
   ].join(' ');
   return `claude --mcp-config ${shellQuote(mcpConfig)} --append-system-prompt ${shellQuote(instructions)}`;
 }
