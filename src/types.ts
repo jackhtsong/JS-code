@@ -266,6 +266,8 @@ export interface JsCodeApi {
     relPath: string;
     status: string;
   }) => Promise<GitFileDiffPayload>;
+  watchGitRoots: (roots: string[]) => Promise<void>;
+  onGitChanged: (callback: () => void) => () => void;
   getCliUsage: (force?: boolean) => Promise<UsagePayload>;
   listPlugins: () => Promise<PluginsPayload>;
   installPlugin: (url: string) => Promise<PluginsPayload>;

@@ -50,6 +50,15 @@ const api = {
     ipcRenderer.invoke('git:changes', cwd),
   getGitFileDiff: (opts: { repoRoot: string; relPath: string; status: string }): Promise<unknown> =>
     ipcRenderer.invoke('git:fileDiff', opts),
+  watchGitRoots: (roots: string[]): Promise<void> =>
+    ipcRenderer.invoke('git:watchRoots', roots),
+  onGitChanged: (callback: () => void): (() => void) => {
+    const listener = () => {
+      callback();
+    };
+    ipcRenderer.on('git:changed', listener);
+    return () => ipcRenderer.removeListener('git:changed', listener);
+  },
   getCliUsage: (force?: boolean): Promise<unknown> => ipcRenderer.invoke('usage:get', force),
   listPlugins: (): Promise<unknown> => ipcRenderer.invoke('plugins:list'),
   installPlugin: (url: string): Promise<unknown> => ipcRenderer.invoke('plugins:install', url),

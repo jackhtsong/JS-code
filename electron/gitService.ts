@@ -105,6 +105,22 @@ async function toCallerPath(cwd: string, gitRoot: string): Promise<string> {
   return gitRoot;
 }
 
+export async function getGitWatchDirs(cwd: string): Promise<string[]> {
+  if (!cwd) return [];
+  try {
+    const out = await runGit(['rev-parse', '--git-dir', '--git-common-dir'], cwd);
+    const dirs = new Set<string>();
+    for (const line of out.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      dirs.add(path.resolve(cwd, trimmed));
+    }
+    return Array.from(dirs);
+  } catch {
+    return [];
+  }
+}
+
 export async function getGitChanges(cwd: string): Promise<GitChangesPayload> {
   if (!cwd) {
     return { ok: false, error: 'Select a folder or open a terminal.', files: [] };

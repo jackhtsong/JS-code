@@ -16,7 +16,7 @@ export function registerAllIpc(ctx: IpcContext): () => void {
   registerSettingsIpc();
   registerFsIpc(ctx);
   const disposePty = registerPtyIpc(ctx);
-  registerGitIpc();
+  const disposeGit = registerGitIpc(ctx);
   registerGitHubIpc();
   registerPluginsIpc();
   registerUsageIpc();
@@ -24,5 +24,6 @@ export function registerAllIpc(ctx: IpcContext): () => void {
 
   return () => {
     disposePty();
+    disposeGit();
   };
 }

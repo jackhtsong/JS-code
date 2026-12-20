@@ -35,6 +35,8 @@ export interface HostClient {
   readonly git: {
     getChanges: JsCodeApi['getGitChanges'];
     getFileDiff: JsCodeApi['getGitFileDiff'];
+    watchRoots: JsCodeApi['watchGitRoots'];
+    onChanged: JsCodeApi['onGitChanged'];
   };
   readonly github: {
     fetch: JsCodeApi['fetchGitHub'];
@@ -100,6 +102,8 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     git: {
       getChanges: (...args) => bridge.getGitChanges(...args),
       getFileDiff: (...args) => bridge.getGitFileDiff(...args),
+      watchRoots: (...args) => bridge.watchGitRoots(...args),
+      onChanged: (...args) => bridge.onGitChanged(...args),
     },
     github: {
       fetch: (...args) => bridge.fetchGitHub(...args),

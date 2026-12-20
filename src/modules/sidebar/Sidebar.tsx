@@ -250,14 +250,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
     loadGitStatuses();
   }, [expanded, loadDir, loadGitStatuses]);
 
-  // Auto-refresh expanded folders & git dots when window regains focus or fs:refresh fires
+  // Watch .git directories for pinned roots so commits/pushes/checkouts refresh automatically
+  useEffect(() => {
+    void api.host.git.watchRoots(pinnedRoots);
+  }, [api, pinnedRoots]);
+
+  useEffect(() => {
+    return () => {
+      void api.host.git.watchRoots([]);
+    };
+  }, [api]);
+
+  // Auto-refresh expanded folders & git dots when window regains focus, fs:refresh fires, or git state changes
   useEffect(() => {
     const onFocus = () => handleRefreshAll();
     window.addEventListener('focus', onFocus);
     const unsubRefresh = api.events.on('fs:refresh', handleRefreshAll);
+    const unsubGit = api.host.git.onChanged(handleRefreshAll);
     return () => {
       window.removeEventListener('focus', onFocus);
       unsubRefresh();
+      unsubGit();
     };
   }, [api, handleRefreshAll]);
 
