@@ -95,6 +95,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const keybindingsRef = useRef<KeybindingsMap>(keybindings);
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+  const scrollStateRef = useRef<{ atBottom: boolean; line: number }>({ atBottom: true, line: 0 });
+  const isFittingRef = useRef(false);
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
@@ -190,15 +194,43 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     termRef.current = term;
     fitRef.current = fitAddon;
 
+    const restoreScroll = () => {
+      const { atBottom, line } = scrollStateRef.current;
+      if (atBottom) {
+        term.scrollToBottom();
+      } else {
+        term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+      }
+    };
+
     const safeFit = () => {
       if (!container.offsetWidth || !container.offsetHeight) return;
       try {
-        fitAddon.fit();
-        host.pty.resize(session.id, term.cols, term.rows);
+        const proposed = fitAddon.proposeDimensions();
+        if (!proposed || (proposed.cols === term.cols && proposed.rows === term.rows)) {
+          return;
+        }
+        isFittingRef.current = true;
+        try {
+          fitAddon.fit();
+          host.pty.resize(session.id, term.cols, term.rows);
+          restoreScroll();
+        } finally {
+          isFittingRef.current = false;
+        }
       } catch {
         // Ignore teardown races
       }
     };
+
+    const scrollDisposable = term.onScroll(() => {
+      if (isFittingRef.current || !isVisibleRef.current || !container.offsetHeight) return;
+      const buf = term.buffer.active;
+      scrollStateRef.current = {
+        atBottom: buf.viewportY >= buf.baseY,
+        line: buf.viewportY,
+      };
+    });
 
     const dataDisposable = term.onData((data) => {
       host.pty.write(session.id, data);
@@ -366,6 +398,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     return () => {
       resizeObserver.disconnect();
       unsubData();
+      scrollDisposable.dispose();
       dataDisposable.dispose();
       term.dispose();
       termRef.current = null;
@@ -439,12 +472,28 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   useEffect(() => {
     if (!isVisible) return;
     const raf = requestAnimationFrame(() => {
-      if (fitRef.current && termRef.current && mountRef.current?.offsetWidth) {
+      const term = termRef.current;
+      const fitAddon = fitRef.current;
+      if (fitAddon && term && mountRef.current?.offsetWidth) {
         try {
-          fitRef.current.fit();
-          host.pty.resize(session.id, termRef.current.cols, termRef.current.rows);
+          const proposed = fitAddon.proposeDimensions();
+          if (proposed && (proposed.cols !== term.cols || proposed.rows !== term.rows)) {
+            isFittingRef.current = true;
+            try {
+              fitAddon.fit();
+              host.pty.resize(session.id, term.cols, term.rows);
+            } finally {
+              isFittingRef.current = false;
+            }
+          }
+          const { atBottom, line } = scrollStateRef.current;
+          if (atBottom) {
+            term.scrollToBottom();
+          } else {
+            term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+          }
           if (isFocused) {
-            termRef.current.focus();
+            term.focus();
           }
         } catch {
           // Ignore

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { FolderPlus, Plus } from 'lucide-react';
 import { useModuleApi, type BasePane } from '../../core';
 import type { DropZone } from '../../types';
@@ -59,6 +59,13 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   onOpenNewFolder,
 }) => {
   const api = useModuleApi();
+
+  // Keep DOM order stable by creation time so swapping, edge-dropping, or prepending panes
+  // only updates CSS grid-area/order and never moves DOM nodes (which resets scrollTop in Chromium).
+  const domOrderedPanes = useMemo(
+    () => [...panes].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    [panes]
+  );
 
   const computeWorkspaceDrop = (
     e: React.DragEvent<HTMLDivElement>,
@@ -181,7 +188,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         </div>
       )}
 
-      {panes.map((pane) => {
+      {domOrderedPanes.map((pane) => {
         const desc = api.panes.get(pane.kind);
         if (!desc) return null;
 

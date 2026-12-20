@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { EditorState, Extension, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import {
@@ -189,6 +189,10 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   const savedContentRef = useRef<string>('');
   const saveFnRef = useRef<() => Promise<void>>(async () => {});
   const keybindingsRef = useRef<KeybindingsMap>(keybindings);
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+  const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
+  const scrollCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     keybindingsRef.current = keybindings;
@@ -327,19 +331,38 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       extensions,
     });
 
-    viewRef.current = new EditorView({
+    const view = new EditorView({
       state,
       parent: container,
     });
+    viewRef.current = view;
+
+    const scroller = view.scrollDOM;
+    const onScroll = () => {
+      if (!isVisibleRef.current || !scroller.clientHeight) return;
+      scrollPosRef.current = { top: scroller.scrollTop, left: scroller.scrollLeft };
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scrollCleanupRef.current = () => scroller.removeEventListener('scroll', onScroll);
   }, [host, session.filePath, session.id, onDirtyChange]);
 
   useEffect(() => {
     loadFile();
     return () => {
+      scrollCleanupRef.current?.();
+      scrollCleanupRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
     };
   }, [session.id]);
+
+  useLayoutEffect(() => {
+    if (!isVisible) return;
+    const scroller = viewRef.current?.scrollDOM;
+    if (!scroller) return;
+    scroller.scrollTop = scrollPosRef.current.top;
+    scroller.scrollLeft = scrollPosRef.current.left;
+  }, [isVisible, isMaximized, gridArea, gridOrder]);
 
   useEffect(() => {
     if (isVisible && isFocused) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import {
   FileDiff,
   FileCode2,
@@ -57,9 +57,17 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   onDragEndPane,
 }) => {
   const api = useModuleApi();
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const [diffText, setDiffText] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isVisible || !bodyRef.current) return;
+    bodyRef.current.scrollTop = scrollPosRef.current.top;
+    bodyRef.current.scrollLeft = scrollPosRef.current.left;
+  }, [isVisible, isMaximized, gridArea, gridOrder]);
 
   const loadDiff = useCallback(async () => {
     setLoading(true);
@@ -175,7 +183,17 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
         </div>
       </div>
 
-      <div className="diff-body">
+      <div
+        className="diff-body"
+        ref={bodyRef}
+        onScroll={(e) => {
+          if (!isVisible || !e.currentTarget.clientHeight) return;
+          scrollPosRef.current = {
+            top: e.currentTarget.scrollTop,
+            left: e.currentTarget.scrollLeft,
+          };
+        }}
+      >
         {loading && !diffText && <div className="gh-status-msg">Loading diff...</div>}
         {error && (
           <div className="gh-status-msg" style={{ color: '#fca5a5' }}>

@@ -146,14 +146,20 @@ export function useWorkspace<TPane extends BasePane>() {
   const addPane = useCallback((newPane: TPane) => {
     setMaximizedId(null);
     setFocusedId(newPane.id);
+    // Place the new pane in the tall-left slot whenever the layout allows it (2 or 3 panes).
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === newPane.tabId ? { ...t, layoutOverride: 'horizontal', bigSlot: 'left' } : t
+      )
+    );
     setPanes((prev) => {
       const visibleInTab = prev.filter((p) => p.tabId === newPane.tabId && !p.minimized);
-      let updated = [...prev];
+      let updated = prev;
       if (visibleInTab.length >= MAX_VISIBLE_PANES) {
-        const toMinimize = visibleInTab[0].id;
-        updated = updated.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
+        const toMinimize = visibleInTab[visibleInTab.length - 1].id;
+        updated = prev.map((p) => (p.id === toMinimize ? { ...p, minimized: true } : p));
       }
-      return [...updated, newPane];
+      return [newPane, ...updated];
     });
   }, []);
 
@@ -385,14 +391,8 @@ export function useWorkspace<TPane extends BasePane>() {
     [tabs, activeTabId]
   );
 
-  // Default: side-by-side (horizontal) unless any visible pane prefers vertical (e.g. editor/diff)
-  const activeLayout: 'horizontal' | 'vertical' = useMemo(() => {
-    if (activeTab?.layoutOverride) return activeTab.layoutOverride;
-    const prefersVertical = visiblePanes.some(
-      (p) => api.panes.get(p.kind)?.layoutPreference === 'vertical'
-    );
-    return prefersVertical ? 'vertical' : 'horizontal';
-  }, [activeTab, visiblePanes, api]);
+  // Default: side-by-side (horizontal, tall pane on the left) unless the user edge-dropped vertically
+  const activeLayout: 'horizontal' | 'vertical' = activeTab?.layoutOverride ?? 'horizontal';
 
   const effectiveMaximizedId =
     maximizedId && activeTabPanes.some((p) => p.id === maximizedId) ? maximizedId : null;
