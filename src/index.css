@@ -1325,20 +1325,6 @@ body {
   flex-shrink: 0;
 }
 
-.cli-mini-btn.overlord,
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn.overlord {
-  width: auto;
-  gap: 1px;
-  padding: 0 5px;
-  border-radius: 12px;
-}
-
-.overlord-menu-icon {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-
 .overlord-strip {
   display: flex;
   align-items: center;

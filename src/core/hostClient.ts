@@ -62,10 +62,10 @@ export interface HostClient {
     saveDroppedImage: JsCodeApi['saveDroppedImage'];
   };
   readonly overlord: {
-    register: JsCodeApi['registerOverlord'];
-    unregister: JsCodeApi['unregisterOverlord'];
     onSpawn: JsCodeApi['onOverlordSpawn'];
     onClose: JsCodeApi['onOverlordClose'];
+    onStarted: JsCodeApi['onOverlordStarted'];
+    onEnded: JsCodeApi['onOverlordEnded'];
   };
 }
 
@@ -136,10 +136,10 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       saveDroppedImage: (...args) => bridge.saveDroppedImage(...args),
     },
     overlord: {
-      register: (...args) => bridge.registerOverlord(...args),
-      unregister: (...args) => bridge.unregisterOverlord(...args),
       onSpawn: (...args) => bridge.onOverlordSpawn(...args),
       onClose: (...args) => bridge.onOverlordClose(...args),
+      onStarted: (...args) => bridge.onOverlordStarted(...args),
+      onEnded: (...args) => bridge.onOverlordEnded(...args),
     },
   };
 }

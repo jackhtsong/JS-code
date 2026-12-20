@@ -3,6 +3,7 @@ import { Crown, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import {
   CLI_PRESETS,
+  displayCliKind,
   type CliKind,
   type TerminalLineage,
   type TerminalSession,
@@ -213,7 +214,6 @@ export function createTerminalModule(
         isRunning: (pane) => pane.status === 'running',
         onClose: (pane) => {
           api.host.pty.kill(pane.id);
-          if (pane.lineage.kind === 'overlord') api.host.overlord.unregister(pane.id);
         },
         getWorkingDir: (pane) => pane.cwd,
         render: (props) => (
@@ -252,7 +252,8 @@ export function createTerminalModule(
           />
         ),
         renderTrayChip: ({ pane, onRestore, onClose }) => {
-          const preset = CLI_PRESETS[pane.cliKind];
+          const displayKind = displayCliKind(pane);
+          const preset = CLI_PRESETS[displayKind];
           return (
             <div
               className="tray-chip"
@@ -261,7 +262,7 @@ export function createTerminalModule(
             >
               {pane.lineage.kind === 'overlord' && <Crown size={11} className="overlord-crown" />}
               <span style={{ color: preset.accent, display: 'inline-flex' }}>
-                <CliIcon kind={pane.cliKind} size={12} />
+                <CliIcon kind={displayKind} size={12} />
               </span>
               <span style={{ fontWeight: 500 }}>{pane.label}</span>
               <span className={`status-dot ${pane.status}`} />

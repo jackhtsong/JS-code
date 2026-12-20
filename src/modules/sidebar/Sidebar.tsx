@@ -15,7 +15,6 @@ import {
   Copy,
   FileDiff,
   Pencil,
-  Crown,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
@@ -150,7 +149,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         : { cwd: targetPath, cliKind }
     );
   };
-  const onLaunchOverlord = (cwd: string) => api.commands.execute('overlord:launch', { cwd });
   const onOpenFile = (filePath: string) => api.files.open(filePath);
   const onOpenDiff = (repoRoot: string, file: GitChangedFile) =>
     api.commands.execute('diff:open', { repoRoot, file });
@@ -347,16 +345,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <CliIcon kind="claude" size={12} />
         </button>
-        {isDirectory && (
-          <button
-            className="cli-mini-btn claude overlord"
-            title="Launch overlord"
-            onClick={() => onLaunchOverlord(targetPath)}
-          >
-            <Crown size={10} className="overlord-crown" />
-            <CliIcon kind="claude" size={11} />
-          </button>
-        )}
         <button
           className="cli-mini-btn codex"
           title={`Launch codex${scopeHint}`}
@@ -1046,19 +1034,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <CliIcon kind="claude" size={13} />
                 </span>
                 Launch claude
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchOverlord(contextMenu.path);
-                  setContextMenu(null);
-                }}
-              >
-                <span className="overlord-menu-icon">
-                  <Crown size={11} className="overlord-crown" />
-                  <CliIcon kind="claude" size={13} />
-                </span>
-                Launch overlord
               </button>
               <button
                 className="context-menu-item"

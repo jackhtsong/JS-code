@@ -122,10 +122,6 @@ const api = {
   },
 
   // Overlord
-  registerOverlord: (opts: { overlordId: string; root: string }): Promise<{ mcpUrl: string }> =>
-    ipcRenderer.invoke('overlord:register', opts),
-  unregisterOverlord: (overlordId: string): Promise<void> =>
-    ipcRenderer.invoke('overlord:unregister', overlordId),
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: OverlordSpawnRequest) => {
       callback(payload);
@@ -139,6 +135,20 @@ const api = {
     };
     ipcRenderer.on('overlord:close', listener);
     return () => ipcRenderer.removeListener('overlord:close', listener);
+  },
+  onOverlordStarted: (callback: (payload: { paneId: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { paneId: string }) => {
+      callback(payload);
+    };
+    ipcRenderer.on('overlord:started', listener);
+    return () => ipcRenderer.removeListener('overlord:started', listener);
+  },
+  onOverlordEnded: (callback: (payload: { paneId: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { paneId: string }) => {
+      callback(payload);
+    };
+    ipcRenderer.on('overlord:ended', listener);
+    return () => ipcRenderer.removeListener('overlord:ended', listener);
   },
 };
 

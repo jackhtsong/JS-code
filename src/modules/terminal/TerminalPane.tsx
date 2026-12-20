@@ -5,7 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { CLI_PRESETS, TerminalSession } from '../../types';
+import { CLI_PRESETS, TerminalSession, displayCliKind } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keybindings';
 import { MONO_FONT_STACK } from '../../fonts';
@@ -157,7 +157,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
   };
 
-  const preset = CLI_PRESETS[session.cliKind];
+  const displayKind = displayCliKind(session);
+  const preset = CLI_PRESETS[displayKind];
 
   useEffect(() => {
     setDraftLabel(session.label);
@@ -587,7 +588,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             style={{ color: preset.accent }}
             title={session.command || 'zsh'}
           >
-            <CliIcon kind={session.cliKind} size={15} />
+            <CliIcon kind={displayKind} size={15} />
           </span>
           {editing ? (
             <input

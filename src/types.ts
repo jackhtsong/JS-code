@@ -39,7 +39,7 @@ export interface ActiveTerminalScope {
 
 export type TerminalLineage =
   | { kind: 'solo' }
-  | { kind: 'overlord'; mcpUrl: string }
+  | { kind: 'overlord' }
   | { kind: 'spawned'; overlordId: string };
 
 export interface OverlordSpawnRequest {
@@ -165,6 +165,10 @@ export const CLI_PRESETS: Record<CliKind, CliPresetMeta> = {
     subtleBg: 'rgba(200, 162, 255, 0.14)',
   },
 };
+
+export function displayCliKind(session: TerminalSession): CliKind {
+  return session.lineage.kind === 'overlord' ? 'claude' : session.cliKind;
+}
 
 export interface GhRepoInfo {
   nameWithOwner: string;
@@ -319,10 +323,10 @@ export interface JsCodeApi {
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number }) => void
   ) => () => void;
-  registerOverlord: (opts: { overlordId: string; root: string }) => Promise<{ mcpUrl: string }>;
-  unregisterOverlord: (overlordId: string) => Promise<void>;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
   onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
+  onOverlordStarted: (callback: (payload: { paneId: string }) => void) => () => void;
+  onOverlordEnded: (callback: (payload: { paneId: string }) => void) => () => void;
 }
 
 declare global {
