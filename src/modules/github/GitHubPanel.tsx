@@ -178,29 +178,27 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     <aside className="gh-panel" onMouseEnter={handleMouseEnter}>
       <div className="gh-header">
         <div className="gh-header-top">
-          <div className="gh-title-group">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-              <button className="icon-btn" onClick={load} title="Refresh GitHub data">
-                <RefreshCw size={13} className={loading ? 'spin' : undefined} />
-              </button>
-              <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
-            </div>
-            {data?.repo ? (
-              <span
-                className="gh-repo-name"
-                onClick={() => data.repo?.url && host.url.openExternal(data.repo.url)}
-                title={`Open ${data.repo.nameWithOwner} on GitHub`}
-              >
-                {data.repo.nameWithOwner}
-              </span>
-            ) : (
-              <span className="gh-repo-name" style={{ cursor: 'default' }}>
-                GitHub
-              </span>
-            )}
+          <div className="gh-header-actions">
+            <button className="icon-btn" onClick={load} title="Refresh GitHub data">
+              <RefreshCw size={13} className={loading ? 'spin' : undefined} />
+            </button>
+            <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
           </div>
+          {data?.repo ? (
+            <span
+              className="gh-repo-name"
+              onClick={() => data.repo?.url && host.url.openExternal(data.repo.url)}
+              title={`Open ${data.repo.nameWithOwner} on GitHub`}
+            >
+              {data.repo.nameWithOwner}
+            </span>
+          ) : (
+            <span className="gh-repo-name" style={{ cursor: 'default' }}>
+              GitHub
+            </span>
+          )}
           {data?.repo?.url && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+            <div className="gh-header-actions gh-header-actions-right">
               <button
                 className="icon-btn"
                 onClick={() => host.url.openExternal(data.repo!.url)}

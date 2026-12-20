@@ -190,38 +190,36 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
     <aside className="gh-panel">
       <div className="gh-header">
         <div className="gh-header-top">
-          <div className="gh-title-group">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-              <button className="icon-btn" onClick={load} title="Refresh" disabled={!!busy}>
-                <RefreshCw size={13} className={busy ? 'spin' : undefined} />
-              </button>
-              <PanelCloseButton onClose={onClose} title="Close Plugins panel" />
-            </div>
-            <span className="gh-repo-name" style={{ cursor: 'default' }}>
-              Plugins
-            </span>
+          <div className="gh-header-actions">
+            <button className="icon-btn" onClick={load} title="Refresh" disabled={!!busy}>
+              <RefreshCw size={13} className={busy ? 'spin' : undefined} />
+            </button>
+            <PanelCloseButton onClose={onClose} title="Close Plugins panel" />
           </div>
-          {data?.rootDir && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+          <span className="gh-repo-name" style={{ cursor: 'default' }}>
+            Plugins
+          </span>
+        </div>
+
+        <div className="skills-subbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+            <span
+              className="skills-path"
+              onClick={() => data?.rootDir && host.fs.revealInFinder(data.rootDir)}
+              title="Plugins live in ~/.js-code/plugins, your own skills in ~/.js-code/skills"
+            >
+              {busy ?? '~/.js-code'}
+            </span>
+            {data?.rootDir && (
               <button
                 className="icon-btn"
                 onClick={() => host.fs.revealInFinder(data.rootDir)}
                 title={`Reveal ${data.rootDir} in Finder`}
               >
-                <FolderOpen size={13} />
+                <FolderOpen size={12} />
               </button>
-            </div>
-          )}
-        </div>
-
-        <div className="skills-subbar">
-          <span
-            className="skills-path"
-            onClick={() => data?.rootDir && host.fs.revealInFinder(data.rootDir)}
-            title="Plugins live in ~/.js-code/plugins, your own skills in ~/.js-code/skills"
-          >
-            {busy ?? '~/.js-code'}
-          </span>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: 4 }}>
             <button
               className="text-btn"
@@ -230,7 +228,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
               onClick={() => run('Syncing…', () => host.plugins.syncAll())}
               title="Link every skill of every plugin to agy, claude and codex"
             >
-              Sync All
+              Sync All Agents
             </button>
           </div>
         </div>

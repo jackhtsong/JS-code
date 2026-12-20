@@ -331,35 +331,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const scopeHint = isDirectory ? '' : ' for this file';
     return (
       <div className="folder-launchers" onClick={(e) => e.stopPropagation()}>
-        {renderContextToggle(targetPath, isDirectory)}
-        {activeTerminalScope && <span className="folder-launcher-sep" />}
         <button
           className="cli-mini-btn agy"
           title={`Launch agy${scopeHint}`}
           onClick={() => onLaunchCli(targetPath, 'agy', launchOpts)}
         >
-          <CliIcon kind="agy" size={14} />
+          <CliIcon kind="agy" size={13} />
         </button>
         <button
           className="cli-mini-btn claude"
           title={`Launch claude${scopeHint}`}
           onClick={() => onLaunchCli(targetPath, 'claude', launchOpts)}
         >
-          <CliIcon kind="claude" size={14} />
+          <CliIcon kind="claude" size={12} />
         </button>
         <button
           className="cli-mini-btn codex"
           title={`Launch codex${scopeHint}`}
           onClick={() => onLaunchCli(targetPath, 'codex', launchOpts)}
         >
-          <CliIcon kind="codex" size={14} />
+          <CliIcon kind="codex" size={13} />
         </button>
         <button
           className="cli-mini-btn shell"
           title={`Open terminal (zsh)${scopeHint}`}
           onClick={() => onLaunchCli(targetPath, 'shell', launchOpts)}
         >
-          <CliIcon kind="shell" size={12} />
+          <CliIcon kind="shell" size={13} />
         </button>
         <button
           className="cli-mini-btn custom"
@@ -411,7 +409,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             if (canRemove) onRemoveContextPath(activeTerminalScope.sessionId, targetPath);
           }}
         >
-          <Minus size={12} />
+          <Minus size={14} strokeWidth={3.4} />
         </button>
       );
     }
@@ -425,8 +423,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onAddContextPath(activeTerminalScope.sessionId, targetPath, isDirectory);
         }}
       >
-        <Plus size={12} />
+        <Plus size={14} strokeWidth={3.4} />
       </button>
+    );
+  };
+
+  const renderLeadingIcon = (
+    targetPath: string,
+    isDirectory: boolean,
+    icon: React.ReactNode,
+    disableToggle = false
+  ) => {
+    const toggle = disableToggle ? null : renderContextToggle(targetPath, isDirectory);
+    if (!toggle) {
+      return <span className="tree-leading-icon">{icon}</span>;
+    }
+    return (
+      <span className="tree-leading-slot">
+        <span className="tree-leading-icon">{icon}</span>
+        {toggle}
+      </span>
     );
   };
 
@@ -524,7 +540,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const row = (
           <div
             className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-            style={locked ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
+            style={
+              locked
+                ? getAccentStyle({ paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` })
+                : { paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` }
+            }
             onClick={() => toggleExpand(entry.path)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -538,10 +558,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               });
             }}
           >
-            {isOpen ? (
-              <OpenFolderIcon color="#d4d4dc" size={14} />
-            ) : (
-              <ClosedFolderIcon color="#71717a" size={14} />
+            {renderLeadingIcon(
+              entry.path,
+              true,
+              isOpen ? (
+                <OpenFolderIcon color="#d4d4dc" size={14} />
+              ) : (
+                <ClosedFolderIcon color="#71717a" size={14} />
+              ),
+              inlineRename?.targetPath === entry.path
             )}
             {inlineRename?.targetPath === entry.path ? (
               <input
@@ -584,7 +609,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={dirStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
               />
             )}
-            {renderFolderLaunchers(entry.path)}
+            {inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path)}
           </div>
         );
         if (locked && isOpen) {
@@ -615,7 +640,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           key={entry.path}
           className={`tree-row file-row${lockedFile ? ' cli-locked' : ''}${fileRole === 'added' ? ' cli-added' : ''}`}
-          style={lockedFile ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
+          style={
+            lockedFile
+              ? getAccentStyle({ paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` })
+              : { paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` }
+          }
           onClick={() => onOpenFile(entry.path)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -630,13 +659,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
           title={`${entry.path} — click to open in editor`}
         >
-          <File
-            size={12}
-            style={{
-              color: fileMeta ? statusDotColor(fileMeta.file.status) : '#52525b',
-              flexShrink: 0,
-            }}
-          />
+          {renderLeadingIcon(
+            entry.path,
+            false,
+            <File
+              size={12}
+              style={{
+                color: fileMeta ? statusDotColor(fileMeta.file.status) : '#52525b',
+                flexShrink: 0,
+              }}
+            />,
+            inlineRename?.targetPath === entry.path
+          )}
           {inlineRename?.targetPath === entry.path ? (
             <input
               className="tree-inline-input"
@@ -681,7 +715,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
             />
           )}
-          {renderFolderLaunchers(entry.path, false)}
+          {inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path, false)}
         </div>
       );
     });
@@ -735,9 +769,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             {showHiddenFiles ? <Eye size={13} /> : <EyeOff size={13} />}
           </button>
-          <button className="icon-btn" onClick={handleRefreshAll} title="Refresh">
-            <RefreshCw size={12} />
-          </button>
         </div>
       </div>
 
@@ -774,7 +805,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const rootRow = (
               <div
                 className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-                style={locked ? getAccentStyle({ paddingLeft: 8 }) : { paddingLeft: 8 }}
+                style={
+                  locked
+                    ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
+                    : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
+                }
                 onClick={() => toggleExpand(rootPath)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -788,10 +823,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   });
                 }}
               >
-                {isOpen ? (
-                  <OpenFolderIcon color="#ffffff" size={14} />
-                ) : (
-                  <ClosedFolderIcon color="#9a9aa8" size={14} />
+                {renderLeadingIcon(
+                  rootPath,
+                  true,
+                  isOpen ? (
+                    <OpenFolderIcon color="#ffffff" size={14} />
+                  ) : (
+                    <ClosedFolderIcon color="#9a9aa8" size={14} />
+                  )
                 )}
                 <span className="tree-name" title={rootPath}>
                   {basename(rootPath)}

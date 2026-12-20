@@ -278,11 +278,100 @@ body {
   cursor: pointer;
   color: var(--text-secondary);
   position: relative;
+  z-index: 0;
 }
 
-.tree-row:hover {
-  background: var(--bg-hover);
+.tree-leading-slot,
+.tree-leading-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.tree-leading-slot .context-toggle-btn {
+  display: none;
+}
+
+.tree-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: transparent;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover {
+  background: transparent;
   color: var(--text-primary);
+  z-index: 10;
+  gap: 6px;
+  padding-left: 12px !important;
+  padding-right: 7px;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):has(.tree-leading-slot):hover {
+  padding-left: 16px !important;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
+  inset: -4px 0;
+  border-radius: 19px;
+  opacity: 1;
+  background: #353538;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+
+.cli-scope-block .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):not(.cli-locked):hover::before {
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 22%, #323236);
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover > svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-icon svg {
+  transform: scale(1.15);
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .tree-leading-icon {
+  display: none;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .context-toggle-btn {
+  display: inline-flex;
+  position: absolute;
+  left: 19px;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  margin: 0;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-name {
+  font-size: 14.5px;
+  letter-spacing: -0.01em;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .folder-launchers {
+  gap: 0;
+  padding-left: 0;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .context-toggle-btn svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn img {
+  transform: scale(1.14);
 }
 
 .tree-row.root-row {
@@ -309,7 +398,12 @@ body {
 }
 
 .tree-row.cli-locked:hover {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 46%, transparent);
+  background: transparent;
+}
+
+.tree-row.cli-locked:hover::before {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 52%, #2c2c30);
 }
 
 .tree-row.cli-locked.cli-added {
@@ -317,14 +411,18 @@ body {
 }
 
 .tree-row.cli-locked.cli-added:hover {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 28%, transparent);
+  background: transparent;
+}
+
+.tree-row.cli-locked.cli-added:hover::before {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 32%, #303034);
 }
 
 /* Open agent folder container: pill-shaped top matches the header pill, rounded bottom */
 .cli-scope-block {
   border-radius: 15px 15px 12px 12px;
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 13%, transparent);
-  overflow: hidden;
 }
 
 .cli-scope-block.cli-added {
@@ -407,7 +505,7 @@ body {
   outline: none;
 }
 
-/* Inline CLI launchers — only take layout space on hover so names extend to the border */
+/* Inline CLI launchers — appear inside the popped-out hovered row */
 .folder-launchers {
   display: none;
   align-items: center;
@@ -423,8 +521,8 @@ body {
 
 .folder-launcher-sep {
   width: 1px;
-  height: 12px;
-  background: rgba(255, 255, 255, 0.14);
+  height: 13px;
+  background: rgba(255, 255, 255, 0.16);
   margin: 0 3px;
   flex-shrink: 0;
 }
@@ -438,7 +536,7 @@ body {
   border-radius: 12px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: #e4e4e7;
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -1322,9 +1420,9 @@ body {
 
 .gh-header-top {
   height: 38px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   -webkit-app-region: drag;
 }
@@ -1333,14 +1431,21 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.gh-title-group {
+.gh-header-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-width: 0;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gh-header-actions-right {
+  justify-self: end;
 }
 
 .gh-repo-name {
+  grid-column: 2;
+  justify-self: center;
+  max-width: 100%;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
@@ -1463,7 +1568,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 10px 12px;
+  margin-right: 6px;
+  padding: 10px 6px 10px 12px;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
   cursor: pointer;
@@ -1560,6 +1666,14 @@ body {
 }
 
 .skills-path:hover {
+  color: var(--text-primary);
+}
+
+.skills-subbar .icon-btn {
+  color: var(--text-muted);
+}
+
+.skills-subbar .icon-btn:hover {
   color: var(--text-primary);
 }
 
@@ -2197,7 +2311,6 @@ body {
     .gh-dir-select:focus,
     .gh-label-pill,
     .tree-row.cli-locked,
-    .tree-row:hover,
     .context-menu-item:hover,
     .tray-chip,
     .secondary-btn,

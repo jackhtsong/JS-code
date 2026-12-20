@@ -213,8 +213,32 @@ interface ClaudeLiveUsage {
   resetsWk: string | null;
 }
 
-const CLAUDE_LIVE_TTL_MS = 60_000;
-let claudeLiveCache: { at: number; value: ClaudeLiveUsage | null } | null = null;
+const CLAUDE_LIVE_TTL_MS = 3 * 60_000;
+/** Minimum gap between forced (hover/click) fetches, so hovering can't hammer the endpoint. */
+const CLAUDE_FORCE_MIN_GAP_MS = 15_000;
+const CLAUDE_BACKOFF_BASE_MS = 2 * 60_000;
+const CLAUDE_BACKOFF_MAX_MS = 15 * 60_000;
+
+interface ClaudeLiveState {
+  /** Last time a fetch was attempted. */
+  attemptAt: number;
+  /** Last good value and when it was fetched. */
+  value: ClaudeLiveUsage | null;
+  okAt: number;
+  /** While rate limited, no fetches (forced or not) until this time. */
+  backoffUntil: number;
+  backoffMs: number;
+  lastError: string | null;
+}
+
+const claudeLive: ClaudeLiveState = {
+  attemptAt: 0,
+  value: null,
+  okAt: 0,
+  backoffUntil: 0,
+  backoffMs: 0,
+  lastError: null,
+};
 
 function readKeychainCredentials(): Promise<string | null> {
   return new Promise((resolve) => {
@@ -245,43 +269,75 @@ async function readClaudeAccessToken(): Promise<string | null> {
   }
 }
 
-async function fetchClaudeLiveUsage(now: number, force = false): Promise<ClaudeLiveUsage | null> {
-  if (!force && claudeLiveCache && now - claudeLiveCache.at < CLAUDE_LIVE_TTL_MS) return claudeLiveCache.value;
+async function fetchClaudeLiveUsage(now: number, force = false): Promise<ClaudeLiveState> {
+  const st = claudeLive;
+  if (now < st.backoffUntil) return st;
+  const minGap = force ? CLAUDE_FORCE_MIN_GAP_MS : CLAUDE_LIVE_TTL_MS;
+  if (st.attemptAt && now - st.attemptAt < minGap) return st;
+  st.attemptAt = now;
 
-  let value: ClaudeLiveUsage | null = null;
   try {
     const token = await readClaudeAccessToken();
-    if (token) {
-      const res = await fetch('https://api.anthropic.com/api/oauth/usage', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'anthropic-beta': 'oauth-2025-04-20',
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.ok) {
-        const body = (await res.json()) as {
-          five_hour?: { utilization?: number; resets_at?: string | null } | null;
-          seven_day?: { utilization?: number; resets_at?: string | null } | null;
-        };
-        if (typeof body.five_hour?.utilization === 'number' || typeof body.seven_day?.utilization === 'number') {
-          value = {
-            pct5h: Math.min(100, Math.round(body.five_hour?.utilization ?? 0)),
-            pctWk: Math.min(100, Math.round(body.seven_day?.utilization ?? 0)),
-            resets5h: body.five_hour?.resets_at ?? null,
-            resetsWk: body.seven_day?.resets_at ?? null,
-          };
-        }
-      }
+    if (!token) {
+      st.lastError = 'not signed in';
+      return st;
     }
+    const res = await fetch('https://api.anthropic.com/api/oauth/usage', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 429) {
+      const retryAfterSec = Number(res.headers.get('retry-after'));
+      st.backoffMs = Math.min(CLAUDE_BACKOFF_MAX_MS, st.backoffMs ? st.backoffMs * 2 : CLAUDE_BACKOFF_BASE_MS);
+      const wait = Math.max(st.backoffMs, Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 0);
+      st.backoffUntil = now + wait;
+      st.lastError = 'rate limited';
+      return st;
+    }
+    if (!res.ok) {
+      st.lastError = `HTTP ${res.status}`;
+      return st;
+    }
+    const body = (await res.json()) as {
+      five_hour?: { utilization?: number; resets_at?: string | null } | null;
+      seven_day?: { utilization?: number; resets_at?: string | null } | null;
+    };
+    if (typeof body.five_hour?.utilization !== 'number' && typeof body.seven_day?.utilization !== 'number') {
+      st.lastError = 'unexpected response';
+      return st;
+    }
+    st.value = {
+      pct5h: Math.min(100, Math.round(body.five_hour?.utilization ?? 0)),
+      pctWk: Math.min(100, Math.round(body.seven_day?.utilization ?? 0)),
+      resets5h: body.five_hour?.resets_at ?? null,
+      resetsWk: body.seven_day?.resets_at ?? null,
+    };
+    st.okAt = now;
+    st.backoffMs = 0;
+    st.backoffUntil = 0;
+    st.lastError = null;
   } catch {
-    value = null;
+    st.lastError = 'network error';
   }
-  // On failure keep showing the last good value rather than flipping to the estimate.
-  if (!value && claudeLiveCache?.value) value = claudeLiveCache.value;
-  claudeLiveCache = { at: now, value };
-  return value;
+  return st;
+}
+
+function formatAgo(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  return `${Math.floor(min / 60)}h ${min % 60}m ago`;
+}
+
+/** A window's percentage is meaningless once its reset time has passed. */
+function hasReset(iso: string | null, now: number): boolean {
+  if (!iso) return false;
+  const t = Date.parse(iso);
+  return !Number.isNaN(t) && t <= now;
 }
 
 function formatReset(iso: string | null): string {
@@ -292,18 +348,32 @@ function formatReset(iso: string | null): string {
 }
 
 async function getClaudeUsage(now: number, force = false): Promise<CliUsageSummary> {
-  const live = await fetchClaudeLiveUsage(now, force);
+  const st = await fetchClaudeLiveUsage(now, force);
+  const live = st.value;
   if (live) {
+    const reset5h = hasReset(live.resets5h, now);
+    const resetWk = hasReset(live.resetsWk, now);
+    const pct5h = reset5h ? 0 : live.pct5h;
+    const pctWk = resetWk ? 0 : live.pctWk;
+    const part = (pct: number, iso: string | null, reset: boolean) =>
+      reset ? `0% (window reset, no fresh data)` : `${pct}%${formatReset(iso)}`;
+    let freshness = `updated ${formatAgo(now - st.okAt)}`;
+    if (st.lastError) {
+      freshness += ` — ${st.lastError}`;
+      if (st.backoffUntil > now) freshness += `, retrying in ${Math.ceil((st.backoffUntil - now) / 60_000)}m`;
+    }
     return {
       kind: 'claude',
-      pct5h: live.pct5h,
-      pctWk: live.pctWk,
-      primaryText: `${live.pct5h}% 5h · ${live.pctWk}% wk`,
-      detailTooltip: `Claude Code — 5h: ${live.pct5h}%${formatReset(live.resets5h)} | 7d: ${live.pctWk}%${formatReset(live.resetsWk)}`,
+      pct5h,
+      pctWk,
+      primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
+      detailTooltip: `Claude Code — 5h: ${part(live.pct5h, live.resets5h, reset5h)} | 7d: ${part(live.pctWk, live.resetsWk, resetWk)} (${freshness})`,
       active: true,
     };
   }
-  return getClaudeUsageEstimate(now);
+  const est = await getClaudeUsageEstimate(now);
+  if (st.lastError) est.detailTooltip += ` — live usage unavailable: ${st.lastError}`;
+  return est;
 }
 
 async function getClaudeUsageEstimate(now: number): Promise<CliUsageSummary> {

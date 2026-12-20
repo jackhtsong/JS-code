@@ -243,8 +243,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
     };
 
+    // While the container is resizing, xterm emits scrolls from reflow and DOM clamping that
+    // are not the user's; recording them would restore the pane to the top once fit runs.
+    let resizing = false;
+    let resizeSettleTimer: number | undefined;
+
     const scrollDisposable = term.onScroll(() => {
-      if (isFittingRef.current || !isVisibleRef.current || !container.offsetHeight) return;
+      if (resizing || isFittingRef.current || !isVisibleRef.current || !container.offsetHeight) return;
       const buf = term.buffer.active;
       scrollStateRef.current = {
         atBottom: buf.viewportY >= buf.baseY,
@@ -409,7 +414,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
 
     const resizeObserver = new ResizeObserver(() => {
+      resizing = true;
       requestAnimationFrame(safeFit);
+      window.clearTimeout(resizeSettleTimer);
+      resizeSettleTimer = window.setTimeout(() => {
+        resizing = false;
+        restoreScroll();
+      }, 150);
     });
     resizeObserver.observe(container);
 
@@ -417,6 +428,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
     return () => {
       resizeObserver.disconnect();
+      window.clearTimeout(resizeSettleTimer);
       unsubData();
       scrollDisposable.dispose();
       dataDisposable.dispose();
