@@ -401,9 +401,9 @@ body {
   background: transparent;
 }
 
-.tree-row.cli-locked:hover::before {
+.tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 52%, #2c2c30);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 56%, #2c2c30);
 }
 
 .tree-row.cli-locked.cli-added {
@@ -414,9 +414,9 @@ body {
   background: transparent;
 }
 
-.tree-row.cli-locked.cli-added:hover::before {
+.tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 32%, #303034);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, #303034);
 }
 
 /* Open agent folder container: pill-shaped top matches the header pill, rounded bottom */
@@ -1608,8 +1608,26 @@ body {
 .gh-body {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
+}
+
+/* Center the 6px thumb inside a 14px gutter so it sits away from the right window edge */
+.gh-body::-webkit-scrollbar {
+  width: 14px;
+}
+
+.gh-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  background-clip: content-box;
+  border: 4px solid transparent;
+  border-radius: 999px;
+}
+
+.gh-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
+  background-clip: content-box;
 }
 
 .gh-status-msg {
@@ -1621,18 +1639,35 @@ body {
 }
 
 .gh-item-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  margin-right: 6px;
-  padding: 10px 6px 10px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  margin: 0 2px 0 6px;
+  padding: 10px 8px 10px 10px;
+  border-radius: 12px;
   background: transparent;
   cursor: pointer;
 }
 
+.gh-item-card:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+}
+
 .gh-item-card:hover {
   background: var(--bg-hover);
+}
+
+.gh-item-card:hover::after,
+.gh-item-card:has(+ .gh-item-card:hover)::after {
+  opacity: 0;
 }
 
 .gh-item-top {
