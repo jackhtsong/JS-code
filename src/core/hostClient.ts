@@ -59,6 +59,7 @@ export interface HostClient {
     write: JsCodeApi['copyToClipboard'];
     read: JsCodeApi['readFromClipboard'];
     saveImage: JsCodeApi['saveClipboardImage'];
+    saveDroppedImage: JsCodeApi['saveDroppedImage'];
   };
 }
 
@@ -126,6 +127,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       write: (...args) => bridge.copyToClipboard(...args),
       read: (...args) => bridge.readFromClipboard(...args),
       saveImage: (...args) => bridge.saveClipboardImage(...args),
+      saveDroppedImage: (...args) => bridge.saveDroppedImage(...args),
     },
   };
 }

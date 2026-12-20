@@ -147,11 +147,64 @@ body {
   background: var(--bg-active);
 }
 
+@property --tree-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tree-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .sidebar-tree {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px 10px;
+  scrollbar-gutter: stable;
+  padding: 12px 0 12px 10px;
+  transition: --tree-fade-top 180ms ease, --tree-fade-bottom 180ms ease;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 var(--tree-fade-top),
+    #000 calc(100% - var(--tree-fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 var(--tree-fade-top),
+    #000 calc(100% - var(--tree-fade-bottom)),
+    transparent 100%
+  );
+}
+
+.sidebar-tree.scroll-fade-top {
+  --tree-fade-top: 28px;
+}
+
+.sidebar-tree.scroll-fade-bottom {
+  --tree-fade-bottom: 28px;
+}
+
+/* Center the 6px thumb inside a 14px gutter (4px gap on both sides) between the file rows and workspace */
+.sidebar-tree::-webkit-scrollbar {
+  width: 14px;
+}
+
+.sidebar-tree::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  background-clip: content-box;
+  border: 4px solid transparent;
+  border-radius: 999px;
+}
+
+.sidebar-tree::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
+  background-clip: content-box;
 }
 
 .sidebar-empty {
@@ -282,11 +335,12 @@ body {
 .tree-row.cli-locked {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 38%, transparent);
   color: var(--text-primary);
+  border-radius: 999px;
 }
 
 .tree-row.cli-locked.scope-open {
   margin-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: 999px;
 }
 
 .tree-row.cli-locked:hover {
@@ -301,16 +355,20 @@ body {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 28%, transparent);
 }
 
-/* Seamlessly attached nested folder block — lighter flat highlight in the agent's color */
+/* Open agent folder container: pill-shaped top matches the header pill, rounded bottom */
+.cli-scope-block {
+  border-radius: 15px 15px 12px 12px;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 13%, transparent);
+  overflow: hidden;
+}
+
+.cli-scope-block.cli-added {
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 7%, transparent);
+}
+
 .cli-scope-group {
   margin-top: 0;
   padding: 4px 0;
-  border-radius: 0 0 12px 12px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 13%, transparent);
-}
-
-.cli-scope-group.cli-added {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 7%, transparent);
 }
 
 .tree-chevron {
@@ -1219,11 +1277,8 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
-  background: var(--bg-header);
-  backdrop-filter: blur(24px) saturate(45%);
-  -webkit-backdrop-filter: blur(24px) saturate(45%);
-  border-top: 1px solid var(--border-subtle);
+  padding: 2px 6px 8px 0;
+  background: transparent;
   overflow-x: auto;
   flex-shrink: 0;
 }
@@ -2186,16 +2241,10 @@ body {
   box-shadow: var(--glass-highlight);
 }
 
-/* An open agent folder and its nested block are one shape: no line at the seam. */
-:root.backdrop-acrylic .tree-row.cli-locked.scope-open {
+/* Open agent folder container on acrylic glass */
+:root.backdrop-acrylic .cli-scope-block {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 1px 0 0 rgba(255, 255, 255, 0.04),
-    inset -1px 0 0 rgba(255, 255, 255, 0.04);
-}
-
-:root.backdrop-acrylic .cli-scope-group {
-  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
     inset 1px 0 0 rgba(255, 255, 255, 0.04),
     inset -1px 0 0 rgba(255, 255, 255, 0.04),
     inset 0 -1px 0 rgba(255, 255, 255, 0.04);

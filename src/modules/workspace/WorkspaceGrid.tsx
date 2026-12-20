@@ -155,7 +155,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         <div className="workspace-empty">
           <div className="empty-shortcuts">
             <div className="empty-shortcut-row">
-              <span>New folder & launch</span>
+              <span>Launch</span>
               <span className="kbd-hint">{formatShortcut(keybindings.newFolderLaunch)}</span>
             </div>
             <div className="empty-shortcut-row">
@@ -182,7 +182,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
               </button>
             )}
             <button className="secondary-btn" onClick={onOpenNewFolder}>
-              <FolderPlus size={13} /> New Folder & Launch
+              <FolderPlus size={13} /> Launch
             </button>
           </div>
         </div>

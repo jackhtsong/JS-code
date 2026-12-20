@@ -4,6 +4,7 @@ import * as fsSync from 'fs';
 import * as os from 'os';
 import { pathToFileURL } from 'url';
 import { registerAllIpc } from './ipc';
+import { cleanupTempImages } from './ipc/clipboard';
 
 let mainWindow: BrowserWindow | null = null;
 let disposeIpc: (() => void) | null = null;
@@ -164,6 +165,7 @@ app.whenReady().then(() => {
       ])
     );
   }
+  void cleanupTempImages();
   disposeIpc = registerAllIpc({
     getMainWindow: () => mainWindow,
   });

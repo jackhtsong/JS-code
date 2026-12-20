@@ -285,6 +285,7 @@ export interface JsCodeApi {
   copyToClipboard: (text: string) => Promise<void>;
   readFromClipboard: () => Promise<string>;
   saveClipboardImage: () => Promise<string | null>;
+  saveDroppedImage: (name: string, data: Uint8Array) => Promise<string>;
   getPathForFile: (file: File) => string;
   getHomeDir: () => Promise<string>;
   createPty: (opts: {

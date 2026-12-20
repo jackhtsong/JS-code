@@ -134,6 +134,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const [inlineRename, setInlineRename] = useState<InlineRenameState | null>(null);
   const [draggingResize, setDraggingResize] = useState(false);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const [scrollFade, setScrollFade] = useState<{ top: boolean; bottom: boolean }>({
+    top: false,
+    bottom: false,
+  });
+
+  const updateScrollFade = useCallback(() => {
+    const el = treeRef.current;
+    if (!el) return;
+    const top = el.scrollTop > 1;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setScrollFade((prev) =>
+      prev.top === top && prev.bottom === bottom ? prev : { top, bottom }
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = treeRef.current;
+    if (!el) return;
+    updateScrollFade();
+    const ro = new ResizeObserver(updateScrollFade);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateScrollFade]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(updateScrollFade);
+    return () => cancelAnimationFrame(raf);
+  }, [pinnedRoots, expanded, childrenMap, inlineCreate, updateScrollFade]);
 
   const [fileGitMap, setFileGitMap] = useState<Map<string, FileGitMeta>>(() => new Map());
   const [dirGitMap, setDirGitMap] = useState<Map<string, GitChangedFile['status']>>(() => new Map());
@@ -521,72 +550,87 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const role = getPermittedRole(entry.path);
         const locked = role !== null;
         const cliCount = cliCountByDir[trimTrailingSep(entry.path) || entry.path] || 0;
+        const row = (
+          <div
+            className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+            style={locked ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
+            onClick={() => toggleExpand(entry.path)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                path: entry.path,
+                isDirectory: true,
+                isRoot: false,
+              });
+            }}
+          >
+            {isOpen ? (
+              <OpenFolderIcon color="#d4d4dc" size={14} />
+            ) : (
+              <ClosedFolderIcon color="#71717a" size={14} />
+            )}
+            {inlineRename?.targetPath === entry.path ? (
+              <input
+                className="tree-inline-input"
+                autoFocus
+                value={inlineRename.value}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) =>
+                  setInlineRename((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                }
+                onBlur={commitInlineRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitInlineRename();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setInlineRename(null);
+                  }
+                }}
+              />
+            ) : (
+              <span
+                className="tree-name"
+                style={dirStatus ? { color: fileTextColor(dirStatus) } : undefined}
+                title={entry.path}
+              >
+                {entry.name}
+              </span>
+            )}
+            {cliCount > 0 && (
+              <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
+                {cliCount}
+              </span>
+            )}
+            {dirStatus && (
+              <span
+                className="tree-git-dot"
+                style={{ background: statusDotColor(dirStatus) }}
+                title={dirStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
+              />
+            )}
+            {renderFolderLaunchers(entry.path)}
+          </div>
+        );
+        if (locked && isOpen) {
+          return (
+            <div
+              key={entry.path}
+              className={`cli-scope-block${role === 'added' ? ' cli-added' : ''}`}
+              style={getAccentStyle({})}
+            >
+              {row}
+              {renderSubtree(entry.path, depth + 1)}
+            </div>
+          );
+        }
         return (
           <React.Fragment key={entry.path}>
-            <div
-              className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-              style={locked ? getAccentStyle({ paddingLeft }) : { paddingLeft }}
-              onClick={() => toggleExpand(entry.path)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setContextMenu({
-                  x: e.clientX,
-                  y: e.clientY,
-                  path: entry.path,
-                  isDirectory: true,
-                  isRoot: false,
-                });
-              }}
-            >
-              {isOpen ? (
-                <OpenFolderIcon color="#d4d4dc" size={14} />
-              ) : (
-                <ClosedFolderIcon color="#71717a" size={14} />
-              )}
-              {inlineRename?.targetPath === entry.path ? (
-                <input
-                  className="tree-inline-input"
-                  autoFocus
-                  value={inlineRename.value}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) =>
-                    setInlineRename((prev) => (prev ? { ...prev, value: e.target.value } : null))
-                  }
-                  onBlur={commitInlineRename}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitInlineRename();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setInlineRename(null);
-                    }
-                  }}
-                />
-              ) : (
-                <span
-                  className="tree-name"
-                  style={dirStatus ? { color: fileTextColor(dirStatus) } : undefined}
-                  title={entry.path}
-                >
-                  {entry.name}
-                </span>
-              )}
-              {cliCount > 0 && (
-                <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
-                  {cliCount}
-                </span>
-              )}
-              {dirStatus && (
-                <span
-                  className="tree-git-dot"
-                  style={{ background: statusDotColor(dirStatus) }}
-                  title={dirStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
-                />
-              )}
-              {renderFolderLaunchers(entry.path)}
-            </div>
+            {row}
             {isOpen && renderSubtree(entry.path, depth + 1)}
           </React.Fragment>
         );
@@ -727,7 +771,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div
-        className="sidebar-tree"
+        ref={treeRef}
+        className={`sidebar-tree${scrollFade.top ? ' scroll-fade-top' : ''}${scrollFade.bottom ? ' scroll-fade-bottom' : ''}`}
+        onScroll={updateScrollFade}
         onContextMenu={(e) => {
           e.preventDefault();
           const defaultTarget =
@@ -756,47 +802,62 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const role = getPermittedRole(rootPath);
             const locked = role !== null;
             const cliCount = cliCountByDir[trimTrailingSep(rootPath) || rootPath] || 0;
+            const rootRow = (
+              <div
+                className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+                style={locked ? getAccentStyle({ paddingLeft: 8 }) : { paddingLeft: 8 }}
+                onClick={() => toggleExpand(rootPath)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    path: rootPath,
+                    isDirectory: true,
+                    isRoot: true,
+                  });
+                }}
+              >
+                {isOpen ? (
+                  <OpenFolderIcon color="#ffffff" size={14} />
+                ) : (
+                  <ClosedFolderIcon color="#9a9aa8" size={14} />
+                )}
+                <span className="tree-name" title={rootPath}>
+                  {basename(rootPath)}
+                </span>
+                {cliCount > 0 && (
+                  <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
+                    {cliCount}
+                  </span>
+                )}
+                {rootStatus && (
+                  <span
+                    className="tree-git-dot"
+                    style={{ background: statusDotColor(rootStatus) }}
+                    title={rootStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
+                  />
+                )}
+                {renderFolderLaunchers(rootPath)}
+              </div>
+            );
             return (
               <div className="root-section" key={rootPath}>
-                <div
-                  className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-                  style={locked ? getAccentStyle({ paddingLeft: 8 }) : { paddingLeft: 8 }}
-                  onClick={() => toggleExpand(rootPath)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      path: rootPath,
-                      isDirectory: true,
-                      isRoot: true,
-                    });
-                  }}
-                >
-                  {isOpen ? (
-                    <OpenFolderIcon color="#ffffff" size={14} />
-                  ) : (
-                    <ClosedFolderIcon color="#9a9aa8" size={14} />
-                  )}
-                  <span className="tree-name" title={rootPath}>
-                    {basename(rootPath)}
-                  </span>
-                  {cliCount > 0 && (
-                    <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
-                      {cliCount}
-                    </span>
-                  )}
-                  {rootStatus && (
-                    <span
-                      className="tree-git-dot"
-                      style={{ background: statusDotColor(rootStatus) }}
-                      title={rootStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
-                    />
-                  )}
-                  {renderFolderLaunchers(rootPath)}
-                </div>
-                {isOpen && renderSubtree(rootPath, 1)}
+                {locked && isOpen ? (
+                  <div
+                    className={`cli-scope-block${role === 'added' ? ' cli-added' : ''}`}
+                    style={getAccentStyle({})}
+                  >
+                    {rootRow}
+                    {renderSubtree(rootPath, 1)}
+                  </div>
+                ) : (
+                  <>
+                    {rootRow}
+                    {isOpen && renderSubtree(rootPath, 1)}
+                  </>
+                )}
               </div>
             );
           })
@@ -891,7 +952,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }}
                   >
                     <Plus size={13} style={{ color: '#a1a1aa' }} />
-                    New folder & launch...
+                    Launch...
                   </button>
                   <div className="context-menu-sep" />
                 </>
@@ -1009,7 +1070,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
               >
                 <FolderPlus size={13} style={{ color: '#a1a1aa' }} />
-                New folder & launch...
+                Launch...
               </button>
               <button
                 className="context-menu-item"

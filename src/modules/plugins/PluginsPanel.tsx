@@ -191,12 +191,18 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
       <div className="gh-header">
         <div className="gh-header-top">
           <div className="gh-title-group">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              <button className="icon-btn" onClick={load} title="Refresh" disabled={!!busy}>
+                <RefreshCw size={13} className={busy ? 'spin' : undefined} />
+              </button>
+              <PanelCloseButton onClose={onClose} title="Close Plugins panel" />
+            </div>
             <span className="gh-repo-name" style={{ cursor: 'default' }}>
               Plugins
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            {data?.rootDir && (
+          {data?.rootDir && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
               <button
                 className="icon-btn"
                 onClick={() => host.fs.revealInFinder(data.rootDir)}
@@ -204,12 +210,8 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
               >
                 <FolderOpen size={13} />
               </button>
-            )}
-            <button className="icon-btn" onClick={load} title="Refresh" disabled={!!busy}>
-              <RefreshCw size={13} className={busy ? 'spin' : undefined} />
-            </button>
-            <PanelCloseButton onClose={onClose} title="Close Plugins panel" />
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="skills-subbar">

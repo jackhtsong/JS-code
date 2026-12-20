@@ -221,7 +221,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
           onClick={onOpenNewFolder}
           title={`Create a new folder and launch a CLI inside it (${formatShortcut(keybindings.newFolderLaunch)})`}
         >
-          New Folder + Launch
+          Launch
         </button>
         <div className="panel-switcher" role="group" aria-label="Side panels">
           {panels.map((panel) => {

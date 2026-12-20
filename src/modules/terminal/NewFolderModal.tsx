@@ -93,7 +93,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
         onSubmit={handleFormSubmit}
       >
-        <h3 className="modal-title">New Folder & Launch</h3>
+        <h3 className="modal-title">Launch</h3>
 
         <div className="modal-field">
           <label>Parent Directory</label>

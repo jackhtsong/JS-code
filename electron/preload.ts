@@ -80,6 +80,8 @@ const api = {
     ipcRenderer.invoke('clipboard:read'),
   saveClipboardImage: (): Promise<string | null> =>
     ipcRenderer.invoke('clipboard:saveImage'),
+  saveDroppedImage: (name: string, data: Uint8Array): Promise<string> =>
+    ipcRenderer.invoke('clipboard:saveDroppedImage', name, data),
   // File.path was removed in Electron 32; webUtils resolves dropped files to disk paths.
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   getHomeDir: (): Promise<string> => ipcRenderer.invoke('fs:getHomeDir'),

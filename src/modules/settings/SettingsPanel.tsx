@@ -52,22 +52,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       <div className="gh-header">
         <div className="gh-header-top">
           <div className="gh-title-group">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  setRecordingAction(null);
+                  onResetKeybindings();
+                }}
+                title="Reset all keybindings to defaults"
+              >
+                <RotateCcw size={13} />
+              </button>
+              <PanelCloseButton onClose={onClose} title="Close Settings" />
+            </div>
             <span className="gh-repo-name" style={{ cursor: 'default' }}>
               Settings
             </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <button
-              className="icon-btn"
-              onClick={() => {
-                setRecordingAction(null);
-                onResetKeybindings();
-              }}
-              title="Reset all keybindings to defaults"
-            >
-              <RotateCcw size={13} />
-            </button>
-            <PanelCloseButton onClose={onClose} title="Close Settings" />
           </div>
         </div>
         <div className="skills-subbar">

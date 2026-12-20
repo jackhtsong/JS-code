@@ -49,6 +49,12 @@ function escapeDroppedPath(p: string): string {
   return p.replace(/([\s'"\\$`!&*()[\]{};<>?|#~])/g, '\\$1');
 }
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i;
+
+function isImageFile(file: File, filePath: string): boolean {
+  return file.type.startsWith('image/') || IMAGE_EXT_RE.test(filePath || file.name);
+}
+
 function buildLaunchCommand(session: TerminalSession): string {
   const base = session.command.trim();
   if (!base) return '';
@@ -129,13 +135,27 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     e.preventDefault();
     e.stopPropagation();
     setFileDragActive(false);
-    const paths = Array.from(e.dataTransfer.files)
-      .map((file) => host.fs.getPathForFile(file))
-      .filter(Boolean);
-    if (paths.length === 0 || !termRef.current) return;
-    termRef.current.paste(`${paths.map(escapeDroppedPath).join(' ')} `);
+    // Images are copied to a stable temp file: the macOS screenshot thumbnail hands over a file
+    // that disappears right after the drop, before Claude Code reads the pasted path. Reads start
+    // synchronously here, while the file still exists.
+    const pending = Array.from(e.dataTransfer.files).map(async (file) => {
+      const original = host.fs.getPathForFile(file);
+      if (!isImageFile(file, original)) return original;
+      try {
+        const data = new Uint8Array(await file.arrayBuffer());
+        return await host.clipboard.saveDroppedImage(file.name, data);
+      } catch {
+        return original;
+      }
+    });
     onFocus(session.id);
-    termRef.current.focus();
+    void Promise.all(pending).then((resolved) => {
+      const paths = resolved.filter(Boolean);
+      const term = termRef.current;
+      if (paths.length === 0 || !term) return;
+      term.paste(`${paths.map(escapeDroppedPath).join(' ')} `);
+      term.focus();
+    });
   };
 
   const preset = CLI_PRESETS[session.cliKind];

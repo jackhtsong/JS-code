@@ -73,7 +73,7 @@ export interface KeyActionMeta {
 }
 
 export const KEY_ACTIONS: KeyActionMeta[] = [
-  { action: 'newFolderLaunch', label: 'New folder + launch', group: 'Workspace' },
+  { action: 'newFolderLaunch', label: 'Launch', group: 'Workspace' },
   { action: 'newTab', label: 'New tab', group: 'Workspace' },
   { action: 'toggleGitHub', label: 'Toggle GitHub panel', group: 'Workspace' },
   { action: 'togglePlugins', label: 'Toggle Plugins panel', group: 'Workspace' },

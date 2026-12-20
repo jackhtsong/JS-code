@@ -17,7 +17,6 @@ export const MinimizedTray: React.FC<MinimizedTrayProps> = ({
 
   return (
     <div className="minimized-tray">
-      <span className="tray-label">Tray</span>
       {panes.map((pane) => {
         const desc = api.panes.get(pane.kind);
         if (!desc) return null;

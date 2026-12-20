@@ -179,6 +179,12 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       <div className="gh-header">
         <div className="gh-header-top">
           <div className="gh-title-group">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              <button className="icon-btn" onClick={load} title="Refresh GitHub data">
+                <RefreshCw size={13} className={loading ? 'spin' : undefined} />
+              </button>
+              <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
+            </div>
             {data?.repo ? (
               <span
                 className="gh-repo-name"
@@ -193,8 +199,8 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               </span>
             )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            {data?.repo?.url && (
+          {data?.repo?.url && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
               <button
                 className="icon-btn"
                 onClick={() => host.url.openExternal(data.repo!.url)}
@@ -202,12 +208,8 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               >
                 <ExternalLink size={13} />
               </button>
-            )}
-            <button className="icon-btn" onClick={load} title="Refresh GitHub data">
-              <RefreshCw size={13} className={loading ? 'spin' : undefined} />
-            </button>
-            <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
-          </div>
+            </div>
+          )}
         </div>
 
         {availableDirs.length > 0 && (
