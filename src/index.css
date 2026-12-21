@@ -306,7 +306,8 @@ body {
   opacity: 0;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered {
   background: transparent;
   color: var(--text-primary);
   z-index: 10;
@@ -315,11 +316,13 @@ body {
   padding-right: 7px;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):has(.tree-leading-slot):hover {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):has(.tree-leading-slot):hover,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):has(.tree-leading-slot).hovered {
   padding-left: 16px !important;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
   inset: -4px 0;
   border-radius: 19px;
   opacity: 1;
@@ -327,20 +330,25 @@ body {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
 }
 
-.cli-scope-block .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):not(.cli-locked):hover::before {
+.sidebar-tree:not(.scroll-hover-active) .cli-scope-block .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):not(.cli-locked):hover::before,
+.cli-scope-block .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):not(.cli-locked).hovered::before {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 22%, #323236);
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover > svg,
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-icon svg {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover > svg,
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-icon svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered > svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .tree-leading-icon svg {
   transform: scale(1.15);
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .tree-leading-icon {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .tree-leading-icon,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .tree-leading-slot .tree-leading-icon {
   display: none;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .context-toggle-btn {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-leading-slot .context-toggle-btn,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .tree-leading-slot .context-toggle-btn {
   display: inline-flex;
   position: absolute;
   left: 19px;
@@ -352,25 +360,31 @@ body {
   margin: 0;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-name {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .tree-name,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .tree-name {
   font-size: 14.5px;
   letter-spacing: -0.01em;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .folder-launchers {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .folder-launchers,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .folder-launchers {
   gap: 0;
   padding-left: 0;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .cli-mini-btn {
   width: 24px;
   height: 24px;
   border-radius: 50%;
 }
 
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .context-toggle-btn svg,
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn svg,
-.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn img {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .context-toggle-btn svg,
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn svg,
+.sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):hover .cli-mini-btn img,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .context-toggle-btn svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .cli-mini-btn svg,
+.tree-row:not(.inline-create-row):not(:has(.tree-inline-input)).hovered .cli-mini-btn img {
   transform: scale(1.14);
 }
 
@@ -381,7 +395,8 @@ body {
   margin-bottom: 1px;
 }
 
-.tree-row.root-row:hover,
+.sidebar-tree:not(.scroll-hover-active) .tree-row.root-row:hover,
+.tree-row.root-row.hovered,
 .tree-row.root-row.is-open {
   color: var(--text-primary);
 }
@@ -397,11 +412,13 @@ body {
   border-radius: 999px;
 }
 
-.tree-row.cli-locked:hover {
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked:hover,
+.tree-row.cli-locked.hovered {
   background: transparent;
 }
 
-.tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
+.tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
   border-radius: 999px;
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 56%, #2c2c30);
 }
@@ -410,13 +427,107 @@ body {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 20%, transparent);
 }
 
-.tree-row.cli-locked.cli-added:hover {
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked.cli-added:hover,
+.tree-row.cli-locked.cli-added.hovered {
   background: transparent;
 }
 
-.tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before {
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
+.tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
   border-radius: 999px;
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, #303034);
+}
+
+@keyframes cli-pending-pulse {
+  0%,
+  100% {
+    background: color-mix(in srgb, var(--cli-accent, #ffffff) 16%, transparent);
+    border-color: color-mix(in srgb, var(--cli-accent, #ffffff) 65%, transparent);
+  }
+  50% {
+    background: color-mix(in srgb, var(--cli-accent, #ffffff) 32%, transparent);
+    border-color: var(--cli-accent, #ffffff);
+  }
+}
+
+.tree-row.cli-pending {
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--cli-accent, #ffffff) 75%, transparent);
+  color: var(--text-primary);
+  animation: cli-pending-pulse 1.8s ease-in-out infinite;
+}
+
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:hover,
+.tree-row.cli-pending.hovered {
+  border-color: transparent;
+  animation: none;
+  background: transparent;
+}
+
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
+.tree-row.cli-pending:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
+  border-radius: 999px;
+  border: 1px dashed var(--cli-accent, #ffffff);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 34%, #2c2c30);
+}
+
+.tree-pending-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+.tree-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  max-width: 96px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 24%, rgba(0, 0, 0, 0.35));
+  color: var(--cli-accent, #ffffff);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tree-pending-badge:hover {
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, rgba(0, 0, 0, 0.35));
+}
+
+.tree-pending-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-pending-approve {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 28%, rgba(0, 0, 0, 0.35));
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tree-pending-approve:hover {
+  background: var(--cli-accent, #ffffff);
+  color: #0b0b0e;
+}
+
+.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:hover .folder-launchers,
+.tree-row.cli-pending.hovered .folder-launchers {
+  display: none;
 }
 
 /* Open agent folder container: pill-shaped top matches the header pill, rounded bottom */
@@ -458,7 +569,8 @@ body {
   opacity: 0.82;
 }
 
-.tree-row.file-row:hover .tree-name {
+.sidebar-tree:not(.scroll-hover-active) .tree-row.file-row:hover .tree-name,
+.tree-row.file-row.hovered .tree-name {
   color: var(--text-primary);
   opacity: 1;
 }
@@ -472,8 +584,10 @@ body {
   margin-right: 4px;
 }
 
-.tree-row:hover .tree-git-dot:not(.file-dot),
-.tree-row:hover .tree-cli-count {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:hover .tree-git-dot:not(.file-dot),
+.sidebar-tree:not(.scroll-hover-active) .tree-row:hover .tree-cli-count,
+.tree-row.hovered .tree-git-dot:not(.file-dot),
+.tree-row.hovered .tree-cli-count {
   display: none;
 }
 
@@ -514,8 +628,10 @@ body {
   padding-left: 4px;
 }
 
-.tree-row:hover .folder-launchers,
-.tree-row.root-row:hover .folder-launchers {
+.sidebar-tree:not(.scroll-hover-active) .tree-row:hover .folder-launchers,
+.sidebar-tree:not(.scroll-hover-active) .tree-row.root-row:hover .folder-launchers,
+.tree-row.hovered .folder-launchers,
+.tree-row.root-row.hovered .folder-launchers {
   display: flex;
 }
 
@@ -1661,12 +1777,15 @@ body {
   pointer-events: none;
 }
 
-.gh-item-card:hover {
+.gh-body:not(.scroll-hover-active) .gh-item-card:hover,
+.gh-item-card.hovered {
   background: var(--bg-hover);
 }
 
-.gh-item-card:hover::after,
-.gh-item-card:has(+ .gh-item-card:hover)::after {
+.gh-body:not(.scroll-hover-active) .gh-item-card:hover::after,
+.gh-item-card.hovered::after,
+.gh-body:not(.scroll-hover-active) .gh-item-card:has(+ .gh-item-card:hover)::after,
+.gh-item-card:has(+ .gh-item-card.hovered)::after {
   opacity: 0;
 }
 
@@ -1925,7 +2044,14 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0;
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: 10px;
+}
+
+.gh-body:not(.scroll-hover-active) .settings-row:hover,
+.settings-row.hovered {
+  background: var(--bg-hover);
 }
 
 .settings-row-label {

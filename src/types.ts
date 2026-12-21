@@ -28,6 +28,20 @@ export interface PermittedContextItem {
   isDirectory: boolean;
 }
 
+export interface PtyAccessEvent {
+  id: string;
+  status: 'pending' | 'granted' | 'cleared';
+  path?: string;
+}
+
+export interface PendingAccessRequest {
+  sessionId: string;
+  cliKind: CliKind;
+  label: string;
+  accent: string;
+  path: string;
+}
+
 export interface ActiveTerminalScope {
   sessionId: string;
   cliKind: CliKind;
@@ -62,6 +76,7 @@ export interface TerminalSession {
   cliKind: CliKind;
   command: string;
   permittedPaths: PermittedContextItem[];
+  pendingAccessPath?: string;
   contextNeedsRestart?: boolean;
   status: 'running' | 'exited';
   exitCode?: number;
@@ -323,6 +338,7 @@ export interface JsCodeApi {
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number }) => void
   ) => () => void;
+  onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
   onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
   onOverlordStarted: (callback: (payload: { paneId: string }) => void) => () => void;

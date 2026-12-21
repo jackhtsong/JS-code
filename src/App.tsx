@@ -3,8 +3,10 @@ import {
   ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
+  PendingAccessRequest,
   TerminalSession,
   WorkspacePane,
+  displayCliKind,
 } from './types';
 import { registerModules, useModuleApi } from './core';
 import {
@@ -315,6 +317,23 @@ export const App: React.FC = () => {
     return counts;
   }, [ws.panes]);
 
+  const pendingAccessRequests: PendingAccessRequest[] = useMemo(() => {
+    const list: PendingAccessRequest[] = [];
+    for (const p of ws.panes) {
+      if (p.kind === 'terminal' && p.status === 'running' && p.pendingAccessPath) {
+        const displayKind = displayCliKind(p);
+        list.push({
+          sessionId: p.id,
+          cliKind: displayKind,
+          label: p.label,
+          accent: CLI_PRESETS[displayKind].accent,
+          path: normalizePath(p.pendingAccessPath),
+        });
+      }
+    }
+    return list;
+  }, [ws.panes]);
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -322,7 +341,9 @@ export const App: React.FC = () => {
         pinnedRoots={pinnedRoots}
         showHiddenFiles={showHiddenFiles}
         activeTerminalScope={activeTerminalScope}
+        pendingAccessRequests={pendingAccessRequests}
         cliCountByDir={cliCountByDir}
+        onFocusPane={ws.focusExistingPane}
         onWidthChange={setSidebarWidth}
         onWidthCommit={handleSidebarWidthCommit}
         onPinRoot={handlePinRoot}

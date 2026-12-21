@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
+import type { PtyAccessEvent } from './accessDetector';
 
 export interface DirEntry {
   name: string;
@@ -119,6 +120,14 @@ const api = {
     };
     ipcRenderer.on('pty:exit', listener);
     return () => ipcRenderer.removeListener('pty:exit', listener);
+  },
+
+  onPtyAccess: (callback: (payload: PtyAccessEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: PtyAccessEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on('pty:access', listener);
+    return () => ipcRenderer.removeListener('pty:access', listener);
   },
 
   // Overlord

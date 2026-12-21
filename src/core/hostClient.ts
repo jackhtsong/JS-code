@@ -31,6 +31,7 @@ export interface HostClient {
     kill: JsCodeApi['killPty'];
     onData: JsCodeApi['onPtyData'];
     onExit: JsCodeApi['onPtyExit'];
+    onAccess: JsCodeApi['onPtyAccess'];
   };
   readonly git: {
     getChanges: JsCodeApi['getGitChanges'];
@@ -105,6 +106,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       kill: (...args) => bridge.killPty(...args),
       onData: (...args) => bridge.onPtyData(...args),
       onExit: (...args) => bridge.onPtyExit(...args),
+      onAccess: (...args) => bridge.onPtyAccess(...args),
     },
     git: {
       getChanges: (...args) => bridge.getGitChanges(...args),

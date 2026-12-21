@@ -14,6 +14,7 @@ import {
 import { useModuleApi } from '../../core';
 import { PanelCloseButton } from '../../components/PanelCloseButton';
 import { GhRepoPayload } from '../../types';
+import { useScrollHover } from '../../hooks/useScrollHover';
 
 type GhTab = 'prs' | 'issues' | 'ci';
 
@@ -72,6 +73,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
   // response for a previously selected directory can't overwrite the current one.
   const requestSeqRef = useRef(0);
   const lastLoadAtRef = useRef(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  useScrollHover(bodyRef, '.gh-item-card');
 
   const load = useCallback(async () => {
     const seq = ++requestSeqRef.current;
@@ -262,7 +266,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         </div>
       </div>
 
-      <div className="gh-body">
+      <div ref={bodyRef} className="gh-body">
         {loading && !data && <div className="gh-status-msg">Loading from GitHub CLI...</div>}
 
         {!loading && data && !data.ok && (

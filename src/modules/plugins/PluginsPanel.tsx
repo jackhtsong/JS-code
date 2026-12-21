@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   RefreshCw,
   FolderOpen,
@@ -19,6 +19,7 @@ import {
   PluginsPayload,
 } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
+import { useScrollHover } from '../../hooks/useScrollHover';
 
 interface PluginsPanelProps {
   onClose: () => void;
@@ -54,6 +55,9 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
   const [data, setData] = useState<PluginsPayload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  useScrollHover(bodyRef, '.gh-item-card');
 
   const [url, setUrl] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
@@ -251,7 +255,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
         {addError && <p className="modal-error">{addError}</p>}
       </div>
 
-      <div className="gh-body">
+      <div ref={bodyRef} className="gh-body">
         {data?.plugins.map((plugin) => {
           const isOpen = !!expanded[plugin.id];
           return (

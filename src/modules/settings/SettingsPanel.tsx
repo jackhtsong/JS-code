@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { PanelCloseButton } from '../../components/PanelCloseButton';
+import { useScrollHover } from '../../hooks/useScrollHover';
 import {
   DEFAULT_KEYBINDINGS,
   KEY_ACTIONS,
@@ -25,6 +26,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onClose,
 }) => {
   const [recordingAction, setRecordingAction] = useState<KeyAction | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  useScrollHover(bodyRef, '.settings-row');
 
   useEffect(() => {
     if (!recordingAction) return;
@@ -77,7 +81,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      <div className="gh-body">
+      <div ref={bodyRef} className="gh-body">
         {groups.map((group) => (
           <div key={group} className="settings-group">
             <div className="settings-group-title">{group}</div>

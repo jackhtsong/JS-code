@@ -44,6 +44,11 @@ export interface RemoveContextPathPayload {
   targetPath: string;
 }
 
+export interface ApproveAccessPayload {
+  sessionId: string;
+  targetPath: string;
+}
+
 export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
 }
@@ -68,6 +73,7 @@ export function createTerminalModule(
               ...p,
               status: 'running',
               exitCode: undefined,
+              pendingAccessPath: undefined,
               contextNeedsRestart: false,
               restartCount: p.restartCount + 1,
             }
@@ -302,11 +308,61 @@ export function createTerminalModule(
         }
       );
 
+      const unsubApproveAccess = api.commands.register<ApproveAccessPayload>(
+        'terminal:approveAccess',
+        (payload) => {
+          if (!payload) return;
+          const normPath = normalizePath(payload.targetPath);
+          ws.setPanes((prev) =>
+            prev.map((p) => {
+              if (p.kind !== 'terminal' || p.id !== payload.sessionId) return p;
+              const alreadyPermitted = p.permittedPaths.some((item) => item.path === normPath);
+              return {
+                ...p,
+                pendingAccessPath: undefined,
+                permittedPaths: alreadyPermitted
+                  ? p.permittedPaths
+                  : [...p.permittedPaths, { path: normPath, isDirectory: true }],
+              };
+            })
+          );
+          api.host.pty.write(payload.sessionId, '\r');
+        }
+      );
+
+      const unsubPtyAccess = api.host.pty.onAccess((event) => {
+        ws.setPanes((prev) =>
+          prev.map((p) => {
+            if (p.kind !== 'terminal' || p.id !== event.id) return p;
+            if (event.status === 'pending' && event.path) {
+              const normPath = normalizePath(event.path);
+              if (p.pendingAccessPath === normPath) return p;
+              return { ...p, pendingAccessPath: normPath };
+            }
+            if (event.status === 'granted' && event.path) {
+              const normPath = normalizePath(event.path);
+              const alreadyPermitted = p.permittedPaths.some((item) => item.path === normPath);
+              return {
+                ...p,
+                pendingAccessPath: undefined,
+                permittedPaths: alreadyPermitted
+                  ? p.permittedPaths
+                  : [...p.permittedPaths, { path: normPath, isDirectory: true }],
+              };
+            }
+            if (!p.pendingAccessPath) return p;
+            return { ...p, pendingAccessPath: undefined };
+          })
+        );
+      });
+
       const unsubPtyExit = api.host.pty.onExit(({ id, exitCode, signal }) => {
         api.events.emit('pty:exited', { id, exitCode, signal });
         ws.setPanes((prev) =>
           prev.map((p) =>
-            p.kind === 'terminal' && p.id === id ? { ...p, status: 'exited', exitCode } : p
+            p.kind === 'terminal' && p.id === id
+              ? { ...p, status: 'exited', exitCode, pendingAccessPath: undefined }
+              : p
           )
         );
       });
@@ -368,6 +424,8 @@ export function createTerminalModule(
         unsubTrashed();
         unsubRenamed();
         unsubPtyExit();
+        unsubPtyAccess();
+        unsubApproveAccess();
         unsubRemoveCtx();
         unsubAddCtx();
         unsubLaunch();
