@@ -2,18 +2,24 @@ import { app, ipcMain } from 'electron';
 import * as path from 'path';
 import * as fsSync from 'fs';
 
+export type CliViewMode = 'terminal' | 'chat';
+
 export interface AppSettings {
   pinnedRoots: string[];
   sidebarWidth: number;
+  sidebarCollapsed: boolean;
   showHiddenFiles: boolean;
   keybindings: Record<string, string>;
+  cliViewMode: CliViewMode;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
   pinnedRoots: [],
   sidebarWidth: 282,
+  sidebarCollapsed: false,
   showHiddenFiles: false,
   keybindings: {},
+  cliViewMode: 'terminal',
 };
 
 function getSettingsPath(): string {
@@ -43,11 +49,13 @@ export function loadSettings(): AppSettings {
         typeof parsed.sidebarWidth === 'number'
           ? Math.max(282, Math.min(520, parsed.sidebarWidth))
           : DEFAULT_SETTINGS.sidebarWidth,
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
       showHiddenFiles: Boolean(parsed.showHiddenFiles),
       keybindings:
         parsed.keybindings && typeof parsed.keybindings === 'object'
           ? (parsed.keybindings as Record<string, string>)
           : {},
+      cliViewMode: parsed.cliViewMode === 'chat' ? 'chat' : 'terminal',
     };
   } catch (err) {
     // Keep a copy of the unreadable file so the user's pinned roots etc. can be recovered,

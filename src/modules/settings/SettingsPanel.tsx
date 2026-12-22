@@ -11,9 +11,12 @@ import {
   formatShortcut,
   IS_MAC,
 } from '../../keybindings';
+import type { CliViewMode } from '../../types';
 
 export interface SettingsPanelProps {
   keybindings: KeybindingsMap;
+  cliViewMode: CliViewMode;
+  onUpdateCliViewMode: (mode: CliViewMode) => void;
   onUpdateKeybinding: (action: KeyAction, shortcut: string) => void;
   onResetKeybindings: () => void;
   onClose: () => void;
@@ -21,6 +24,8 @@ export interface SettingsPanelProps {
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   keybindings,
+  cliViewMode,
+  onUpdateCliViewMode,
   onUpdateKeybinding,
   onResetKeybindings,
   onClose,
@@ -82,6 +87,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       </div>
 
       <div ref={bodyRef} className="gh-body">
+        <div className="settings-group">
+          <div className="settings-group-title">Interface</div>
+          <div className="settings-row">
+            <span className="settings-row-label">CLI View Mode</span>
+            <div className="settings-segmented" role="radiogroup" aria-label="CLI View Mode">
+              <button
+                type="button"
+                className={`settings-seg-btn${cliViewMode === 'terminal' ? ' active' : ''}`}
+                onClick={() => onUpdateCliViewMode('terminal')}
+              >
+                Terminal
+              </button>
+              <button
+                type="button"
+                className={`settings-seg-btn${cliViewMode === 'chat' ? ' active' : ''}`}
+                onClick={() => onUpdateCliViewMode('chat')}
+              >
+                Chat GUI
+              </button>
+            </div>
+          </div>
+        </div>
+
         {groups.map((group) => (
           <div key={group} className="settings-group">
             <div className="settings-group-title">{group}</div>

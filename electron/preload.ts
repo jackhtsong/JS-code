@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { ChatCli, ChatState } from './agentChats';
+import type { ChatCliKind, ChatEvent, ChatSendOptions, CliModelCatalog } from './chat/types';
 
 export interface DirEntry {
   name: string;
@@ -12,7 +13,9 @@ export interface DirEntry {
 export interface AppSettings {
   pinnedRoots: string[];
   sidebarWidth: number;
+  sidebarCollapsed?: boolean;
   showHiddenFiles: boolean;
+  cliViewMode?: 'terminal' | 'chat';
 }
 
 const backdropArg = process.argv.find((arg) => arg.startsWith('--jscode-backdrop='));
@@ -139,6 +142,21 @@ const api = {
     };
     ipcRenderer.on('pty:access', listener);
     return () => ipcRenderer.removeListener('pty:access', listener);
+  },
+
+  // Chat GUI
+  sendChat: (opts: ChatSendOptions): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:send', opts),
+  abortChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:abort', id),
+  killChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:kill', id),
+  getChatModels: (cliKind: ChatCliKind): Promise<CliModelCatalog> =>
+    ipcRenderer.invoke('chat:getModels', cliKind),
+  onChatEvent: (callback: (event: ChatEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ChatEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on('chat:event', listener);
+    return () => ipcRenderer.removeListener('chat:event', listener);
   },
 
   // Overlord

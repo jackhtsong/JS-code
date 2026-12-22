@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron';
 import { registerSettingsIpc } from './settings';
 import { registerFsIpc } from './fs';
 import { registerPtyIpc } from './pty';
+import { registerChatIpc } from './chat';
 import { registerOverlordIpc } from './overlord';
 import { registerGitIpc } from './git';
 import { registerGitHubIpc } from './github';
@@ -24,6 +25,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerSettingsIpc();
   registerFsIpc(ctx);
   const pty = registerPtyIpc(ctx);
+  const disposeChat = registerChatIpc(ctx, pty.agentChats);
   const disposeOverlord = registerOverlordIpc(ctx, pty.ptyManager, pty.agentChats);
   const disposeGit = registerGitIpc(ctx);
   registerGitHubIpc();
@@ -33,6 +35,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
 
   const endSessions = () => {
     pty.dispose();
+    disposeChat();
     disposeGit();
   };
   return {

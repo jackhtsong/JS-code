@@ -1,6 +1,7 @@
 export type KeyAction =
   | 'newFolderLaunch'
   | 'newTab'
+  | 'toggleSidebar'
   | 'toggleGitHub'
   | 'togglePlugins'
   | 'toggleSettings'
@@ -17,6 +18,7 @@ export const IS_MAC = window.jscode?.platform === 'darwin';
 const MAC_KEYBINDINGS: KeybindingsMap = {
   newFolderLaunch: 'Mod+Shift+N',
   newTab: 'Mod+T',
+  toggleSidebar: 'Mod+B',
   toggleGitHub: 'Mod+G',
   togglePlugins: 'Mod+Shift+S',
   toggleSettings: 'Mod+,',
@@ -32,6 +34,7 @@ const MAC_KEYBINDINGS: KeybindingsMap = {
 const OTHER_KEYBINDINGS: KeybindingsMap = {
   ...MAC_KEYBINDINGS,
   newTab: 'Mod+Shift+T',
+  toggleSidebar: 'Mod+Shift+B',
   toggleGitHub: 'Mod+Shift+G',
   clearTerminal: 'Mod+Shift+K',
 };
@@ -61,6 +64,7 @@ export function resolveKeybindings(saved?: Partial<KeybindingsMap>): Keybindings
 export const APP_ACTIONS: KeyAction[] = [
   'newFolderLaunch',
   'newTab',
+  'toggleSidebar',
   'toggleGitHub',
   'togglePlugins',
   'toggleSettings',
@@ -75,6 +79,7 @@ export interface KeyActionMeta {
 export const KEY_ACTIONS: KeyActionMeta[] = [
   { action: 'newFolderLaunch', label: 'Launch', group: 'Workspace' },
   { action: 'newTab', label: 'New tab', group: 'Workspace' },
+  { action: 'toggleSidebar', label: 'Toggle sidebar', group: 'Workspace' },
   { action: 'toggleGitHub', label: 'Toggle GitHub panel', group: 'Workspace' },
   { action: 'togglePlugins', label: 'Toggle Plugins panel', group: 'Workspace' },
   { action: 'toggleSettings', label: 'Toggle Settings', group: 'Workspace' },

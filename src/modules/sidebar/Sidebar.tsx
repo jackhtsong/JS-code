@@ -15,6 +15,7 @@ import {
   Copy,
   FileDiff,
   Pencil,
+  PanelLeftClose,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
@@ -36,6 +37,7 @@ interface SidebarProps {
   onToggleHidden: () => void;
   onOpenCustomCmd: (targetPath: string, opts?: { isFile?: boolean }) => void;
   onOpenNewFolder: (parentDir: string) => void;
+  onCollapse: () => void;
 }
 
 interface ContextMenuState {
@@ -127,6 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleHidden,
   onOpenCustomCmd,
   onOpenNewFolder,
+  onCollapse,
 }) => {
   const api = useModuleApi();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -777,6 +780,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={showHiddenFiles ? 'Hide dotfiles' : 'Show dotfiles'}
           >
             {showHiddenFiles ? <Eye size={13} /> : <EyeOff size={13} />}
+          </button>
+          <button
+            className="icon-btn"
+            onClick={onCollapse}
+            title="Collapse sidebar"
+          >
+            <PanelLeftClose size={13} />
           </button>
         </div>
       </div>

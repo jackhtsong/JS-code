@@ -1,4 +1,6 @@
 export type CliKind = 'agy' | 'claude' | 'codex' | 'shell' | 'custom';
+export type ChatCliKind = 'claude' | 'agy' | 'codex';
+export type CliViewMode = 'terminal' | 'chat';
 
 export interface DirEntry {
   name: string;
@@ -9,8 +11,10 @@ export interface DirEntry {
 export interface AppSettings {
   pinnedRoots: string[];
   sidebarWidth: number;
+  sidebarCollapsed?: boolean;
   showHiddenFiles: boolean;
   keybindings?: Record<string, string>;
+  cliViewMode?: CliViewMode;
 }
 
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
@@ -84,7 +88,48 @@ export interface TerminalSession {
   createdAt: number;
   restartCount: number;
   lineage: TerminalLineage;
+  viewMode: CliViewMode;
+  model?: string;
+  effort?: string;
+  mode?: string;
 }
+
+export interface CliModelOption {
+  id: string;
+  label: string;
+}
+
+export interface CliModelCatalog {
+  models: CliModelOption[];
+  efforts: CliModelOption[];
+  modes: CliModelOption[];
+  defaultModel?: string;
+  defaultEffort?: string;
+  defaultMode?: string;
+}
+
+export interface ChatSendOptions {
+  id: string;
+  cliKind: ChatCliKind;
+  cwd: string;
+  prompt: string;
+  model?: string;
+  effort?: string;
+  mode?: string;
+  extraDirs?: string[];
+  sessionId?: string;
+}
+
+export type ChatEvent =
+  | { id: string; type: 'session'; sessionId: string }
+  | { id: string; type: 'assistant_delta'; text: string }
+  | { id: string; type: 'thinking_delta'; text: string }
+  | { id: string; type: 'tool_use'; toolId: string; name: string; inputSummary: string }
+  | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string }
+  | { id: string; type: 'permission_request'; requestId: string; title: string; detail: string }
+  | { id: string; type: 'turn_done'; usage?: { inputTokens?: number; outputTokens?: number } }
+  | { id: string; type: 'error'; message: string }
+  | { id: string; type: 'exit'; exitCode: number };
 
 export interface EditorSession {
   kind: 'editor';
@@ -348,6 +393,11 @@ export interface JsCodeApi {
     callback: (payload: { id: string; run?: number; idle: boolean; resumable: boolean; asking: boolean }) => void
   ) => () => void;
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
+  sendChat: (opts: ChatSendOptions) => Promise<{ ok: boolean; error?: string }>;
+  abortChat: (id: string) => Promise<void>;
+  killChat: (id: string) => Promise<void>;
+  getChatModels: (cliKind: ChatCliKind) => Promise<CliModelCatalog>;
+  onChatEvent: (callback: (event: ChatEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
   onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
   onOverlordStarted: (callback: (payload: { paneId: string }) => void) => () => void;

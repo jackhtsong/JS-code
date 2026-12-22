@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Ellipsis, Plus, X } from 'lucide-react';
+import { Ellipsis, PanelLeftOpen, Plus, X } from 'lucide-react';
 import type { PanelDescriptor } from '../../core';
 import type { CliKind, WorkspaceTab } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -12,7 +12,9 @@ interface WorkspaceTopbarProps {
   effectiveMaximizedId: string | null;
   panels: PanelDescriptor[];
   rightPanel: string | null;
+  sidebarCollapsed: boolean;
   keybindings: KeybindingsMap;
+  onToggleSidebar: () => void;
   onSelectTab: (tabId: string) => void;
   onRenameTab: (tabId: string, title: string) => void;
   onCloseTab: (tabId: string) => void;
@@ -32,7 +34,9 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   effectiveMaximizedId,
   panels,
   rightPanel,
+  sidebarCollapsed,
   keybindings,
+  onToggleSidebar,
   onSelectTab,
   onRenameTab,
   onCloseTab,
@@ -95,6 +99,15 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
       }}
     >
       <div className="topbar-tabs">
+        {sidebarCollapsed && (
+          <button
+            className="icon-btn topbar-sidebar-btn"
+            onClick={onToggleSidebar}
+            title={`Show sidebar (${formatShortcut(keybindings.toggleSidebar)})`}
+          >
+            <PanelLeftOpen size={14} />
+          </button>
+        )}
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const isDragTarget = dragOverTabTarget === tab.id;

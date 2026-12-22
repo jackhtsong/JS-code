@@ -128,6 +128,38 @@ export class AgentChats {
     this.launches.delete(id);
   }
 
+  /** Return the last known session ID for this pane if it matches the CLI and folder. */
+  getSessionId(id: string, cli: ChatCli, cwd: string): string | null {
+    const s = this.sessions.get(id);
+    return s && s.cli === cli && s.cwd === cwd ? s.sessionId : null;
+  }
+
+  /** Record a session ID discovered in Chat GUI mode so switching to Terminal can resume it. */
+  rememberSession(id: string, cli: ChatCli, cwd: string, sessionId: string): void {
+    const prev = this.sessions.get(id);
+    if (prev && prev.cli === cli && prev.cwd === cwd) {
+      prev.sessionId = sessionId;
+      return;
+    }
+    this.sessions.set(id, {
+      cli,
+      cwd,
+      reported: true,
+      sessionId,
+      transcriptPath: null,
+      idle: true,
+      asks: 0,
+      multiStep: false,
+      editing: false,
+      message: '',
+      backgroundTasks: false,
+      changedAt: Date.now(),
+      titleTail: '',
+      settleTimer: null,
+      sent: '',
+    });
+  }
+
   /** The process ended. The conversation is kept so a restart can resume it. */
   onEnd(id: string): void {
     const s = this.sessions.get(id);

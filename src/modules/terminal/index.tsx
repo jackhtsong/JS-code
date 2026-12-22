@@ -4,6 +4,7 @@ import type { FeatureModule } from '../../core';
 import {
   CLI_PRESETS,
   displayCliKind,
+  type CliViewMode,
   type PermittedContextItem,
   type CliKind,
   type TerminalLineage,
@@ -14,6 +15,7 @@ import { CliIcon } from '../../components/CliIcons';
 import { basename, dirname, trimTrailingSep } from '../../paths';
 import { makeWorkspaceId, type WorkspaceController } from '../workspace';
 import { TerminalPane } from './TerminalPane';
+import { ChatPane } from '../chat';
 import { OverlordStrip } from '../overlord/OverlordStrip';
 
 export { TerminalPane } from './TerminalPane';
@@ -47,6 +49,7 @@ export interface RemoveContextPathPayload {
 
 export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
+  getDefaultViewMode?: () => CliViewMode;
 }
 
 function normalizePath(p: string): string {
@@ -189,6 +192,10 @@ export function createTerminalModule(
         : (commandOverride ?? CLI_PRESETS[cliKind].command);
     const normFile = initialFile ? normalizePath(initialFile) : null;
     const normCwd = normFile ? normalizePath(dirname(normFile)) : normalizePath(cwd);
+    const defaultViewMode: CliViewMode =
+      supportsAddDirCli(cliKind) && options.getDefaultViewMode?.() === 'chat'
+        ? 'chat'
+        : 'terminal';
     const newSession: TerminalSession = {
       kind: 'terminal',
       id: id ?? makeWorkspaceId('term'),
@@ -206,6 +213,7 @@ export function createTerminalModule(
       createdAt: Date.now(),
       restartCount: 0,
       lineage,
+      viewMode: defaultViewMode,
     };
 
     options.onLastCliKindChange?.(cliKind);
@@ -308,49 +316,121 @@ export function createTerminalModule(
         if (autoRestart) restartTerminal(sessionId, false);
       };
 
+      const switchViewMode = (id: string, nextMode: CliViewMode) => {
+        const current = ws.panesRef.current.find(
+          (p): p is TerminalSession => p.kind === 'terminal' && p.id === id
+        );
+        if (!current || !supportsAddDirCli(current.cliKind) || current.viewMode === nextMode) return;
+        if (current.viewMode === 'terminal') {
+          void api.host.pty.kill(id);
+        } else {
+          void api.host.chat.abort(id);
+        }
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'terminal' && p.id === id
+              ? {
+                  ...p,
+                  viewMode: nextMode,
+                  status: 'running',
+                  exitCode: undefined,
+                  pendingAccessPath: undefined,
+                  contextNeedsRestart: false,
+                }
+              : p
+          )
+        );
+        ws.setFocusedId(id);
+      };
+
+      const updateModelConfig = (
+        id: string,
+        patch: { model?: string; effort?: string; mode?: string }
+      ) => {
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'terminal' && p.id === id ? { ...p, ...patch } : p
+          )
+        );
+      };
+
       const unsubPane = api.panes.register<TerminalSession>({
         kind: 'terminal',
         layoutPreference: 'horizontal',
         isRunning: (pane) => pane.status === 'running',
         onClose: (pane) => {
           api.host.pty.kill(pane.id);
+          void api.host.chat.kill(pane.id);
         },
         getWorkingDir: (pane) => pane.cwd,
-        render: (props) => (
-          <TerminalPane
-            session={props.pane}
-            homeDir={props.homeDir}
-            keybindings={props.keybindings}
-            isVisible={props.isVisible}
-            isMaximized={props.isMaximized}
-            isFocused={props.isFocused}
-            isSwapTarget={props.isSwapTarget}
-            gridArea={props.gridArea}
-            gridOrder={props.gridOrder}
-            onFocus={props.onFocus}
-            onRename={ws.handleRenamePane}
-            onToggleMaximize={props.onToggleMaximize}
-            onMinimize={props.onMinimize}
-            onRestart={restartTerminal}
-            onDismissContextBanner={dismissContextBanner}
-            onClose={props.onClose}
-            onDragStartPane={props.onDragStartPane}
-            onDragEndPane={props.onDragEndPane}
-            strip={
-              props.pane.lineage.kind === 'overlord' ? (
-                <OverlordStrip
-                  agents={ws.panesRef.current.filter(
-                    (p): p is TerminalSession =>
-                      p.kind === 'terminal' &&
-                      p.lineage.kind === 'spawned' &&
-                      p.lineage.overlordId === props.pane.id
-                  )}
-                  onSelect={ws.focusExistingPane}
-                />
-              ) : null
-            }
-          />
-        ),
+        render: (props) => {
+          const stripNode =
+            props.pane.lineage.kind === 'overlord' ? (
+              <OverlordStrip
+                agents={ws.panesRef.current.filter(
+                  (p): p is TerminalSession =>
+                    p.kind === 'terminal' &&
+                    p.lineage.kind === 'spawned' &&
+                    p.lineage.overlordId === props.pane.id
+                )}
+                onSelect={ws.focusExistingPane}
+              />
+            ) : null;
+
+          if (props.pane.viewMode === 'chat' && supportsAddDirCli(props.pane.cliKind)) {
+            return (
+              <ChatPane
+                session={props.pane}
+                homeDir={props.homeDir}
+                isVisible={props.isVisible}
+                isMaximized={props.isMaximized}
+                isFocused={props.isFocused}
+                isSwapTarget={props.isSwapTarget}
+                gridArea={props.gridArea}
+                gridOrder={props.gridOrder}
+                onFocus={props.onFocus}
+                onRename={ws.handleRenamePane}
+                onToggleMaximize={props.onToggleMaximize}
+                onMinimize={props.onMinimize}
+                onRestart={(paneId) => {
+                  void api.host.chat.kill(paneId);
+                  restartTerminal(paneId);
+                }}
+                onClose={props.onClose}
+                onSwitchViewMode={switchViewMode}
+                onUpdateModelConfig={updateModelConfig}
+                onDragStartPane={props.onDragStartPane}
+                onDragEndPane={props.onDragEndPane}
+                strip={stripNode}
+              />
+            );
+          }
+
+          return (
+            <TerminalPane
+              session={props.pane}
+              homeDir={props.homeDir}
+              keybindings={props.keybindings}
+              isVisible={props.isVisible}
+              isMaximized={props.isMaximized}
+              isFocused={props.isFocused}
+              isSwapTarget={props.isSwapTarget}
+              gridArea={props.gridArea}
+              gridOrder={props.gridOrder}
+              onFocus={props.onFocus}
+              onRename={ws.handleRenamePane}
+              onToggleMaximize={props.onToggleMaximize}
+              onMinimize={props.onMinimize}
+              onRestart={restartTerminal}
+              onDismissContextBanner={dismissContextBanner}
+              onClose={props.onClose}
+              onSwitchViewMode={switchViewMode}
+              onDragStartPane={props.onDragStartPane}
+              onDragEndPane={props.onDragEndPane}
+              strip={stripNode}
+            />
+          );
+        },
         renderTrayChip: ({ pane, onRestore, onClose }) => {
           const displayKind = displayCliKind(pane);
           const preset = CLI_PRESETS[displayKind];

@@ -3,6 +3,7 @@ import {
   ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
+  CliViewMode,
   TerminalSession,
   WorkspacePane,
 } from './types';
@@ -48,7 +49,11 @@ export const App: React.FC = () => {
   const [homeDir, setHomeDir] = useState('');
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(282);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showHiddenFiles, setShowHiddenFiles] = useState(false);
+  const [cliViewMode, setCliViewMode] = useState<CliViewMode>('terminal');
+  const cliViewModeRef = useRef<CliViewMode>('terminal');
+  cliViewModeRef.current = cliViewMode;
 
   const [lastCliKind, setLastCliKind] = useState<CliKind>('claude');
   const [rightPanel, setRightPanel] = useState<string | null>(null);
@@ -77,6 +82,8 @@ export const App: React.FC = () => {
   });
   const settingsStateRef = useRef<SettingsPanelState>({
     keybindings,
+    cliViewMode: 'terminal',
+    onUpdateCliViewMode: () => {},
     onUpdateKeybinding: () => {},
     onResetKeybindings: () => {},
   });
@@ -85,7 +92,10 @@ export const App: React.FC = () => {
     const cleanup = registerModules(api, [
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
-      createTerminalModule(ws.controller, { onLastCliKindChange: setLastCliKind }),
+      createTerminalModule(ws.controller, {
+        onLastCliKindChange: setLastCliKind,
+        getDefaultViewMode: () => cliViewModeRef.current,
+      }),
       createOverlordModule(ws.controller),
       createPluginsModule(),
       createGitHubModule(() => githubStateRef.current),
@@ -100,7 +110,11 @@ export const App: React.FC = () => {
     api.host.settings.get().then((settings) => {
       setPinnedRoots(settings.pinnedRoots);
       setSidebarWidth(settings.sidebarWidth);
+      setSidebarCollapsed(Boolean(settings.sidebarCollapsed));
       setShowHiddenFiles(settings.showHiddenFiles);
+      if (settings.cliViewMode === 'chat' || settings.cliViewMode === 'terminal') {
+        setCliViewMode(settings.cliViewMode);
+      }
       if (settings.keybindings) {
         setKeybindings(resolveKeybindings(settings.keybindings));
       }
@@ -130,8 +144,29 @@ export const App: React.FC = () => {
     api.host.settings.save({ keybindings: next });
   }, [api]);
 
+  const handleUpdateCliViewMode = useCallback(
+    (mode: CliViewMode) => {
+      setCliViewMode(mode);
+      api.host.settings.save({ cliViewMode: mode });
+    },
+    [api]
+  );
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      api.host.settings.save({ sidebarCollapsed: next });
+      return next;
+    });
+  }, [api]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (matchesShortcut(e, keybindings.toggleSidebar)) {
+        e.preventDefault();
+        handleToggleSidebar();
+        return;
+      }
       if (matchesShortcut(e, keybindings.newFolderLaunch)) {
         e.preventDefault();
         setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir });
@@ -157,7 +192,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [api, pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings]);
+  }, [api, pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings, handleToggleSidebar]);
 
   const handlePinRoot = useCallback(async () => {
     const picked = await api.host.fs.pickDirectory();
@@ -264,6 +299,8 @@ export const App: React.FC = () => {
   };
   settingsStateRef.current = {
     keybindings,
+    cliViewMode,
+    onUpdateCliViewMode: handleUpdateCliViewMode,
     onUpdateKeybinding: handleUpdateKeybinding,
     onResetKeybindings: handleResetKeybindings,
   };
@@ -322,29 +359,32 @@ export const App: React.FC = () => {
   }, [ws.panes]);
 
   return (
-    <div className="app-shell">
-      <Sidebar
-        width={sidebarWidth}
-        pinnedRoots={pinnedRoots}
-        showHiddenFiles={showHiddenFiles}
-        activeTerminalScope={activeTerminalScope}
-        cliCountByDir={cliCountByDir}
-        onWidthChange={setSidebarWidth}
-        onWidthCommit={handleSidebarWidthCommit}
-        onPinRoot={handlePinRoot}
-        onUnpinRoot={handleUnpinRoot}
-        onToggleHidden={handleToggleHidden}
-        onOpenCustomCmd={(targetPath, opts) =>
-          setCustomCmdModal({
-            open: true,
-            targetDir: opts?.isFile ? dirname(targetPath) : targetPath,
-            targetFile: opts?.isFile ? targetPath : undefined,
-          })
-        }
-        onOpenNewFolder={(parentDir) =>
-          setNewFolderModal({ open: true, parentDir: parentDir || pinnedRoots[0] || homeDir })
-        }
-      />
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      {!sidebarCollapsed && (
+        <Sidebar
+          width={sidebarWidth}
+          pinnedRoots={pinnedRoots}
+          showHiddenFiles={showHiddenFiles}
+          activeTerminalScope={activeTerminalScope}
+          cliCountByDir={cliCountByDir}
+          onWidthChange={setSidebarWidth}
+          onWidthCommit={handleSidebarWidthCommit}
+          onPinRoot={handlePinRoot}
+          onUnpinRoot={handleUnpinRoot}
+          onToggleHidden={handleToggleHidden}
+          onCollapse={handleToggleSidebar}
+          onOpenCustomCmd={(targetPath, opts) =>
+            setCustomCmdModal({
+              open: true,
+              targetDir: opts?.isFile ? dirname(targetPath) : targetPath,
+              targetFile: opts?.isFile ? targetPath : undefined,
+            })
+          }
+          onOpenNewFolder={(parentDir) =>
+            setNewFolderModal({ open: true, parentDir: parentDir || pinnedRoots[0] || homeDir })
+          }
+        />
+      )}
 
       <main className="workspace-main">
         <WorkspaceTopbar
@@ -354,7 +394,9 @@ export const App: React.FC = () => {
           effectiveMaximizedId={ws.effectiveMaximizedId}
           panels={panels}
           rightPanel={rightPanel}
+          sidebarCollapsed={sidebarCollapsed}
           keybindings={keybindings}
+          onToggleSidebar={handleToggleSidebar}
           onSelectTab={ws.selectTab}
           onRenameTab={ws.renameTab}
           onCloseTab={ws.handleCloseTab}

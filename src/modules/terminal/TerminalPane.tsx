@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown, MessageSquare } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { CLI_PRESETS, TerminalSession, displayCliKind } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -29,6 +29,7 @@ interface TerminalPaneProps {
   onRestart: (id: string) => void;
   onDismissContextBanner: (id: string) => void;
   onClose: (id: string) => void;
+  onSwitchViewMode?: (id: string, nextMode: 'terminal' | 'chat') => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
   strip: React.ReactNode;
@@ -91,6 +92,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onRestart,
   onDismissContextBanner,
   onClose,
+  onSwitchViewMode,
   onDragStartPane,
   onDragEndPane,
   strip,
@@ -681,6 +683,21 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
 
         <div className="pane-actions">
+          {onSwitchViewMode &&
+            (session.cliKind === 'claude' ||
+              session.cliKind === 'agy' ||
+              session.cliKind === 'codex') && (
+              <button
+                className="icon-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSwitchViewMode(session.id, 'chat');
+                }}
+                title="Switch to Chat GUI"
+              >
+                <MessageSquare size={12} />
+              </button>
+            )}
           <button
             className="icon-btn"
             onClick={(e) => {

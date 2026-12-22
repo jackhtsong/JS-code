@@ -34,6 +34,13 @@ export interface HostClient {
     onExit: JsCodeApi['onPtyExit'];
     onAccess: JsCodeApi['onPtyAccess'];
   };
+  readonly chat: {
+    send: JsCodeApi['sendChat'];
+    abort: JsCodeApi['abortChat'];
+    kill: JsCodeApi['killChat'];
+    getModels: JsCodeApi['getChatModels'];
+    onEvent: JsCodeApi['onChatEvent'];
+  };
   readonly git: {
     getChanges: JsCodeApi['getGitChanges'];
     getFileDiff: JsCodeApi['getGitFileDiff'];
@@ -109,6 +116,13 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       onData: (...args) => bridge.onPtyData(...args),
       onExit: (...args) => bridge.onPtyExit(...args),
       onAccess: (...args) => bridge.onPtyAccess(...args),
+    },
+    chat: {
+      send: (...args) => bridge.sendChat(...args),
+      abort: (...args) => bridge.abortChat(...args),
+      kill: (...args) => bridge.killChat(...args),
+      getModels: (...args) => bridge.getChatModels(...args),
+      onEvent: (...args) => bridge.onChatEvent(...args),
     },
     git: {
       getChanges: (...args) => bridge.getGitChanges(...args),
