@@ -55,7 +55,7 @@ export const CustomCmdModal: React.FC<CustomCmdModalProps> = ({
               fontSize: 12,
               color: 'var(--text-secondary)',
               background: 'rgba(255, 255, 255, 0.06)',
-              padding: '7px 10px',
+              padding: '8px 10px',
               borderRadius: 12,
               overflow: 'hidden',
               textOverflow: 'ellipsis',

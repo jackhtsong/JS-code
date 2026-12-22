@@ -4,99 +4,48 @@ import * as path from 'path';
 
 export interface PtyAccessEvent {
   id: string;
-  status: 'pending' | 'granted' | 'cleared';
+  status: 'granted' | 'declined';
   path?: string;
 }
 
 interface SessionState {
   cwd: string;
   buffer: string;
-  pendingPath: string | null;
-  pendingAt: number;
-  selectedIndex: number;
-  /** Whether the row the CLI last drew as highlighted approves; null when not known. */
-  highlightApproves: boolean | null;
-  outputSincePending: number;
-  lastGrantedPath: string | null;
-  lastGrantedAt: number;
+  /** What the user has typed since the last Enter. */
+  typedLine: string;
+  /**
+   * 'sent' once /add-dir is submitted, 'asked' once Claude shows its question. A result line at any
+   * other time is old text being redrawn: a resumed chat or a resize prints it again.
+   */
+  addDir: 'none' | 'sent' | 'asked';
+  resultTimer: NodeJS.Timeout | null;
 }
 
 const BUFFER_LIMIT = 8192;
-const PROMPT_TAIL_LIMIT = 2400;
+/** Claude redraws the whole chat, old results included, before it prints the new result. */
+const RESULT_SETTLE_MS = 500;
 
-const CONFIRM_MARKER_RE =
-  /(?:do you want to (?:proceed|allow)|allow (?:once|for (?:this )?session|reading|writing|edits?|access)|yes,\s*(?:proceed|allow)|would you like to|1\.\s*yes\b|permission required|approve\?|grant access)/i;
-
-const EXPLICIT_ACCESS_PATTERNS: RegExp[] = [
-  /(?:allow|grant)\s+(?:reading|writing|all\s+edits|edits?|access)\s+(?:from|to|in)\s+("[^"]+"|'[^']+'|[~/][^\s"'`)\],;]+)/gi,
-  /(?:requested\s+permissions?|wants?)\s+to\s+(?:read|write|edit|access)\s+(?:from\s+|in\s+|to\s+)?("[^"]+"|'[^']+'|[~/][^\s"'`)\],;]+)/gi,
-  /(?:outside\s+(?:the\s+)?(?:workspace|project|working\s+directory|root|current\s+directory))[^\n]{0,120}?("[^"]+"|'[^']+'|[~/][^\s"'`)\],;]+)/gi,
-];
-
+// Paths may wrap over several lines in a narrow terminal.
+const CLAUDE_ADDED_RE = /Added\s+([~/"'][\s\S]{0,600}?)\s+as\s+a\s+working\s+directory/gi;
 const GRANTED_DIR_PATTERNS: RegExp[] = [
-  /Added\s+([^\r\n]+?)\s+as a working directory/gi,
+  // agy
+  /Added\s+([~/"'][\s\S]{0,600}?)\s+to\s+workspace/gi,
   /Added directory:\s*([^\r\n]+)/gi,
+  /([~/][^\r\n]*?)\s+is\s+already\s+(?:added\s+as\s+a\s+working\s+directory|accessible\s+within)/gi,
 ];
 
-const TOOL_PATH_RE =
-  /(?:Read|Edit|Write|Update|Create|MultiEdit|ListDir|Glob|Grep|LS|Bash)\s*\([^)\n]{0,240}?("[^"]+"|'[^']+'|[~/][^\s"'`)\],;]+)/gi;
+// Claude Code's answer when `/add-dir` is declined or cancelled at any of its prompts.
+const DECLINED_DIR_RE = /Did\s+not\s+add\s+(?:[~/"'][\s\S]{0,600}?\s+as\s+)?a\s+working\s+directory/i;
 
-const GENERIC_PATH_RE = /(?:^|[\s("'`])((?:~\/|\/)[^\s"'`)\],;]+)/g;
-
-// One menu row, e.g. "❯ 1. Yes", "  3. No, and tell Claude..." or "> Yes, allow once".
-const MENU_ROW_RE = /^[\s│|]*([❯›>▸➤]\s*)?(?:(\d)[.)]\s*)?(yes|allow|no|deny)\b/i;
-
-interface MenuRow {
-  highlighted: boolean;
-  number: number | null;
-  approves: boolean;
-}
-
-function parseMenuRows(text: string): MenuRow[] {
-  const rows: MenuRow[] = [];
-  for (const line of text.split('\n')) {
-    const m = MENU_ROW_RE.exec(line);
-    if (!m) continue;
-    rows.push({
-      highlighted: Boolean(m[1]),
-      number: m[2] ? Number(m[2]) : null,
-      approves: /^(yes|allow)$/i.test(m[3]),
-    });
-  }
-  return rows;
-}
-
-/** Whether each option of the prompt on screen approves, top to bottom. Later redraws win. */
-function parseMenu(text: string): boolean[] {
-  const rows = parseMenuRows(text);
-  const numbered: boolean[] = [];
-  for (const row of rows) {
-    if (row.number) numbered[row.number - 1] = row.approves;
-  }
-  if (numbered.length > 0) return numbered;
-
-  // Unnumbered menus list approvals first, so an approval after a denial starts a new redraw.
-  let menu: boolean[] = [];
-  let complete: boolean[] = [];
-  for (const row of rows) {
-    if (row.approves && menu.includes(false)) menu = [];
-    menu.push(row.approves);
-    if (menu.includes(true) && menu.includes(false)) complete = menu;
-  }
-  return complete;
-}
-
-/** Whether pressing Enter now approves. If the menu can't be read, only the first row counts. */
-function enterApproves(state: SessionState): boolean {
-  if (state.highlightApproves !== null) return state.highlightApproves;
-  return parseMenu(state.buffer)[state.selectedIndex] ?? state.selectedIndex === 0;
-}
+// The first thing Claude asks after `/add-dir`: whether to trust the folder, or how to add it.
+const ADD_DIR_QUESTION_RE = /Adding\s+a\s+new\s+directory|Add\s+directory\s+to\s+workspace/i;
 
 function stripAnsi(raw: string): string {
   return raw
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;]*[HfrB]/g, '\n')
-    .replace(/\x1b\[[0-9]*C/g, ' ')
+    // Cursor-right and go-to-column: Claude Code uses them instead of spaces between words.
+    .replace(/\x1b\[[0-9]*[CG]/g, ' ')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[@-Z\\-_]/g, '')
     .replace(/\r\n?/g, '\n');
@@ -128,105 +77,47 @@ function cleanCandidate(raw: string): string {
   return s;
 }
 
-function resolveCandidateDir(raw: string, cwd: string): string | null {
-  let candidate = cleanCandidate(raw);
-  if (!candidate) return null;
-
-  if (candidate === '~') {
-    candidate = os.homedir();
-  } else if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
-    candidate = path.join(os.homedir(), candidate.slice(2));
-  }
-
-  if (!path.isAbsolute(candidate)) return null;
-
-  const resolved = trimTrailingSep(path.resolve(candidate));
-  if (resolved === '/' || resolved.length <= 1) return null;
-
-  let dir: string | null = null;
-  try {
-    const stat = fs.statSync(resolved);
-    dir = stat.isDirectory() ? resolved : trimTrailingSep(path.dirname(resolved));
-  } catch {
-    const parent = trimTrailingSep(path.dirname(resolved));
-    if (parent && parent !== '/' && parent !== resolved) {
-      try {
-        if (fs.statSync(parent).isDirectory()) {
-          dir = parent;
-        }
-      } catch {
-        return null;
-      }
+/** Resolve a path the CLI printed as added. It must be an existing folder. */
+function resolveGrantedDir(raw: string, cwd: string): string | null {
+  for (const joiner of ['', ' ']) {
+    const candidate = cleanCandidate(raw.replace(/\s*\n\s*/g, joiner)).replace(/^~(?=\/|$)/, os.homedir());
+    if (!path.isAbsolute(candidate)) continue;
+    const dir = trimTrailingSep(path.resolve(candidate));
+    try {
+      if (fs.statSync(dir).isDirectory()) return cwd && isInside(dir, cwd) ? null : dir;
+    } catch {
+      // Try the next way of joining wrapped lines.
     }
   }
-
-  if (!dir || dir === '/') return null;
-  if (cwd && isInside(dir, cwd)) return null;
-  return dir;
+  return null;
 }
 
-function findLastExplicitPath(text: string, cwd: string): string | null {
+function findLastGrantedDir(
+  text: string,
+  cwd: string,
+  patterns: RegExp[]
+): { index: number; dir: string } | null {
   let best: { index: number; dir: string } | null = null;
-  for (const re of EXPLICIT_ACCESS_PATTERNS) {
+  for (const re of patterns) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      const dir = resolveCandidateDir(m[1], cwd);
+      const dir = resolveGrantedDir(m[1], cwd);
       if (dir && (!best || m.index >= best.index)) {
         best = { index: m.index, dir };
       }
     }
   }
-  return best?.dir ?? null;
+  return best;
 }
 
-function findLastGrantedDir(text: string, cwd: string): string | null {
-  let best: { index: number; dir: string } | null = null;
-  for (const re of GRANTED_DIR_PATTERNS) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-      const dir = resolveCandidateDir(m[1], cwd);
-      if (dir && (!best || m.index >= best.index)) {
-        best = { index: m.index, dir };
-      }
-    }
-  }
-  return best?.dir ?? null;
+function lastIndexOfMatch(text: string, re: RegExp): number {
+  let last = -1;
+  for (const m of text.matchAll(new RegExp(re.source, 'gi'))) last = m.index;
+  return last;
 }
 
-function findPathNearPrompt(text: string, cwd: string): string | null {
-  const markerMatch = CONFIRM_MARKER_RE.exec(text);
-  if (!markerMatch) return null;
-
-  // Prefer an explicit access phrase anywhere in the prompt window.
-  const explicit = findLastExplicitPath(text, cwd);
-  if (explicit) return explicit;
-
-  // Look in the window around the confirmation prompt for a tool call or path.
-  const windowStart = Math.max(0, markerMatch.index - 1200);
-  const windowEnd = Math.min(text.length, markerMatch.index + 400);
-  const snippet = text.slice(windowStart, windowEnd);
-
-  let bestTool: string | null = null;
-  TOOL_PATH_RE.lastIndex = 0;
-  let tm: RegExpExecArray | null;
-  while ((tm = TOOL_PATH_RE.exec(snippet)) !== null) {
-    const dir = resolveCandidateDir(tm[1], cwd);
-    if (dir) bestTool = dir;
-  }
-  if (bestTool) return bestTool;
-
-  let bestGeneric: string | null = null;
-  GENERIC_PATH_RE.lastIndex = 0;
-  let gm: RegExpExecArray | null;
-  while ((gm = GENERIC_PATH_RE.exec(snippet)) !== null) {
-    const dir = resolveCandidateDir(gm[1], cwd);
-    if (dir) bestGeneric = dir;
-  }
-  return bestGeneric;
-}
-
+/** Watches a CLI's output for the answer to `/add-dir`: whether the folder was added or declined. */
 export class AccessDetector {
   private sessions = new Map<string, SessionState>();
   private onEvent: (event: PtyAccessEvent) => void;
@@ -236,28 +127,19 @@ export class AccessDetector {
   }
 
   onCreate(id: string, cwd: string): void {
-    const prev = this.sessions.get(id);
-    if (prev?.pendingPath) {
-      this.onEvent({ id, status: 'cleared' });
-    }
+    this.onEnd(id);
     this.sessions.set(id, {
       cwd,
       buffer: '',
-      pendingPath: null,
-      pendingAt: 0,
-      selectedIndex: 0,
-      highlightApproves: null,
-      outputSincePending: 0,
-      lastGrantedPath: null,
-      lastGrantedAt: 0,
+      typedLine: '',
+      addDir: 'none',
+      resultTimer: null,
     });
   }
 
   onEnd(id: string): void {
-    const prev = this.sessions.get(id);
-    if (prev?.pendingPath) {
-      this.onEvent({ id, status: 'cleared' });
-    }
+    const timer = this.sessions.get(id)?.resultTimer;
+    if (timer) clearTimeout(timer);
     this.sessions.delete(id);
   }
 
@@ -271,117 +153,68 @@ export class AccessDetector {
     const nextBuf = state.buffer + clean;
     state.buffer = nextBuf.length > BUFFER_LIMIT ? nextBuf.slice(-BUFFER_LIMIT) : nextBuf;
 
-    const highlighted = parseMenuRows(clean).filter((row) => row.highlighted).pop();
-    if (highlighted) state.highlightApproves = highlighted.approves;
-
-    // 1. Check for explicit directory addition confirmations (e.g. `/add-dir` in Claude Code).
-    const recentChunk = state.buffer.slice(-600);
-    const grantedDir = findLastGrantedDir(recentChunk, state.cwd);
-    if (grantedDir) {
-      const now = Date.now();
-      if (grantedDir !== state.lastGrantedPath || now - state.lastGrantedAt > 3000) {
-        state.lastGrantedPath = grantedDir;
-        state.lastGrantedAt = now;
-        state.pendingPath = null;
-        state.selectedIndex = 0;
-        state.outputSincePending = 0;
-        this.onEvent({ id, status: 'granted', path: grantedDir });
-        return;
+    if (state.addDir !== 'asked') {
+      const question = state.buffer.search(ADD_DIR_QUESTION_RE);
+      if (question !== -1) {
+        state.addDir = 'asked';
+        state.buffer = state.buffer.slice(question);
       }
     }
-
-    // 2. Check for an active permission prompt in the tail of the buffer.
-    const tail = state.buffer.slice(-PROMPT_TAIL_LIMIT);
-    const detected = findPathNearPrompt(tail, state.cwd);
-
-    if (detected) {
-      if (state.pendingPath !== detected) {
-        state.pendingPath = detected;
-        state.pendingAt = Date.now();
-        state.selectedIndex = 0;
-        state.outputSincePending = 0;
-        this.onEvent({ id, status: 'pending', path: detected });
-      }
-      return;
-    }
-
-    // 3. If a prompt was pending and the CLI moved on with substantial new output
-    // that no longer contains prompt markers, clear the pending highlight.
-    if (state.pendingPath) {
-      state.outputSincePending += clean.length;
-      const elapsed = Date.now() - state.pendingAt;
-      if (elapsed > 2500 && state.outputSincePending > 400 && !CONFIRM_MARKER_RE.test(state.buffer.slice(-1200))) {
-        state.pendingPath = null;
-        state.selectedIndex = 0;
-        state.outputSincePending = 0;
-        this.onEvent({ id, status: 'cleared' });
-      }
+    if (state.addDir !== 'none' && !state.resultTimer && this.findAddDirResult(state)) {
+      state.resultTimer = setTimeout(() => this.settleAddDir(id, state), RESULT_SETTLE_MS);
     }
   }
 
   onInput(id: string, data: string): void {
     const state = this.sessions.get(id);
-    if (!state || !state.pendingPath) return;
+    if (state) this.trackAddDirCommand(state, data);
+  }
 
-    // Ignore focus reporting / mouse sequences.
-    if (data === '\x1b[I' || data === '\x1b[O' || data.startsWith('\x1b[<')) {
-      return;
-    }
+  /** The last /add-dir result on screen, or null if there is none or Claude is still asking. */
+  private findAddDirResult(state: SessionState): { dir: string | null } | null {
+    const asked = state.addDir === 'asked';
+    const granted = findLastGrantedDir(
+      state.buffer,
+      state.cwd,
+      asked ? [CLAUDE_ADDED_RE, ...GRANTED_DIR_PATTERNS] : GRANTED_DIR_PATTERNS
+    );
+    const grantedAt = granted?.index ?? -1;
+    const declinedAt = asked ? lastIndexOfMatch(state.buffer, DECLINED_DIR_RE) : -1;
+    const resultAt = Math.max(grantedAt, declinedAt);
+    if (resultAt === -1 || lastIndexOfMatch(state.buffer, ADD_DIR_QUESTION_RE) > resultAt) return null;
+    return { dir: grantedAt > declinedAt ? granted!.dir : null };
+  }
 
-    // Track arrow navigation in TUI selection menus.
-    if (data === '\x1b[B' || data === '\x1bOB') {
-      const last = parseMenu(state.buffer).length - 1;
-      state.selectedIndex = last > 0 ? Math.min(last, state.selectedIndex + 1) : state.selectedIndex + 1;
-      state.highlightApproves = null;
-      return;
-    }
-    if (data === '\x1b[A' || data === '\x1bOA') {
-      state.selectedIndex = Math.max(0, state.selectedIndex - 1);
-      state.highlightApproves = null;
-      return;
-    }
-    if (data === '\x1b[C' || data === '\x1b[D' || data === '\x1bOC' || data === '\x1bOD') {
-      return;
-    }
-
-    const pendingPath = state.pendingPath;
-
-    let approved: boolean;
-    if (data === '\x03' || data === '\x1b' || data === 'n' || data === 'N') {
-      approved = false;
-    } else if (data === 'y' || data === 'Y') {
-      approved = true;
-    } else if (/^[1-9]$/.test(data)) {
-      approved = parseMenu(state.buffer)[Number(data) - 1] ?? data === '1';
-    } else if (data === '\r' || data === '\n') {
-      approved = enterApproves(state);
-    } else {
-      return;
-    }
-
-    state.pendingPath = null;
-    state.selectedIndex = 0;
-    state.highlightApproves = null;
-    state.outputSincePending = 0;
+  private settleAddDir(id: string, state: SessionState): void {
+    state.resultTimer = null;
+    if (this.sessions.get(id) !== state) return;
+    const result = this.findAddDirResult(state);
+    if (!result) return;
+    state.addDir = 'none';
     state.buffer = '';
-    if (approved) {
-      state.lastGrantedPath = pendingPath;
-      state.lastGrantedAt = Date.now();
-      this.onEvent({ id, status: 'granted', path: pendingPath });
-    } else {
-      this.onEvent({ id, status: 'cleared' });
+    this.onEvent(result.dir ? { id, status: 'granted', path: result.dir } : { id, status: 'declined' });
+  }
+
+  private trackAddDirCommand(state: SessionState, data: string): void {
+    const text = data.replace(/\x1b\[20[01]~/g, '');
+    if (text === '\x1b' || text === '\x03' || text === '\x15') {
+      state.typedLine = '';
+      return;
     }
-  }
-
-  /** How many rows the highlight sits below the first option, or null if no prompt is pending. */
-  rowsBelowFirst(id: string): number | null {
-    const state = this.sessions.get(id);
-    return state?.pendingPath ? state.selectedIndex : null;
-  }
-
-  /** Whether a prompt is pending and pressing Enter would approve it. */
-  canApprove(id: string): boolean {
-    const state = this.sessions.get(id);
-    return Boolean(state?.pendingPath) && enterApproves(state!);
+    if (text.startsWith('\x1b')) return;
+    for (const ch of text) {
+      if (ch === '\r' || ch === '\n') {
+        // "/a" is enough: the CLIs complete the rest of the command.
+        if (/^\s*\/a/.test(state.typedLine)) {
+          state.addDir = 'sent';
+          state.buffer = '';
+        }
+        state.typedLine = '';
+      } else if (ch === '\x7f') {
+        state.typedLine = state.typedLine.slice(0, -1);
+      } else if (state.typedLine.length < 32) {
+        state.typedLine += ch;
+      }
+    }
   }
 }

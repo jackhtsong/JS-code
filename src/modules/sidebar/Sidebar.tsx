@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Folder,
   FolderPlus,
@@ -15,10 +15,9 @@ import {
   Copy,
   FileDiff,
   Pencil,
-  Check,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile, PendingAccessRequest } from '../../types';
+import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { UsageBar } from './UsageBar';
 import { basename, dirname, trimTrailingSep } from '../../paths';
@@ -29,9 +28,7 @@ interface SidebarProps {
   pinnedRoots: string[];
   showHiddenFiles: boolean;
   activeTerminalScope: ActiveTerminalScope | null;
-  pendingAccessRequests: PendingAccessRequest[];
   cliCountByDir: Record<string, number>;
-  onFocusPane: (paneId: string) => void;
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onPinRoot: () => void;
@@ -122,9 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pinnedRoots,
   showHiddenFiles,
   activeTerminalScope,
-  pendingAccessRequests,
   cliCountByDir,
-  onFocusPane,
   onWidthChange,
   onWidthCommit,
   onPinRoot,
@@ -147,20 +142,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const gitSeqRef = useRef(0);
   const lastHoverRefreshRef = useRef(0);
   const treeRef = useRef<HTMLDivElement | null>(null);
-  const autoExpandedPendingRef = useRef<Set<string>>(new Set());
 
   useScrollHover(treeRef, '.tree-row:not(.inline-create-row):not(:has(.tree-inline-input))');
-
-  const pendingByPath = useMemo(() => {
-    const map = new Map<string, PendingAccessRequest[]>();
-    for (const req of pendingAccessRequests) {
-      const key = normalizePath(req.path);
-      const list = map.get(key);
-      if (list) list.push(req);
-      else map.set(key, [req]);
-    }
-    return map;
-  }, [pendingAccessRequests]);
 
   const onLaunchCli = (targetPath: string, cliKind: CliKind, opts?: { isFile?: boolean }) => {
     api.commands.execute(
@@ -180,8 +163,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     api.commands.execute('terminal:addContext', { sessionId, targetPath, isDirectory });
   const onRemoveContextPath = (sessionId: string, targetPath: string) =>
     api.commands.execute('terminal:removeContext', { sessionId, targetPath });
-  const onApproveAccess = (sessionId: string, targetPath: string) =>
-    api.commands.execute('terminal:approveAccess', { sessionId, targetPath });
 
   const loadDir = useCallback(
     async (dirPath: string) => {
@@ -241,58 +222,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
     loadGitStatuses();
   }, [pinnedRoots, showHiddenFiles, loadDir, loadGitStatuses]);
-
-  // Auto-expand ancestor folders in the tree whenever a CLI requests access to a folder.
-  useEffect(() => {
-    const activeKeys = new Set(
-      pendingAccessRequests.map((req) => `${req.sessionId}:${normalizePath(req.path)}`)
-    );
-    for (const key of Array.from(autoExpandedPendingRef.current)) {
-      if (!activeKeys.has(key)) autoExpandedPendingRef.current.delete(key);
-    }
-
-    const dirsToExpand = new Set<string>();
-    for (const req of pendingAccessRequests) {
-      const normReq = normalizePath(req.path);
-      const key = `${req.sessionId}:${normReq}`;
-      if (autoExpandedPendingRef.current.has(key)) continue;
-
-      for (const root of pinnedRoots) {
-        const normRoot = normalizePath(root);
-        if (normReq === normRoot || normReq.startsWith(`${normRoot}/`)) {
-          autoExpandedPendingRef.current.add(key);
-          if (normReq !== normRoot) {
-            let cur = dirname(normReq);
-            while (cur && cur.length >= normRoot.length) {
-              dirsToExpand.add(cur);
-              if (normalizePath(cur) === normRoot) break;
-              const parent = dirname(cur);
-              if (parent === cur) break;
-              cur = parent;
-            }
-          }
-          break;
-        }
-      }
-    }
-
-    if (dirsToExpand.size > 0) {
-      setExpanded((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const dir of dirsToExpand) {
-          if (!next[dir]) {
-            next[dir] = true;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-      for (const dir of dirsToExpand) {
-        void loadDir(dir);
-      }
-    }
-  }, [pendingAccessRequests, pinnedRoots, loadDir]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -455,8 +384,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isLockedPath = (targetPath: string): boolean => getPermittedRole(targetPath) !== null;
 
-  const getAccentStyle = (baseStyle: React.CSSProperties, accentOverride?: string): React.CSSProperties => {
-    const accent = accentOverride ?? activeTerminalScope?.accent;
+  const getAccentStyle = (baseStyle: React.CSSProperties): React.CSSProperties => {
+    const accent = activeTerminalScope?.accent;
     if (!accent) return baseStyle;
     return {
       ...baseStyle,
@@ -464,44 +393,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   };
 
-  const renderPendingBadge = (reqs: PendingAccessRequest[]) => {
-    const primary = reqs[0];
-    const extraCount = reqs.length - 1;
-    const tooltip = reqs
-      .map((r) => `${r.label} (${r.cliKind}) is asking for access`)
-      .join('\n');
-    return (
-      <span
-        className="tree-pending-group"
-        style={{ ['--cli-accent' as string]: primary.accent }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          className="tree-pending-badge"
-          title={`${tooltip}\nClick to focus pane`}
-          onClick={() => onFocusPane(primary.sessionId)}
-        >
-          <CliIcon kind={primary.cliKind} size={11} />
-          <span className="tree-pending-label">
-            {primary.label}
-            {extraCount > 0 ? ` +${extraCount}` : ''}
-          </span>
-        </button>
-        <button
-          className="tree-pending-approve"
-          title={`Allow ${primary.label} access to "${basename(primary.path)}"`}
-          onClick={() => onApproveAccess(primary.sessionId, primary.path)}
-        >
-          <Check size={11} strokeWidth={2.8} />
-        </button>
-      </span>
-    );
-  };
-
   const renderContextToggle = (targetPath: string, isDirectory: boolean) => {
     if (!activeTerminalScope) return null;
     const permitted = isLockedPath(targetPath);
-    const canRemove = activeTerminalScope.permittedPaths.length > 1;
+    const canRemove = !activeTerminalScope.removeBlocker;
     const name = basename(targetPath);
     if (permitted) {
       return (
@@ -512,7 +407,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title={
             canRemove
               ? `Remove "${name}" from ${activeTerminalScope.label} context`
-              : 'At least 1 folder or file must stay active'
+              : activeTerminalScope.removeBlocker ?? undefined
           }
           onClick={(e) => {
             e.stopPropagation();
@@ -625,10 +520,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
     const role = getPermittedRole(parentPath);
     if (role) {
+      // Center the 6px bar under the parent folder's 14px icon:
+      // parent paddingLeft = 8 + (depth - 1) * 14, icon center = 15 + (depth - 1) * 14
+      const barLeft = 12 + (depth - 1) * 14;
       return (
         <div
           className={`cli-scope-group${role === 'added' ? ' cli-added' : ''}`}
-          style={getAccentStyle({})}
+          style={getAccentStyle({ ['--scope-bar-left' as string]: `${barLeft}px` })}
         >
           {content}
         </div>
@@ -646,21 +544,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const dirStatus = dirGitMap.get(entry.path);
         const role = getPermittedRole(entry.path);
         const locked = role !== null;
-        const pendingReqs = pendingByPath.get(normalizePath(entry.path));
-        const isPending = Boolean(pendingReqs && pendingReqs.length > 0);
         const cliCount = cliCountByDir[trimTrailingSep(entry.path) || entry.path] || 0;
         const row = (
           <div
-            className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${isPending ? ' cli-pending' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+            className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
             style={
-              isPending
-                ? getAccentStyle(
-                    { paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` },
-                    pendingReqs![0].accent
-                  )
-                : locked
-                  ? getAccentStyle({ paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` })
-                  : { paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` }
+              locked
+                ? getAccentStyle({ paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` })
+                : { paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` }
             }
             onClick={() => toggleExpand(entry.path)}
             onContextMenu={(e) => {
@@ -714,7 +605,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {entry.name}
               </span>
             )}
-            {pendingReqs && renderPendingBadge(pendingReqs)}
             {cliCount > 0 && (
               <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
                 {cliCount}
@@ -920,21 +810,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const rootStatus = dirGitMap.get(rootPath);
             const role = getPermittedRole(rootPath);
             const locked = role !== null;
-            const pendingReqs = pendingByPath.get(normalizePath(rootPath));
-            const isPending = Boolean(pendingReqs && pendingReqs.length > 0);
             const cliCount = cliCountByDir[trimTrailingSep(rootPath) || rootPath] || 0;
             const rootRow = (
               <div
-                className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${isPending ? ' cli-pending' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+                className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
                 style={
-                  isPending
-                    ? getAccentStyle(
-                        { paddingLeft: 8, ['--row-pad-left' as string]: '8px' },
-                        pendingReqs![0].accent
-                      )
-                    : locked
-                      ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
-                      : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
+                  locked
+                    ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
+                    : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
                 }
                 onClick={() => toggleExpand(rootPath)}
                 onContextMenu={(e) => {
@@ -961,7 +844,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="tree-name" title={rootPath}>
                   {basename(rootPath)}
                 </span>
-                {pendingReqs && renderPendingBadge(pendingReqs)}
                 {cliCount > 0 && (
                   <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
                     {cliCount}
@@ -1020,12 +902,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {isLockedPath(contextMenu.path) ? (
                 <button
                   className="context-menu-item"
-                  disabled={activeTerminalScope.permittedPaths.length <= 1}
-                  title={
-                    activeTerminalScope.permittedPaths.length <= 1
-                      ? 'At least 1 folder or file must stay active'
-                      : undefined
-                  }
+                  disabled={Boolean(activeTerminalScope.removeBlocker)}
+                  title={activeTerminalScope.removeBlocker ?? undefined}
                   onClick={() => {
                     onRemoveContextPath(activeTerminalScope.sessionId, contextMenu.path);
                     setContextMenu(null);

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
+import type { ChatCli, ChatState } from './agentChats';
 
 export interface DirEntry {
   name: string;
@@ -93,12 +94,12 @@ const api = {
     id: string;
     cwd: string;
     command?: string;
+    chat?: { cli: ChatCli; resumeCommand: string };
     run?: number;
     cols?: number;
     rows?: number;
   }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('pty:create', opts),
   writePty: (id: string, data: string): void => ipcRenderer.send('pty:write', { id, data }),
-  approvePtyAccess: (id: string): Promise<boolean> => ipcRenderer.invoke('pty:approveAccess', id),
   resizePty: (id: string, cols: number, rows: number): void =>
     ipcRenderer.send('pty:resize', { id, cols, rows }),
   killPty: (id: string): Promise<void> => ipcRenderer.invoke('pty:kill', id),
@@ -122,6 +123,14 @@ const api = {
     };
     ipcRenderer.on('pty:exit', listener);
     return () => ipcRenderer.removeListener('pty:exit', listener);
+  },
+
+  onPtyChatState: (callback: (payload: { id: string } & ChatState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { id: string } & ChatState) => {
+      callback(payload);
+    };
+    ipcRenderer.on('pty:chatState', listener);
+    return () => ipcRenderer.removeListener('pty:chatState', listener);
   },
 
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void): (() => void) => {

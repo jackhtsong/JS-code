@@ -3,10 +3,8 @@ import {
   ActiveTerminalScope,
   CLI_PRESETS,
   CliKind,
-  PendingAccessRequest,
   TerminalSession,
   WorkspacePane,
-  displayCliKind,
 } from './types';
 import { registerModules, useModuleApi } from './core';
 import {
@@ -22,6 +20,7 @@ import {
   NewFolderModal,
   createTerminalModule,
   type LaunchTerminalPayload,
+  removeContextBlocker,
 } from './modules/terminal';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
@@ -281,6 +280,7 @@ export const App: React.FC = () => {
         cwd: focused.cwd,
         accent: CLI_PRESETS[focused.cliKind].accent,
         permittedPaths: focused.permittedPaths,
+        removeBlocker: removeContextBlocker(focused),
       };
     }
     const visibleTerms = ws.activeTabPanes.filter(
@@ -295,6 +295,7 @@ export const App: React.FC = () => {
         cwd: term.cwd,
         accent: CLI_PRESETS[term.cliKind].accent,
         permittedPaths: term.permittedPaths,
+        removeBlocker: removeContextBlocker(term),
       };
     }
     return null;
@@ -317,23 +318,6 @@ export const App: React.FC = () => {
     return counts;
   }, [ws.panes]);
 
-  const pendingAccessRequests: PendingAccessRequest[] = useMemo(() => {
-    const list: PendingAccessRequest[] = [];
-    for (const p of ws.panes) {
-      if (p.kind === 'terminal' && p.status === 'running' && p.pendingAccessPath) {
-        const displayKind = displayCliKind(p);
-        list.push({
-          sessionId: p.id,
-          cliKind: displayKind,
-          label: p.label,
-          accent: CLI_PRESETS[displayKind].accent,
-          path: normalizePath(p.pendingAccessPath),
-        });
-      }
-    }
-    return list;
-  }, [ws.panes]);
-
   return (
     <div className="app-shell">
       <Sidebar
@@ -341,9 +325,7 @@ export const App: React.FC = () => {
         pinnedRoots={pinnedRoots}
         showHiddenFiles={showHiddenFiles}
         activeTerminalScope={activeTerminalScope}
-        pendingAccessRequests={pendingAccessRequests}
         cliCountByDir={cliCountByDir}
-        onFocusPane={ws.focusExistingPane}
         onWidthChange={setSidebarWidth}
         onWidthCommit={handleSidebarWidthCommit}
         onPinRoot={handlePinRoot}

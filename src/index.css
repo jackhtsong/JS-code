@@ -152,7 +152,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  padding: 12px 0 12px 10px;
+  padding: 12px 0 12px 12px;
 }
 
 /* Center the 6px thumb inside a 14px gutter (4px gap on both sides) between the file rows and workspace */
@@ -176,7 +176,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 24px 16px;
+  padding: 24px 8px;
   gap: 12px;
 }
 
@@ -194,7 +194,7 @@ body {
   justify-content: center;
   gap: 6px;
   height: 28px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 12px;
   border: none;
   background: #f4f4f5;
@@ -217,9 +217,9 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 12px;
   border: none;
   background: rgba(255, 255, 255, 0.07);
@@ -265,7 +265,7 @@ body {
 
 /* Tree Rows */
 .root-section {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .tree-row {
@@ -313,7 +313,7 @@ body {
   z-index: 10;
   gap: 6px;
   padding-left: 12px !important;
-  padding-right: 7px;
+  padding-right: 8px;
 }
 
 .sidebar-tree:not(.scroll-hover-active) .tree-row:not(.inline-create-row):not(:has(.tree-inline-input)):has(.tree-leading-slot):hover,
@@ -392,7 +392,7 @@ body {
   height: 30px;
   font-weight: 600;
   color: var(--text-muted);
-  margin-bottom: 1px;
+  margin-bottom: 2px;
 }
 
 .sidebar-tree:not(.scroll-hover-active) .tree-row.root-row:hover,
@@ -438,111 +438,32 @@ body {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, #303034);
 }
 
-@keyframes cli-pending-pulse {
-  0%,
-  100% {
-    background: color-mix(in srgb, var(--cli-accent, #ffffff) 16%, transparent);
-    border-color: color-mix(in srgb, var(--cli-accent, #ffffff) 65%, transparent);
-  }
-  50% {
-    background: color-mix(in srgb, var(--cli-accent, #ffffff) 32%, transparent);
-    border-color: var(--cli-accent, #ffffff);
-  }
+/* Open agent folder container: vertical accent bar under the folder icon extending to the lowest child */
+.cli-scope-group {
+  position: relative;
+  margin-top: 0;
+  padding: 2px 0;
 }
 
-.tree-row.cli-pending {
-  border-radius: 999px;
-  border: 1px dashed color-mix(in srgb, var(--cli-accent, #ffffff) 75%, transparent);
-  color: var(--text-primary);
-  animation: cli-pending-pulse 1.8s ease-in-out infinite;
-}
-
-.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:hover,
-.tree-row.cli-pending.hovered {
-  border-color: transparent;
-  animation: none;
-  background: transparent;
-}
-
-.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
-.tree-row.cli-pending:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
-  border-radius: 999px;
-  border: 1px dashed var(--cli-accent, #ffffff);
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 34%, #2c2c30);
-}
-
-.tree-pending-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-  margin-left: 2px;
-}
-
-.tree-pending-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  max-width: 96px;
-  padding: 0 6px;
-  border: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 24%, rgba(0, 0, 0, 0.35));
-  color: var(--cli-accent, #ffffff);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.tree-pending-badge:hover {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, rgba(0, 0, 0, 0.35));
-}
-
-.tree-pending-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tree-pending-approve {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 28%, rgba(0, 0, 0, 0.35));
-  color: var(--text-primary);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.tree-pending-approve:hover {
-  background: var(--cli-accent, #ffffff);
-  color: #0b0b0e;
-}
-
-.sidebar-tree:not(.scroll-hover-active) .tree-row.cli-pending:hover .folder-launchers,
-.tree-row.cli-pending.hovered .folder-launchers {
+.cli-scope-group:empty {
   display: none;
 }
 
-/* Open agent folder container: pill-shaped top matches the header pill, rounded bottom */
-.cli-scope-block {
-  border-radius: 15px 15px 12px 12px;
+.cli-scope-group::before {
+  content: '';
+  position: absolute;
+  left: var(--scope-bar-left, 12px);
+  top: 2px;
+  bottom: 6px;
+  width: 6px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 13%, transparent);
+  pointer-events: none;
+  z-index: 0;
 }
 
-.cli-scope-block.cli-added {
+.cli-scope-group.cli-added::before {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 7%, transparent);
-}
-
-.cli-scope-group {
-  margin-top: 0;
-  padding: 4px 0;
 }
 
 .tree-chevron {
@@ -623,7 +544,7 @@ body {
 .folder-launchers {
   display: none;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   flex-shrink: 0;
   padding-left: 4px;
 }
@@ -639,7 +560,7 @@ body {
   width: 1px;
   height: 13px;
   background: rgba(255, 255, 255, 0.16);
-  margin: 0 3px;
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
@@ -828,7 +749,7 @@ body {
   align-items: center;
   gap: 6px;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 12px;
   color: var(--text-muted);
   font-size: 13px;
@@ -923,7 +844,7 @@ body {
 
 .new-tab-wrapper:hover {
   background: rgba(255, 255, 255, 0.06);
-  padding-right: 3px;
+  padding-right: 4px;
 }
 
 .new-tab-launchers {
@@ -975,7 +896,7 @@ body {
   background: rgba(255, 255, 255, 0.08);
   border: none;
   border-radius: 12px;
-  padding: 1px 6px;
+  padding: 2px 6px;
 }
 
 /* Terminal Grid — rounded panes over translucent vibrancy canvas */
@@ -1002,7 +923,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 16px;
   padding: 24px;
   background: #0d0d0e;
   border-radius: 12px;
@@ -1140,7 +1061,7 @@ body {
 
 .pane-header {
   height: 34px;
-  padding: 0 8px 0 11px;
+  padding: 0 8px 0 12px;
   background: #141416;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
@@ -1158,7 +1079,7 @@ body {
 .pane-header-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -1195,7 +1116,7 @@ body {
   text-overflow: ellipsis;
   max-width: 220px;
   cursor: text;
-  padding: 1px 4px;
+  padding: 2px 4px;
   margin-left: -4px;
   border-radius: 3px;
 }
@@ -1212,7 +1133,7 @@ body {
   background: var(--bg-active);
   border: none;
   border-radius: 12px;
-  padding: 1px 8px;
+  padding: 2px 8px;
   outline: none;
   width: 170px;
 }
@@ -1249,7 +1170,7 @@ body {
 .pane-actions {
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   flex-shrink: 0;
   opacity: 0.65;
 }
@@ -1313,8 +1234,8 @@ body {
 .diff-file-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
+  gap: 8px;
+  padding: 6px 8px;
   border-radius: 3px;
   cursor: pointer;
 }
@@ -1337,7 +1258,7 @@ body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .diff-file-name {
@@ -1414,7 +1335,7 @@ body {
   font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   border: none;
@@ -1427,7 +1348,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 11px;
+  padding: 6px 12px;
   background: rgba(20, 20, 24, 0.92);
   border-bottom: 1px solid var(--border-subtle);
   font-size: 12px;
@@ -1445,7 +1366,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 11px;
+  padding: 4px 12px;
   background: rgba(20, 20, 24, 0.92);
   border-bottom: 1px solid var(--border-subtle);
   font-size: 11.5px;
@@ -1468,8 +1389,8 @@ body {
 .overlord-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 21px;
+  gap: 6px;
+  height: 22px;
   padding: 0 8px;
   border-radius: 11px;
   background: var(--bg-hover);
@@ -1496,7 +1417,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 11px;
+  padding: 6px 12px;
   background: rgba(30, 14, 16, 0.85);
   border-top: 1px solid rgba(248, 113, 113, 0.28);
   font-size: 12.5px;
@@ -1533,8 +1454,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 25px;
-  padding: 0 5px 0 8px;
+  height: 26px;
+  padding: 0 6px 0 10px;
   border-radius: 12px;
   background: var(--bg-hover);
   border: none;
@@ -1582,7 +1503,7 @@ body {
 }
 
 .gh-header {
-  padding: 0 12px 10px;
+  padding: 0 12px 12px;
   border-bottom: none;
   display: flex;
   flex-direction: column;
@@ -1689,7 +1610,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   height: 26px;
   padding: 0 10px;
   border: none;
@@ -1747,7 +1668,7 @@ body {
 }
 
 .gh-status-msg {
-  padding: 24px 14px;
+  padding: 24px 16px;
   text-align: center;
   color: var(--text-muted);
   font-size: 12.5px;
@@ -1758,9 +1679,9 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   margin: 0 2px 0 6px;
-  padding: 10px 8px 10px 10px;
+  padding: 10px 10px;
   border-radius: 12px;
   background: transparent;
   cursor: pointer;
@@ -1819,7 +1740,7 @@ body {
   font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 12px;
   border: none;
   background: rgba(255, 255, 255, 0.08);
@@ -1890,8 +1811,8 @@ body {
 .skill-create-form {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding-top: 6px;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -1905,8 +1826,8 @@ body {
 .skill-targets-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 3px;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .skill-target-btn {
@@ -1914,7 +1835,7 @@ body {
   align-items: center;
   gap: 4px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 12px;
   border: none;
   background: var(--bg-hover);
@@ -1999,8 +1920,8 @@ body {
 .plugin-skill-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 7px 0 7px 17px;
+  gap: 4px;
+  padding: 8px 0 8px 16px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -2087,7 +2008,7 @@ body {
 
 /* Stacked Passive CLI Usage Section at bottom of left sidebar */
 .usage-bar {
-  padding: 18px 20px 20px;
+  padding: 16px 20px 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2145,7 +2066,7 @@ body {
 .usage-ring-group {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .usage-ring-label {
@@ -2238,10 +2159,10 @@ body {
   -webkit-backdrop-filter: blur(28px) saturate(45%);
   border: none;
   border-radius: 12px;
-  padding: 18px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .modal-title {
@@ -2255,7 +2176,7 @@ body {
 .modal-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .modal-field label {
@@ -2297,8 +2218,8 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 9px 6px;
+  gap: 6px;
+  padding: 10px 6px;
   border-radius: 12px;
   border: none;
   background: rgba(255, 255, 255, 0.04);
@@ -2329,7 +2250,7 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 @keyframes spin {
@@ -2537,15 +2458,6 @@ body {
     .kbd-hint
   ) {
   box-shadow: var(--glass-highlight);
-}
-
-/* Open agent folder container on acrylic glass */
-:root.backdrop-acrylic .cli-scope-block {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 1px 0 0 rgba(255, 255, 255, 0.04),
-    inset -1px 0 0 rgba(255, 255, 255, 0.04),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
 }
 
 /* Overlays: dark glass that refracts the app behind it. The first backdrop-filter

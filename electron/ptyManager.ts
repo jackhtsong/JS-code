@@ -22,6 +22,7 @@ export class PtyManager {
   private outputs = new Map<string, string>();
   private exitCodes = new Map<string, number>();
   private closed = new Set<string>();
+  private exits = new Map<string, Promise<void>>();
   private endListeners: ((id: string) => void)[] = [];
   extraEnv: Promise<Record<string, string>> = Promise.resolve({});
   private onDataCallback: (id: string, data: string) => void;
@@ -92,6 +93,10 @@ export class PtyManager {
       this.onDataCallback(options.id, data);
     });
 
+    this.exits.set(
+      options.id,
+      new Promise((resolve) => ptyProcess.onExit(() => resolve()))
+    );
     ptyProcess.onExit(({ exitCode, signal }) => {
       // Only report exits of the live pty for this id. A pty replaced by Restart or
       // removed via kill() is no longer in the map, so its exit is suppressed.
@@ -144,6 +149,19 @@ export class PtyManager {
         // Already exited
       }
     }
+  }
+
+  /** Wait for this id's last process to be gone. False if it is still there after `ms`. */
+  async waitForExit(id: string, ms: number): Promise<boolean> {
+    const exit = this.exits.get(id);
+    if (!exit) return true;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    const exited = await Promise.race([exit.then(() => true), timeout]);
+    clearTimeout(timer);
+    return exited;
   }
 
   private emitEnd(id: string): void {

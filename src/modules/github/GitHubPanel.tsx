@@ -294,7 +294,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   title={`Open PR #${pr.number} on GitHub`}
                 >
                   <div className="gh-item-top">
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                       {pr.isDraft ? (
                         <GitPullRequestDraft
                           size={14}
@@ -338,7 +338,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   title={`Open Issue #${issue.number} on GitHub`}
                 >
                   <div className="gh-item-top">
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                       <CircleDot
                         size={14}
                         style={{ color: '#4ade80', flexShrink: 0, marginTop: 2 }}
@@ -390,7 +390,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                     title={`Open workflow run on GitHub`}
                   >
                     <div className="gh-item-top">
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                         {meta.icon}
                         <span className="gh-item-title">{run.displayTitle || run.name}</span>
                       </div>

@@ -460,6 +460,17 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         id: session.id,
         cwd: session.cwd,
         command: buildLaunchCommand(session),
+        // Without the first prompt a spawned agent was launched with: resuming must not send it again.
+        chat:
+          session.cliKind === 'claude' || session.cliKind === 'agy'
+            ? {
+                cli: session.cliKind,
+                resumeCommand: buildLaunchCommand({
+                  ...session,
+                  command: CLI_PRESETS[session.cliKind].command,
+                }),
+              }
+            : undefined,
         run: session.restartCount,
         cols,
         rows,
@@ -647,7 +658,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                   color: '#4ade80',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 3,
+                  gap: 4,
                 }}
               >
                 <Check size={11} /> copied

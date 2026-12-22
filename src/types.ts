@@ -30,16 +30,8 @@ export interface PermittedContextItem {
 
 export interface PtyAccessEvent {
   id: string;
-  status: 'pending' | 'granted' | 'cleared';
+  status: 'granted' | 'declined';
   path?: string;
-}
-
-export interface PendingAccessRequest {
-  sessionId: string;
-  cliKind: CliKind;
-  label: string;
-  accent: string;
-  path: string;
 }
 
 export interface ActiveTerminalScope {
@@ -49,6 +41,8 @@ export interface ActiveTerminalScope {
   cwd: string;
   accent: string;
   permittedPaths: PermittedContextItem[];
+  /** Why items can't be removed right now, or null if they can. */
+  removeBlocker: string | null;
 }
 
 export type TerminalLineage =
@@ -76,8 +70,11 @@ export interface TerminalSession {
   cliKind: CliKind;
   command: string;
   permittedPaths: PermittedContextItem[];
-  pendingAccessPath?: string;
+  /** Added in the sidebar, but not yet accessible: waiting for the CLI's answer, or for a restart (codex). */
+  requestedContext?: PermittedContextItem[];
   contextNeedsRestart?: boolean;
+  /** claude and agy only: unset until the CLI first reports. */
+  chatState?: { idle: boolean; resumable: boolean };
   status: 'running' | 'exited';
   exitCode?: number;
   minimized: boolean;
@@ -328,17 +325,22 @@ export interface JsCodeApi {
     id: string;
     cwd: string;
     command?: string;
+    /** claude and agy: how to start the CLI when this terminal has a chat to reopen. */
+    chat?: { cli: 'claude' | 'agy'; resumeCommand: string };
     run?: number;
     cols?: number;
     rows?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   writePty: (id: string, data: string) => void;
-  approvePtyAccess: (id: string) => Promise<boolean>;
   resizePty: (id: string, cols: number, rows: number) => void;
   killPty: (id: string) => Promise<void>;
   onPtyData: (callback: (payload: { id: string; data: string }) => void) => () => void;
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
+  ) => () => void;
+  /** claude and agy terminals only: whether the CLI is idle, and whether a restart keeps its chat. */
+  onPtyChatState: (
+    callback: (payload: { id: string; idle: boolean; resumable: boolean }) => void
   ) => () => void;
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;

@@ -1,0 +1,228 @@
+import * as fs from 'fs';
+import { cleanTranscript } from './claudeTranscript';
+
+export type ChatCli = 'claude' | 'agy';
+
+export interface ChatState {
+  /** Not working, asking, or running background tasks. */
+  idle: boolean;
+  /** Whether a restart can reopen this conversation. */
+  resumable: boolean;
+}
+
+interface AgentChat {
+  cli: ChatCli;
+  cwd: string;
+  /** Whether the CLI has reported anything yet. */
+  reported: boolean;
+  /** The current conversation, as reported by the CLI (also after /clear and /resume). */
+  sessionId: string | null;
+  transcriptPath: string | null;
+  /** claude: from the terminal title, '✳' while idle or asking and a spinner while working. */
+  idle: boolean;
+  /** Permission prompts waiting for an answer. */
+  asks: number;
+  /** One of them is a question or plan, where Enter may only move to the next step. */
+  multiStep: boolean;
+  backgroundTasks: boolean;
+  changedAt: number;
+  titleTail: string;
+  settleTimer: NodeJS.Timeout | null;
+  sent: string;
+}
+
+/** Idle must last this long, since a permission hook can arrive just after the title turns idle. */
+const SETTLE_MS = 1500;
+const TITLE_RE = /\x1b\]0;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+const SESSION_ID_RE = /^[0-9a-f-]{36}$/i;
+// Replies xterm sends by itself (focus, cursor position, colors, device attributes).
+const TERMINAL_REPLY_RE = /^\x1b(?:\[[IO]$|\[\??[\d;]*[Rcnu]$|\[\?[\d;]*\$y$|\]|P)/;
+
+const postTo = (route: string) =>
+  'curl -s -m 2 --noproxy "*" -o /dev/null -X POST -H "X-JSCode-Secret: $JSCODE_OVERLORD_SECRET" ' +
+  '-H "X-JSCode-Pty: $JSCODE_PTY_ID" --data-binary @- ' +
+  `"$JSCODE_OVERLORD_URL${route}" || true`;
+
+const CLAUDE_SETTINGS = JSON.stringify({
+  hooks: Object.fromEntries(
+    ['SessionStart', 'Stop', 'PermissionRequest'].map((event) => [
+      event,
+      [{ hooks: [{ type: 'command', command: postTo('/claude/hook'), timeout: 5 }] }],
+    ])
+  ),
+});
+
+// agy runs its window title command on every state change, with the state and chat ID on stdin.
+const AGY_SETTINGS = JSON.stringify({
+  title: { type: 'command', command: postTo('/agy/state') },
+});
+
+/**
+ * Follows the claude and agy terminals JS Code launches, so a restart can resume the same chat, and
+ * reports when each one is idle: folders can only be removed then, because that restarts the CLI.
+ */
+export class AgentChats {
+  private sessions = new Map<string, AgentChat>();
+
+  constructor(private onState: (id: string, state: ChatState) => void) {}
+
+  /**
+   * The command to launch: resumes the terminal's last conversation if there is one for this folder,
+   * without its old /add-dir commands (agy never saves those). `exited` waits for the previous process
+   * and tells whether it is really gone.
+   */
+  async launch(
+    id: string,
+    cli: ChatCli,
+    cwd: string,
+    command: string,
+    resumeCommand: string,
+    exited: () => Promise<boolean>
+  ): Promise<string> {
+    const last = this.sessions.get(id);
+    if (last?.settleTimer) clearTimeout(last.settleTimer);
+    let resumeId = last?.cli === cli && last.cwd === cwd ? last.sessionId : null;
+    if (cli === 'claude' && !(last?.transcriptPath && fs.existsSync(last.transcriptPath))) resumeId = null;
+    if (resumeId) {
+      const gone = await exited();
+      if (cli === 'claude' && gone && !(await cleanTranscript(last!.transcriptPath!))) resumeId = null;
+    }
+    this.sessions.set(id, {
+      cli,
+      cwd,
+      reported: false,
+      sessionId: resumeId,
+      transcriptPath: resumeId ? last!.transcriptPath : null,
+      idle: false,
+      asks: 0,
+      multiStep: false,
+      backgroundTasks: false,
+      changedAt: Date.now(),
+      titleTail: '',
+      settleTimer: null,
+      sent: '',
+    });
+    const flag = cli === 'claude' ? '--resume ' : '--conversation=';
+    const base = resumeId ? `${resumeCommand} ${flag}${resumeId}` : command;
+    const settings = cli === 'claude' ? CLAUDE_SETTINGS : AGY_SETTINGS;
+    return `${base} --settings '${settings.replace(/'/g, `'\\''`)}'`;
+  }
+
+  forget(id: string): void {
+    this.onEnd(id);
+    this.sessions.delete(id);
+  }
+
+  /** The process ended. The conversation is kept so a restart can resume it. */
+  onEnd(id: string): void {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.idle = false;
+    this.check(id, s);
+  }
+
+  /** agy's state, from its title command. */
+  onAgyState(id: string, payload: Record<string, unknown>): void {
+    const s = this.sessions.get(id);
+    if (s?.cli !== 'agy') return;
+    s.reported = true;
+    const state = payload.agent_state;
+    // While signing in, agy hasn't loaded the chat yet and reports no ID.
+    if (state !== 'authenticating') {
+      const chatId = payload.conversation_id;
+      s.sessionId = typeof chatId === 'string' && SESSION_ID_RE.test(chatId) ? chatId : null;
+    }
+    const idle = state === 'idle' && !payload.tool_confirmation_pending && !payload.task_count;
+    if (idle !== s.idle) {
+      s.idle = idle;
+      s.changedAt = Date.now();
+    }
+    this.check(id, s);
+  }
+
+  /** A Claude hook event. */
+  onHook(id: string, payload: Record<string, unknown>): void {
+    const s = this.sessions.get(id);
+    if (s?.cli !== 'claude') return;
+    s.reported = true;
+    s.changedAt = Date.now();
+    switch (payload.hook_event_name) {
+      case 'SessionStart':
+        if (typeof payload.session_id === 'string' && SESSION_ID_RE.test(payload.session_id)) {
+          s.sessionId = payload.session_id;
+          s.transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : null;
+        }
+        this.clearAsks(s);
+        s.backgroundTasks = false;
+        break;
+      case 'PermissionRequest':
+        s.asks += 1;
+        if (payload.tool_name === 'AskUserQuestion' || payload.tool_name === 'ExitPlanMode') s.multiStep = true;
+        break;
+      case 'Stop':
+        this.clearAsks(s);
+        s.backgroundTasks = Array.isArray(payload.background_tasks) && payload.background_tasks.length > 0;
+        break;
+    }
+    this.check(id, s);
+  }
+
+  onData(id: string, data: string): void {
+    const s = this.sessions.get(id);
+    if (s?.cli !== 'claude') return;
+    const text = s.titleTail + data;
+    let title: string | null = null;
+    let end = 0;
+    for (const m of text.matchAll(TITLE_RE)) {
+      title = m[1];
+      end = m.index + m[0].length;
+    }
+    // Keep a title that is split between two chunks.
+    const open = text.lastIndexOf('\x1b]0;');
+    s.titleTail = open >= end && open !== -1 ? text.slice(open, open + 400) : text.slice(end).slice(-3);
+    if (title === null) return;
+
+    const idle = title.startsWith('✳');
+    if (idle === s.idle) return;
+    // Back to work after a question means it was answered.
+    if (!idle && s.multiStep) this.clearAsks(s);
+    s.idle = idle;
+    s.changedAt = Date.now();
+    this.check(id, s);
+  }
+
+  onInput(id: string, data: string): void {
+    const s = this.sessions.get(id);
+    if (!s || TERMINAL_REPLY_RE.test(data)) return;
+    // This may have sent a message or approved a command: wait for the CLI to report it.
+    if (s.asks > 0 || /[\r\n]/.test(data)) s.changedAt = Date.now();
+    if (s.asks > 0) {
+      if (data === '\x1b' || data === '\x03') this.clearAsks(s);
+      else if (!s.multiStep && /^[\r\n1-9]$/.test(data)) s.asks -= 1;
+    }
+    this.check(id, s);
+  }
+
+  private clearAsks(s: AgentChat): void {
+    s.asks = 0;
+    s.multiStep = false;
+  }
+
+  /** Report the state if it changed, and look again once an idle CLI has settled. */
+  private check(id: string, s: AgentChat): void {
+    if (s.settleTimer) clearTimeout(s.settleTimer);
+    s.settleTimer = null;
+    const quiet = s.idle && s.asks === 0 && !s.backgroundTasks;
+    const remaining = SETTLE_MS - (Date.now() - s.changedAt);
+    if (quiet && remaining > 0) {
+      s.settleTimer = setTimeout(() => this.check(id, s), remaining);
+    }
+    // agy has no chat ID before the first message, so then a restart loses nothing.
+    const resumable = s.sessionId !== null || (s.cli === 'agy' && s.reported);
+    const state: ChatState = { idle: quiet && remaining <= 0, resumable };
+    const key = JSON.stringify(state);
+    if (!s.reported || key === s.sent || this.sessions.get(id) !== s) return;
+    s.sent = key;
+    this.onState(id, state);
+  }
+}

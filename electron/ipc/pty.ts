@@ -1,12 +1,26 @@
 import { BrowserWindow, ipcMain } from 'electron';
 import { PtyManager } from '../ptyManager';
 import { AccessDetector } from '../accessDetector';
+import { AgentChats, type ChatCli } from '../agentChats';
 
 export interface PtyIpcContext {
   getMainWindow: () => BrowserWindow | null;
 }
 
-export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; dispose: () => void } {
+export interface PtyIpcHandle {
+  ptyManager: PtyManager;
+  agentChats: AgentChats;
+  dispose: () => void;
+}
+
+export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
+  const agentChats = new AgentChats((id, state) => {
+    const win = ctx.getMainWindow();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('pty:chatState', { id, ...state });
+    }
+  });
+
   const accessDetector = new AccessDetector((event) => {
     const win = ctx.getMainWindow();
     if (win && !win.isDestroyed()) {
@@ -17,6 +31,7 @@ export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; di
   const ptyManager = new PtyManager(
     (id, data) => {
       accessDetector.onData(id, data);
+      agentChats.onData(id, data);
       const win = ctx.getMainWindow();
       if (win && !win.isDestroyed()) {
         win.webContents.send('pty:data', { id, data });
@@ -32,17 +47,46 @@ export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; di
 
   ptyManager.onEnd((id) => {
     accessDetector.onEnd(id);
+    agentChats.onEnd(id);
   });
+
+  // The latest create per id: one that is still waiting must not start after a kill or a newer create.
+  const creating = new Map<string, symbol>();
 
   ipcMain.handle(
     'pty:create',
     async (
       _event,
-      opts: { id: string; cwd: string; command?: string; run?: number; cols?: number; rows?: number }
+      opts: {
+        id: string;
+        cwd: string;
+        command?: string;
+        chat?: { cli: ChatCli; resumeCommand: string };
+        run?: number;
+        cols?: number;
+        rows?: number;
+      }
     ) => {
+      const token = Symbol(opts.id);
+      creating.set(opts.id, token);
       try {
+        // End the previous run first: its end would otherwise wipe the state set up below.
+        ptyManager.kill(opts.id);
         accessDetector.onCreate(opts.id, opts.cwd);
-        await ptyManager.create(opts);
+        // The hooks and quoting need a POSIX shell.
+        const command =
+          opts.command && opts.chat && process.platform !== 'win32'
+            ? await agentChats.launch(
+                opts.id,
+                opts.chat.cli,
+                opts.cwd,
+                opts.command,
+                opts.chat.resumeCommand,
+                () => ptyManager.waitForExit(opts.id, 3000)
+              )
+            : opts.command;
+        if (creating.get(opts.id) !== token) return { ok: true };
+        await ptyManager.create({ ...opts, command });
         return { ok: true };
       } catch (err) {
         accessDetector.onEnd(opts.id);
@@ -53,27 +97,9 @@ export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; di
   );
 
   ipcMain.on('pty:write', (_event, { id, data }: { id: string; data: string }) => {
+    agentChats.onInput(id, data);
     accessDetector.onInput(id, data);
     ptyManager.write(id, data);
-  });
-
-  // Approve the prompt on screen: move the highlight back to the first option, then press Enter
-  // only if that approves. Returns false if nothing was approved.
-  ipcMain.handle('pty:approveAccess', async (_event, id: string): Promise<boolean> => {
-    const rows = accessDetector.rowsBelowFirst(id);
-    if (rows === null) return false;
-    const press = (key: string) => {
-      accessDetector.onInput(id, key);
-      ptyManager.write(id, key);
-    };
-    for (let i = 0; i < rows; i++) {
-      press('\x1b[A');
-      // Separate keystrokes, with time for the CLI to redraw its highlight.
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    }
-    if (!accessDetector.canApprove(id)) return false;
-    press('\r');
-    return true;
   });
 
   ipcMain.on('pty:resize', (_event, { id, cols, rows }: { id: string; cols: number; rows: number }) => {
@@ -81,8 +107,10 @@ export function registerPtyIpc(ctx: PtyIpcContext): { ptyManager: PtyManager; di
   });
 
   ipcMain.handle('pty:kill', async (_event, id: string) => {
+    creating.delete(id);
     ptyManager.kill(id);
+    agentChats.forget(id);
   });
 
-  return { ptyManager, dispose: () => ptyManager.killAll() };
+  return { ptyManager, agentChats, dispose: () => ptyManager.killAll() };
 }

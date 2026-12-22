@@ -10,6 +10,9 @@ import { AgentTools, type AgentToolsSink } from './tools';
 export interface OverlordSink extends AgentToolsSink {
   started: (paneId: string) => void;
   ended: (paneId: string) => void;
+  /** A hook event from a claude terminal launched by JS Code (see agentChats.ts). */
+  claudeHook: (paneId: string, payload: Record<string, unknown>) => void;
+  agyState: (paneId: string, payload: Record<string, unknown>) => void;
 }
 
 interface OverlordSession {
@@ -86,6 +89,8 @@ export class OverlordService {
       text: {
         '/overlord/start': (req, body) => this.control(req, 'start', body),
         '/overlord/stop': (req, body) => this.control(req, 'stop', body),
+        '/claude/hook': (req, body) => this.agentReport(req, body, this.sink.claudeHook),
+        '/agy/state': (req, body) => this.agentReport(req, body, this.sink.agyState),
       },
     });
     ptys.onEnd((id) => this.end(id));
@@ -155,6 +160,24 @@ export class OverlordService {
     const config = JSON.stringify({ mcpServers: { jscode: { type: 'http', url: mcpUrl } } });
     this.sink.started(paneId);
     return [200, `${config}\n${instructions(root).replace(/[\r\n]/g, ' ')}\n`];
+  }
+
+  private async agentReport(
+    req: http.IncomingMessage,
+    body: string,
+    report: (paneId: string, payload: Record<string, unknown>) => void
+  ): Promise<[number, string]> {
+    if (req.headers['x-jscode-secret'] !== this.secret) return [403, 'forbidden'];
+    let payload: unknown;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      return [400, 'invalid JSON'];
+    }
+    if (payload && typeof payload === 'object') {
+      report(String(req.headers['x-jscode-pty'] ?? ''), payload as Record<string, unknown>);
+    }
+    return [200, ''];
   }
 
   private async control(req: http.IncomingMessage, route: 'start' | 'stop', body: string): Promise<[number, string]> {

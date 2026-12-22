@@ -4,6 +4,7 @@ import type { FeatureModule } from '../../core';
 import {
   CLI_PRESETS,
   displayCliKind,
+  type PermittedContextItem,
   type CliKind,
   type TerminalLineage,
   type TerminalSession,
@@ -44,17 +45,73 @@ export interface RemoveContextPathPayload {
   targetPath: string;
 }
 
-export interface ApproveAccessPayload {
-  sessionId: string;
-  targetPath: string;
-}
-
 export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
 }
 
 function normalizePath(p: string): string {
   return trimTrailingSep(p) || p;
+}
+
+function isInsideDir(target: string, dir: string): boolean {
+  return target === dir || target.startsWith(dir === '/' ? '/' : `${dir}/`);
+}
+
+/** The folder a context item gives access to. */
+function contextDir(item: PermittedContextItem): string {
+  return normalizePath(item.isDirectory ? item.path : dirname(item.path));
+}
+
+function withPermitted(p: TerminalSession, items: PermittedContextItem[]): PermittedContextItem[] {
+  const next = [...p.permittedPaths];
+  for (const item of items) {
+    if (!next.some((x) => x.path === item.path)) next.push(item);
+  }
+  return next;
+}
+
+/** Apply a CLI's confirmation that `grantedPath` is accessible. */
+function grantAccess(p: TerminalSession, grantedPath: string): TerminalSession {
+  const path = normalizePath(grantedPath);
+  const requested = p.requestedContext ?? [];
+  // CLIs may print the resolved path, e.g. /private/tmp/x for /tmp/x.
+  const isGranted = (item: PermittedContextItem) =>
+    contextDir(item) === path || `/private${contextDir(item)}` === path;
+  const granted = requested.filter(isGranted);
+  return {
+    ...p,
+    requestedContext: requested.filter((item) => !isGranted(item)),
+    permittedPaths: withPermitted(p, granted.length > 0 ? granted : [{ path, isDirectory: true }]),
+  };
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+let addDirQueue: Promise<void> = Promise.resolve();
+
+/** Type `/add-dir` into a running claude or agy, one command at a time so quick clicks can't merge. */
+function sendAddDir(write: (data: string) => void, cliKind: CliKind, dir: string): void {
+  // Claude needs quotes around spaces; agy takes the rest of the line and rejects quotes.
+  const quoted = cliKind === 'claude' && /\s/.test(dir);
+  const command = `/add-dir ${quoted ? `"${dir.replace(/"/g, '\\"')}"` : dir}`;
+  addDirQueue = addDirQueue.then(async () => {
+    write(command);
+    // A separate, delayed Enter: Claude treats one burst as a paste and never submits it.
+    await pause(150);
+    write('\r');
+    await pause(150);
+  });
+}
+
+/** Why nothing can be removed from this terminal's context right now, or null if it can. */
+export function removeContextBlocker(p: TerminalSession): string | null {
+  if (p.permittedPaths.length <= 1) return 'At least 1 folder or file must stay active';
+  // Removing restarts the CLI, which would stop its work. An agy that never reports its state gets
+  // the manual restart banner instead.
+  const tracked = p.cliKind === 'claude' || (p.cliKind === 'agy' && p.chatState);
+  if (tracked && p.status === 'running' && !p.chatState?.idle) {
+    return `${p.cliKind === 'claude' ? 'Claude' : 'agy'} is busy. You can remove this when it finishes`;
+  }
+  return null;
 }
 
 function supportsAddDirCli(cliKind: CliKind): boolean {
@@ -65,7 +122,7 @@ export function createTerminalModule(
   ws: WorkspaceController<WorkspacePane>,
   options: TerminalModuleOptions = {}
 ): FeatureModule {
-  const restartTerminal = (id: string) => {
+  const restartTerminal = (id: string, focus = true) => {
     ws.setPanes((prev) =>
       prev.map((p) =>
         p.kind === 'terminal' && p.id === id
@@ -73,20 +130,28 @@ export function createTerminalModule(
               ...p,
               status: 'running',
               exitCode: undefined,
-              pendingAccessPath: undefined,
+              requestedContext: undefined,
+              // Codex gets its added folders as launch flags, so they apply from this start.
+              permittedPaths:
+                p.cliKind === 'codex'
+                  ? withPermitted(p, p.requestedContext ?? [])
+                  : p.permittedPaths,
               contextNeedsRestart: false,
+              chatState: undefined,
               restartCount: p.restartCount + 1,
             }
           : p
       )
     );
-    ws.setFocusedId(id);
+    if (focus) ws.setFocusedId(id);
   };
 
   const dismissContextBanner = (sessionId: string) => {
     ws.setPanes((prev) =>
       prev.map((p) =>
-        p.kind === 'terminal' && p.id === sessionId ? { ...p, contextNeedsRestart: false } : p
+        p.kind === 'terminal' && p.id === sessionId
+          ? { ...p, contextNeedsRestart: false, requestedContext: undefined }
+          : p
       )
     );
   };
@@ -145,19 +210,29 @@ export function createTerminalModule(
         if (target.permittedPaths.some((item) => item.path === normPath)) return;
 
         const targetDir = normalizePath(isDirectory ? normPath : dirname(normPath));
-        const existingDirs = new Set<string>([normalizePath(target.cwd)]);
-        for (const item of target.permittedPaths) {
-          existingDirs.add(normalizePath(item.isDirectory ? item.path : dirname(item.path)));
-        }
-        const isNewDir = !existingDirs.has(targetDir);
+        const accessibleDirs = [normalizePath(target.cwd), ...target.permittedPaths.map(contextDir)];
+        const isNewDir = !accessibleDirs.some((dir) => isInsideDir(targetDir, dir));
 
-        let needsRestart = Boolean(target.contextNeedsRestart);
         if (target.status === 'running' && isNewDir) {
-          if (target.cliKind === 'claude') {
-            const arg = /\s/.test(targetDir) ? `"${targetDir.replace(/"/g, '\\"')}"` : targetDir;
-            api.host.pty.write(target.id, `/add-dir ${arg}\r`);
-          } else if (target.cliKind === 'agy' || target.cliKind === 'codex') {
-            needsRestart = true;
+          if (target.cliKind === 'claude' || target.cliKind === 'agy') {
+            sendAddDir((data) => api.host.pty.write(target.id, data), target.cliKind, targetDir);
+          }
+          // Claude asks first (its answer arrives through onAccess) and codex needs a restart, so
+          // neither is permitted yet. agy adds the folder without asking, so it is marked below.
+          if (target.cliKind === 'claude' || target.cliKind === 'codex') {
+            const needsRestart = target.cliKind === 'codex';
+            ws.setPanes((prev) =>
+              prev.map((p) => {
+                if (p.kind !== 'terminal' || p.id !== sessionId) return p;
+                const requested = (p.requestedContext ?? []).filter((item) => item.path !== normPath);
+                return {
+                  ...p,
+                  requestedContext: [...requested, { path: normPath, isDirectory }],
+                  contextNeedsRestart: p.contextNeedsRestart || needsRestart,
+                };
+              })
+            );
+            return;
           }
         }
 
@@ -168,7 +243,6 @@ export function createTerminalModule(
             return {
               ...p,
               permittedPaths: [...p.permittedPaths, { path: normPath, isDirectory }],
-              contextNeedsRestart: needsRestart,
             };
           })
         );
@@ -180,7 +254,7 @@ export function createTerminalModule(
           (p): p is TerminalSession => p.kind === 'terminal' && p.id === sessionId
         );
         if (!target) return;
-        if (target.permittedPaths.length <= 1) return;
+        if (removeContextBlocker(target)) return;
         if (!target.permittedPaths.some((item) => item.path === normPath)) return;
 
         const remaining = target.permittedPaths.filter((item) => item.path !== normPath);
@@ -192,9 +266,13 @@ export function createTerminalModule(
                 remaining[0].isDirectory ? remaining[0].path : dirname(remaining[0].path)
               )
             : target.cwd;
+        // claude and agy restart right away and keep the chat, unless the main folder changes: chats
+        // belong to the folder they were started in.
+        const autoRestart =
+          target.status === 'running' && Boolean(target.chatState?.resumable) && nextCwd === target.cwd;
         const needsRestart =
           Boolean(target.contextNeedsRestart) ||
-          (target.status === 'running' && supportsAddDirCli(target.cliKind));
+          (!autoRestart && target.status === 'running' && supportsAddDirCli(target.cliKind));
 
         ws.setPanes((prev) =>
           prev.map((p) => {
@@ -212,6 +290,7 @@ export function createTerminalModule(
             };
           })
         );
+        if (autoRestart) restartTerminal(sessionId, false);
       };
 
       const unsubPane = api.panes.register<TerminalSession>({
@@ -308,41 +387,27 @@ export function createTerminalModule(
         }
       );
 
-      const unsubApproveAccess = api.commands.register<ApproveAccessPayload>(
-        'terminal:approveAccess',
-        (payload) => {
-          if (!payload) return;
-          // The main process reports 'granted' through onAccess once the CLI is really told yes.
-          void api.host.pty.approveAccess(payload.sessionId).then((approved) => {
-            // Couldn't approve safely: show the pane so the user can answer there.
-            if (!approved) ws.focusExistingPane(payload.sessionId);
-          });
-        }
-      );
-
       const unsubPtyAccess = api.host.pty.onAccess((event) => {
         ws.setPanes((prev) =>
           prev.map((p) => {
             if (p.kind !== 'terminal' || p.id !== event.id) return p;
-            if (event.status === 'pending' && event.path) {
-              const normPath = normalizePath(event.path);
-              if (p.pendingAccessPath === normPath) return p;
-              return { ...p, pendingAccessPath: normPath };
-            }
             if (event.status === 'granted' && event.path) {
-              const normPath = normalizePath(event.path);
-              const alreadyPermitted = p.permittedPaths.some((item) => item.path === normPath);
-              return {
-                ...p,
-                pendingAccessPath: undefined,
-                permittedPaths: alreadyPermitted
-                  ? p.permittedPaths
-                  : [...p.permittedPaths, { path: normPath, isDirectory: true }],
-              };
+              return grantAccess(p, event.path);
             }
-            if (!p.pendingAccessPath) return p;
-            return { ...p, pendingAccessPath: undefined };
+            if (event.status === 'declined') {
+              // Answers come in the order the folders were sent.
+              return { ...p, requestedContext: p.requestedContext?.slice(1) };
+            }
+            return p;
           })
+        );
+      });
+
+      const unsubChatState = api.host.pty.onChatState(({ id, idle, resumable }) => {
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'terminal' && p.id === id ? { ...p, chatState: { idle, resumable } } : p
+          )
         );
       });
 
@@ -352,7 +417,7 @@ export function createTerminalModule(
           prev.map((p) =>
             // An exit from before a restart must not mark the new process as exited.
             p.kind === 'terminal' && p.id === id && p.restartCount === run
-              ? { ...p, status: 'exited', exitCode, pendingAccessPath: undefined }
+              ? { ...p, status: 'exited', exitCode, chatState: undefined }
               : p
           )
         );
@@ -415,8 +480,8 @@ export function createTerminalModule(
         unsubTrashed();
         unsubRenamed();
         unsubPtyExit();
+        unsubChatState();
         unsubPtyAccess();
-        unsubApproveAccess();
         unsubRemoveCtx();
         unsubAddCtx();
         unsubLaunch();

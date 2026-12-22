@@ -441,7 +441,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             title={`${session.filePath} — click to copy`}
           >
             {copied ? (
-              <span style={{ color: '#4ade80', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+              <span style={{ color: '#4ade80', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Check size={11} /> copied
               </span>
             ) : (
