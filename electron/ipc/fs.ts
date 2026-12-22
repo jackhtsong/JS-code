@@ -18,6 +18,21 @@ function resolveUserDir(dirPath: string): string {
   return path.resolve(expanded);
 }
 
+/** Last queued write per file. Overlapping fs.writeFile calls can interleave and corrupt the file. */
+const pendingWrites = new Map<string, Promise<void>>();
+
+export function writeFileInOrder(filePath: string, content: string): Promise<void> {
+  const key = path.resolve(filePath);
+  const previous = pendingWrites.get(key) ?? Promise.resolve();
+  const write = previous.catch(() => undefined).then(() => fs.writeFile(filePath, content, 'utf-8'));
+  pendingWrites.set(key, write);
+  const forget = () => {
+    if (pendingWrites.get(key) === write) pendingWrites.delete(key);
+  };
+  write.then(forget, forget);
+  return write;
+}
+
 export function registerFsIpc(ctx: FsIpcContext): void {
   ipcMain.handle('fs:getHomeDir', () => os.homedir());
 
@@ -156,7 +171,7 @@ export function registerFsIpc(ctx: FsIpcContext): void {
 
   ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string) => {
     try {
-      await fs.writeFile(filePath, content, 'utf-8');
+      await writeFileInOrder(filePath, content);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Failed to save file' };

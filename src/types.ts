@@ -328,15 +328,17 @@ export interface JsCodeApi {
     id: string;
     cwd: string;
     command?: string;
+    run?: number;
     cols?: number;
     rows?: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   writePty: (id: string, data: string) => void;
+  approvePtyAccess: (id: string) => Promise<boolean>;
   resizePty: (id: string, cols: number, rows: number) => void;
   killPty: (id: string) => Promise<void>;
   onPtyData: (callback: (payload: { id: string; data: string }) => void) => () => void;
   onPtyExit: (
-    callback: (payload: { id: string; exitCode: number; signal?: number }) => void
+    callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
   ) => () => void;
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;

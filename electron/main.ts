@@ -3,11 +3,11 @@ import * as path from 'path';
 import * as fsSync from 'fs';
 import * as os from 'os';
 import { pathToFileURL } from 'url';
-import { registerAllIpc } from './ipc';
+import { registerAllIpc, type IpcHandle } from './ipc';
 import { cleanupTempImages } from './ipc/clipboard';
 
 let mainWindow: BrowserWindow | null = null;
-let disposeIpc: (() => void) | null = null;
+let ipc: IpcHandle | null = null;
 
 // Acrylic (backgroundMaterial) needs Windows 11 22H2, build 22621 or later.
 function windowsSupportsAcrylic(): boolean {
@@ -136,6 +136,9 @@ function createWindow(): void {
     }
   });
 
+  // A reload drops every pane, so end the terminals the previous page owned.
+  mainWindow.webContents.on('did-navigate', () => ipc?.endSessions());
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -166,7 +169,7 @@ app.whenReady().then(() => {
     );
   }
   void cleanupTempImages();
-  disposeIpc = registerAllIpc({
+  ipc = registerAllIpc({
     getMainWindow: () => mainWindow,
   });
   createWindow();
@@ -181,11 +184,12 @@ app.whenReady().then(() => {
 // Kill ptys only once the quit is really happening (after windows closed, i.e. after the
 // renderer's unsaved-changes confirmation); 'before-quit' fires before that prompt.
 app.on('will-quit', () => {
-  disposeIpc?.();
+  ipc?.dispose();
 });
 
+// On macOS the app outlives its window, so the overlord server must stay up for the next one.
 app.on('window-all-closed', () => {
-  disposeIpc?.();
+  ipc?.endSessions();
   if (process.platform !== 'darwin') {
     app.quit();
   }

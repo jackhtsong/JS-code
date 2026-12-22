@@ -27,6 +27,8 @@ export interface AgentToolsSink {
 export interface ToolCaller {
   overlordId: string;
   root: string;
+  /** Set once the overlord ends; calls still in flight must stop. */
+  ended: boolean;
 }
 
 interface ChildAgent {
@@ -35,6 +37,8 @@ interface ChildAgent {
   cli: AgentCli;
   cwd: string;
 }
+
+const OVERLORD_ENDED: ToolResult = { text: 'This overlord session has ended.', isError: true };
 
 const CLIS: AgentCli[] = ['claude', 'codex', 'agy'];
 const PLACEMENTS: AgentPlacement[] = ['overlord_tab', 'new_tab'];
@@ -123,6 +127,8 @@ function optionalString(value: unknown): string | undefined {
 export class AgentTools {
   readonly tools = TOOLS;
   private children = new Map<string, ChildAgent>();
+  /** Last queued message per agent, so parallel sends can't merge before their Enter. */
+  private sends = new Map<string, Promise<ToolResult>>();
 
   constructor(
     private ptys: PtyManager,
@@ -136,6 +142,7 @@ export class AgentTools {
   }
 
   async call(caller: ToolCaller, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    if (caller.ended) return OVERLORD_ENDED;
     if (name === 'spawn_agent') return this.spawnAgent(caller, args);
     if (name === 'list_agents') {
       const agents = [...this.children.entries()]
@@ -157,16 +164,15 @@ export class AgentTools {
         return { text: stripAnsi(output).trimEnd().split('\n').slice(-lines).join('\n') };
       }
       case 'send_to_agent': {
-        if (this.ptys.status(agentId).status !== 'running') {
-          return { text: 'Agent is not running.', isError: true };
-        }
-        this.ptys.write(agentId, String(args.text ?? ''));
-        if (args.submit !== false) {
-          // A separate, delayed Enter so TUIs don't treat it as part of a paste.
-          await new Promise((resolve) => setTimeout(resolve, 120));
-          this.ptys.write(agentId, '\r');
-        }
-        return { text: 'Sent.' };
+        const previous = this.sends.get(agentId);
+        const send = (async () => {
+          await previous;
+          return this.sendToAgent(agentId, String(args.text ?? ''), args.submit !== false);
+        })();
+        this.sends.set(agentId, send);
+        const result = await send;
+        if (this.sends.get(agentId) === send) this.sends.delete(agentId);
+        return result;
       }
       case 'close_agent':
         this.children.delete(agentId);
@@ -175,6 +181,19 @@ export class AgentTools {
       default:
         return { text: `Unknown tool "${name}".`, isError: true };
     }
+  }
+
+  private async sendToAgent(agentId: string, text: string, submit: boolean): Promise<ToolResult> {
+    if (this.ptys.status(agentId).status !== 'running') {
+      return { text: 'Agent is not running.', isError: true };
+    }
+    this.ptys.write(agentId, text);
+    if (submit) {
+      // A separate, delayed Enter so TUIs don't treat it as part of a paste.
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      this.ptys.write(agentId, '\r');
+    }
+    return { text: 'Sent.' };
   }
 
   private async spawnAgent(caller: ToolCaller, args: Record<string, unknown>): Promise<ToolResult> {
@@ -198,6 +217,9 @@ export class AgentTools {
     if (!(await fsp.stat(cwd)).isDirectory()) {
       return { text: `cwd "${requested}" is not a directory.`, isError: true };
     }
+
+    // The overlord may have ended during the file checks above.
+    if (caller.ended) return OVERLORD_ENDED;
 
     const agentId = `term_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
     const label = optionalString(args.label) ?? `${cli} ${path.basename(cwd)}`;

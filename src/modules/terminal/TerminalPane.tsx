@@ -460,6 +460,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         id: session.id,
         cwd: session.cwd,
         command: buildLaunchCommand(session),
+        run: session.restartCount,
         cols,
         rows,
       })

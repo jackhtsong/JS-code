@@ -93,10 +93,12 @@ const api = {
     id: string;
     cwd: string;
     command?: string;
+    run?: number;
     cols?: number;
     rows?: number;
   }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('pty:create', opts),
   writePty: (id: string, data: string): void => ipcRenderer.send('pty:write', { id, data }),
+  approvePtyAccess: (id: string): Promise<boolean> => ipcRenderer.invoke('pty:approveAccess', id),
   resizePty: (id: string, cols: number, rows: number): void =>
     ipcRenderer.send('pty:resize', { id, cols, rows }),
   killPty: (id: string): Promise<void> => ipcRenderer.invoke('pty:kill', id),
@@ -110,11 +112,11 @@ const api = {
   },
 
   onPtyExit: (
-    callback: (payload: { id: string; exitCode: number; signal?: number }) => void
+    callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
   ): (() => void) => {
     const listener = (
       _event: Electron.IpcRendererEvent,
-      payload: { id: string; exitCode: number; signal?: number }
+      payload: { id: string; exitCode: number; signal?: number; run?: number }
     ) => {
       callback(payload);
     };

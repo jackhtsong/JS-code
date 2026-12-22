@@ -5,6 +5,8 @@ export interface PtyCreateOptions {
   id: string;
   cwd: string;
   command?: string;
+  /** Which run of this id it is (the pane's restart count); reported back on exit. */
+  run?: number;
   cols?: number;
   rows?: number;
 }
@@ -23,11 +25,11 @@ export class PtyManager {
   private endListeners: ((id: string) => void)[] = [];
   extraEnv: Promise<Record<string, string>> = Promise.resolve({});
   private onDataCallback: (id: string, data: string) => void;
-  private onExitCallback: (id: string, exitCode: number, signal?: number) => void;
+  private onExitCallback: (id: string, exitCode: number, signal?: number, run?: number) => void;
 
   constructor(
     onData: (id: string, data: string) => void,
-    onExit: (id: string, exitCode: number, signal?: number) => void
+    onExit: (id: string, exitCode: number, signal?: number, run?: number) => void
   ) {
     this.onDataCallback = onData;
     this.onExitCallback = onExit;
@@ -97,7 +99,7 @@ export class PtyManager {
       this.sessions.delete(options.id);
       this.exitCodes.set(options.id, exitCode);
       this.emitEnd(options.id);
-      this.onExitCallback(options.id, exitCode, signal);
+      this.onExitCallback(options.id, exitCode, signal, options.run);
     });
   }
 
@@ -149,13 +151,6 @@ export class PtyManager {
   }
 
   killAll(): void {
-    for (const [id, proc] of this.sessions.entries()) {
-      try {
-        proc.kill();
-      } catch {
-        // Ignore
-      }
-      this.sessions.delete(id);
-    }
+    for (const id of [...this.sessions.keys()]) this.kill(id);
   }
 }

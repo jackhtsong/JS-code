@@ -16,6 +16,7 @@ interface OverlordSession {
   token: string;
   overlordId: string;
   root: string;
+  ended: boolean;
 }
 
 function instructions(root: string): string {
@@ -66,6 +67,8 @@ export class OverlordService {
   readonly secret = randomBytes(24).toString('hex');
   private byToken = new Map<string, OverlordSession>();
   private byOverlord = new Map<string, OverlordSession>();
+  /** Starts still waiting on I/O. `end` removes the entry, which cancels the start. */
+  private starting = new Map<string, symbol>();
   private tools: AgentTools;
   private server: McpHttpServer;
 
@@ -96,24 +99,18 @@ export class OverlordService {
     this.server.dispose();
   }
 
-  async register(opts: { overlordId: string; root: string }): Promise<{ mcpUrl: string }> {
-    const port = await this.listen();
-    let session = this.byOverlord.get(opts.overlordId);
-    if (!session) {
-      session = {
-        token: randomBytes(24).toString('hex'),
-        overlordId: opts.overlordId,
-        root: await fsp.realpath(opts.root),
-      };
-      this.byOverlord.set(session.overlordId, session);
-      this.byToken.set(session.token, session);
-    }
-    return { mcpUrl: `http://127.0.0.1:${port}/mcp/${session.token}` };
+  /** Synchronous, so nothing can end the terminal between the caller's checks and this. */
+  private register(overlordId: string, root: string): OverlordSession {
+    const session = { token: randomBytes(24).toString('hex'), overlordId, root, ended: false };
+    this.byOverlord.set(overlordId, session);
+    this.byToken.set(session.token, session);
+    return session;
   }
 
-  unregister(overlordId: string): void {
+  private unregister(overlordId: string): void {
     const session = this.byOverlord.get(overlordId);
     if (!session) return;
+    session.ended = true;
     this.byOverlord.delete(overlordId);
     this.byToken.delete(session.token);
     this.tools.forget(overlordId);
@@ -128,20 +125,33 @@ export class OverlordService {
   }
 
   private end(paneId: string): void {
+    this.starting.delete(paneId);
     if (!this.byOverlord.has(paneId)) return;
     this.unregister(paneId);
     this.sink.ended(paneId);
   }
 
   private async start(paneId: string, cwd: unknown): Promise<[number, string]> {
-    if (this.byOverlord.has(paneId)) return [409, 'this terminal is already an overlord.'];
-    let root: string;
-    try {
-      root = await fsp.realpath(String(cwd));
-    } catch {
-      return [400, `cwd "${String(cwd)}" does not exist.`];
+    if (this.byOverlord.has(paneId) || this.starting.has(paneId)) {
+      return [409, 'this terminal is already an overlord.'];
     }
-    const { mcpUrl } = await this.register({ overlordId: paneId, root });
+    const attempt = Symbol(paneId);
+    this.starting.set(paneId, attempt);
+    let root: string;
+    let port: number;
+    try {
+      port = await this.listen();
+      try {
+        root = await fsp.realpath(String(cwd));
+      } catch {
+        return [400, `cwd "${String(cwd)}" does not exist.`];
+      }
+      // The terminal may have closed or restarted (same id, new process) in the meantime.
+      if (this.starting.get(paneId) !== attempt) return [409, 'this terminal ended while starting.'];
+    } finally {
+      if (this.starting.get(paneId) === attempt) this.starting.delete(paneId);
+    }
+    const mcpUrl = `http://127.0.0.1:${port}/mcp/${this.register(paneId, root).token}`;
     const config = JSON.stringify({ mcpServers: { jscode: { type: 'http', url: mcpUrl } } });
     this.sink.started(paneId);
     return [200, `${config}\n${instructions(root).replace(/[\r\n]/g, ' ')}\n`];

@@ -13,7 +13,14 @@ export interface IpcContext {
   getMainWindow: () => BrowserWindow | null;
 }
 
-export function registerAllIpc(ctx: IpcContext): () => void {
+export interface IpcHandle {
+  /** Ends what belongs to the current page (terminals, git watchers). IPC keeps working for the next one. */
+  endSessions: () => void;
+  /** Full shutdown, for quitting. */
+  dispose: () => void;
+}
+
+export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerSettingsIpc();
   registerFsIpc(ctx);
   const pty = registerPtyIpc(ctx);
@@ -24,9 +31,15 @@ export function registerAllIpc(ctx: IpcContext): () => void {
   registerUsageIpc();
   registerClipboardIpc();
 
-  return () => {
-    disposeOverlord();
+  const endSessions = () => {
     pty.dispose();
     disposeGit();
+  };
+  return {
+    endSessions,
+    dispose: () => {
+      endSessions();
+      disposeOverlord();
+    },
   };
 }

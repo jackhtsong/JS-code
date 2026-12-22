@@ -101,6 +101,15 @@ async function writeRegistry(records: InstalledRecord[]): Promise<void> {
   await fs.rename(tmp, REGISTRY_PATH);
 }
 
+let registryQueue: Promise<unknown> = Promise.resolve();
+
+/** Runs registry read-modify-write sections one at a time, so none saves over another's change. */
+function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const result = registryQueue.then(fn);
+  registryQueue = result.catch(() => undefined);
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 
@@ -455,9 +464,11 @@ async function resolveSubpathFromMarketplace(cloneDir: string): Promise<string |
 export async function installPlugin(url: string): Promise<PluginsPayload> {
   await ensurePluginDirs();
   const parsed = parseSource(url);
-  const records = await readRegistry();
   const sourceUrl = url.trim().replace(/\/+$/, '');
-  if (records.some((r) => r.sourceUrl === sourceUrl)) throw new Error('That plugin is already installed.');
+  const assertNotInstalled = (records: InstalledRecord[]) => {
+    if (records.some((r) => r.sourceUrl === sourceUrl)) throw new Error('That plugin is already installed.');
+  };
+  assertNotInstalled(await readRegistry());
 
   const tmpDir = path.join(PLUGINS_DIR, `.installing-${Date.now()}`);
   try {
@@ -478,16 +489,22 @@ export async function installPlugin(url: string): Promise<PluginsPayload> {
 
     const base =
       slugify(manifest.name || subpath?.split('/').pop() || parsed.repoUrl.split(/[/:]/).pop() || '') || 'plugin';
-    let id = base === LOCAL_PLUGIN_ID ? `${base}-plugin` : base;
-    for (let n = 2; records.some((r) => r.id === id) || (await exists(path.join(PLUGINS_DIR, id))); n++) {
-      id = `${base}-${n}`;
-    }
+    const record = await withRegistryLock(async () => {
+      // Read again: the registry may have changed while the repo was cloning.
+      const records = await readRegistry();
+      assertNotInstalled(records);
+      let id = base === LOCAL_PLUGIN_ID ? `${base}-plugin` : base;
+      for (let n = 2; records.some((r) => r.id === id) || (await exists(path.join(PLUGINS_DIR, id))); n++) {
+        id = `${base}-${n}`;
+      }
 
-    await fs.rename(tmpDir, path.join(PLUGINS_DIR, id));
-    const record: InstalledRecord = { id, repoUrl: parsed.repoUrl, sourceUrl };
-    if (parsed.ref) record.ref = parsed.ref;
-    if (subpath) record.subpath = subpath;
-    await writeRegistry([...records, record]);
+      await fs.rename(tmpDir, path.join(PLUGINS_DIR, id));
+      const added: InstalledRecord = { id, repoUrl: parsed.repoUrl, sourceUrl };
+      if (parsed.ref) added.ref = parsed.ref;
+      if (subpath) added.subpath = subpath;
+      await writeRegistry([...records, added]);
+      return added;
+    });
 
     const loaded = await loadInstalledPlugin(record);
     for (const skill of loaded.rawSkills) {
@@ -526,13 +543,15 @@ export async function updatePlugin(id: string): Promise<PluginsPayload> {
 
 export async function removePlugin(id: string): Promise<PluginsPayload> {
   if (id === LOCAL_PLUGIN_ID) throw new Error('The local skills plugin cannot be removed.');
-  const records = await readRegistry();
-  const record = records.find((r) => r.id === id);
-  if (!record) return listPlugins();
-  const cloneDir = path.join(PLUGINS_DIR, record.id);
-  await pruneDanglingLinks(cloneDir, true);
-  await writeRegistry(records.filter((r) => r.id !== id));
-  if (await exists(cloneDir)) await shell.trashItem(cloneDir);
+  await withRegistryLock(async () => {
+    const records = await readRegistry();
+    const record = records.find((r) => r.id === id);
+    if (!record) return;
+    const cloneDir = path.join(PLUGINS_DIR, record.id);
+    await pruneDanglingLinks(cloneDir, true);
+    await writeRegistry(records.filter((r) => r.id !== id));
+    if (await exists(cloneDir)) await shell.trashItem(cloneDir);
+  });
   return listPlugins();
 }
 

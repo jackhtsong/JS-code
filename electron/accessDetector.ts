@@ -14,6 +14,8 @@ interface SessionState {
   pendingPath: string | null;
   pendingAt: number;
   selectedIndex: number;
+  /** Whether the row the CLI last drew as highlighted approves; null when not known. */
+  highlightApproves: boolean | null;
   outputSincePending: number;
   lastGrantedPath: string | null;
   lastGrantedAt: number;
@@ -40,6 +42,55 @@ const TOOL_PATH_RE =
   /(?:Read|Edit|Write|Update|Create|MultiEdit|ListDir|Glob|Grep|LS|Bash)\s*\([^)\n]{0,240}?("[^"]+"|'[^']+'|[~/][^\s"'`)\],;]+)/gi;
 
 const GENERIC_PATH_RE = /(?:^|[\s("'`])((?:~\/|\/)[^\s"'`)\],;]+)/g;
+
+// One menu row, e.g. "❯ 1. Yes", "  3. No, and tell Claude..." or "> Yes, allow once".
+const MENU_ROW_RE = /^[\s│|]*([❯›>▸➤]\s*)?(?:(\d)[.)]\s*)?(yes|allow|no|deny)\b/i;
+
+interface MenuRow {
+  highlighted: boolean;
+  number: number | null;
+  approves: boolean;
+}
+
+function parseMenuRows(text: string): MenuRow[] {
+  const rows: MenuRow[] = [];
+  for (const line of text.split('\n')) {
+    const m = MENU_ROW_RE.exec(line);
+    if (!m) continue;
+    rows.push({
+      highlighted: Boolean(m[1]),
+      number: m[2] ? Number(m[2]) : null,
+      approves: /^(yes|allow)$/i.test(m[3]),
+    });
+  }
+  return rows;
+}
+
+/** Whether each option of the prompt on screen approves, top to bottom. Later redraws win. */
+function parseMenu(text: string): boolean[] {
+  const rows = parseMenuRows(text);
+  const numbered: boolean[] = [];
+  for (const row of rows) {
+    if (row.number) numbered[row.number - 1] = row.approves;
+  }
+  if (numbered.length > 0) return numbered;
+
+  // Unnumbered menus list approvals first, so an approval after a denial starts a new redraw.
+  let menu: boolean[] = [];
+  let complete: boolean[] = [];
+  for (const row of rows) {
+    if (row.approves && menu.includes(false)) menu = [];
+    menu.push(row.approves);
+    if (menu.includes(true) && menu.includes(false)) complete = menu;
+  }
+  return complete;
+}
+
+/** Whether pressing Enter now approves. If the menu can't be read, only the first row counts. */
+function enterApproves(state: SessionState): boolean {
+  if (state.highlightApproves !== null) return state.highlightApproves;
+  return parseMenu(state.buffer)[state.selectedIndex] ?? state.selectedIndex === 0;
+}
 
 function stripAnsi(raw: string): string {
   return raw
@@ -195,6 +246,7 @@ export class AccessDetector {
       pendingPath: null,
       pendingAt: 0,
       selectedIndex: 0,
+      highlightApproves: null,
       outputSincePending: 0,
       lastGrantedPath: null,
       lastGrantedAt: 0,
@@ -218,6 +270,9 @@ export class AccessDetector {
 
     const nextBuf = state.buffer + clean;
     state.buffer = nextBuf.length > BUFFER_LIMIT ? nextBuf.slice(-BUFFER_LIMIT) : nextBuf;
+
+    const highlighted = parseMenuRows(clean).filter((row) => row.highlighted).pop();
+    if (highlighted) state.highlightApproves = highlighted.approves;
 
     // 1. Check for explicit directory addition confirmations (e.g. `/add-dir` in Claude Code).
     const recentChunk = state.buffer.slice(-600);
@@ -275,11 +330,14 @@ export class AccessDetector {
 
     // Track arrow navigation in TUI selection menus.
     if (data === '\x1b[B' || data === '\x1bOB') {
-      state.selectedIndex += 1;
+      const last = parseMenu(state.buffer).length - 1;
+      state.selectedIndex = last > 0 ? Math.min(last, state.selectedIndex + 1) : state.selectedIndex + 1;
+      state.highlightApproves = null;
       return;
     }
     if (data === '\x1b[A' || data === '\x1bOA') {
       state.selectedIndex = Math.max(0, state.selectedIndex - 1);
+      state.highlightApproves = null;
       return;
     }
     if (data === '\x1b[C' || data === '\x1b[D' || data === '\x1bOC' || data === '\x1bOD') {
@@ -288,42 +346,42 @@ export class AccessDetector {
 
     const pendingPath = state.pendingPath;
 
-    // Explicit cancel / decline keys.
-    if (data === '\x03' || data === '\x1b' || data === 'n' || data === 'N' || data === '3') {
-      state.pendingPath = null;
-      state.selectedIndex = 0;
-      state.outputSincePending = 0;
-      state.buffer = '';
-      this.onEvent({ id, status: 'cleared' });
+    let approved: boolean;
+    if (data === '\x03' || data === '\x1b' || data === 'n' || data === 'N') {
+      approved = false;
+    } else if (data === 'y' || data === 'Y') {
+      approved = true;
+    } else if (/^[1-9]$/.test(data)) {
+      approved = parseMenu(state.buffer)[Number(data) - 1] ?? data === '1';
+    } else if (data === '\r' || data === '\n') {
+      approved = enterApproves(state);
+    } else {
       return;
     }
 
-    // Explicit approve keys.
-    if (data === 'y' || data === 'Y' || data === '1' || data === '2') {
-      state.pendingPath = null;
-      state.selectedIndex = 0;
-      state.outputSincePending = 0;
-      state.buffer = '';
+    state.pendingPath = null;
+    state.selectedIndex = 0;
+    state.highlightApproves = null;
+    state.outputSincePending = 0;
+    state.buffer = '';
+    if (approved) {
       state.lastGrantedPath = pendingPath;
       state.lastGrantedAt = Date.now();
       this.onEvent({ id, status: 'granted', path: pendingPath });
-      return;
+    } else {
+      this.onEvent({ id, status: 'cleared' });
     }
+  }
 
-    // Enter confirms the currently highlighted option (0 or 1 = Yes/Always, >= 2 = No).
-    if (data === '\r' || data === '\n') {
-      const approved = state.selectedIndex < 2;
-      state.pendingPath = null;
-      state.selectedIndex = 0;
-      state.outputSincePending = 0;
-      state.buffer = '';
-      if (approved) {
-        state.lastGrantedPath = pendingPath;
-        state.lastGrantedAt = Date.now();
-        this.onEvent({ id, status: 'granted', path: pendingPath });
-      } else {
-        this.onEvent({ id, status: 'cleared' });
-      }
-    }
+  /** How many rows the highlight sits below the first option, or null if no prompt is pending. */
+  rowsBelowFirst(id: string): number | null {
+    const state = this.sessions.get(id);
+    return state?.pendingPath ? state.selectedIndex : null;
+  }
+
+  /** Whether a prompt is pending and pressing Enter would approve it. */
+  canApprove(id: string): boolean {
+    const state = this.sessions.get(id);
+    return Boolean(state?.pendingPath) && enterApproves(state!);
   }
 }

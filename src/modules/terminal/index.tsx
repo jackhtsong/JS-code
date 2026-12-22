@@ -312,21 +312,11 @@ export function createTerminalModule(
         'terminal:approveAccess',
         (payload) => {
           if (!payload) return;
-          const normPath = normalizePath(payload.targetPath);
-          ws.setPanes((prev) =>
-            prev.map((p) => {
-              if (p.kind !== 'terminal' || p.id !== payload.sessionId) return p;
-              const alreadyPermitted = p.permittedPaths.some((item) => item.path === normPath);
-              return {
-                ...p,
-                pendingAccessPath: undefined,
-                permittedPaths: alreadyPermitted
-                  ? p.permittedPaths
-                  : [...p.permittedPaths, { path: normPath, isDirectory: true }],
-              };
-            })
-          );
-          api.host.pty.write(payload.sessionId, '\r');
+          // The main process reports 'granted' through onAccess once the CLI is really told yes.
+          void api.host.pty.approveAccess(payload.sessionId).then((approved) => {
+            // Couldn't approve safely: show the pane so the user can answer there.
+            if (!approved) ws.focusExistingPane(payload.sessionId);
+          });
         }
       );
 
@@ -356,11 +346,12 @@ export function createTerminalModule(
         );
       });
 
-      const unsubPtyExit = api.host.pty.onExit(({ id, exitCode, signal }) => {
+      const unsubPtyExit = api.host.pty.onExit(({ id, exitCode, signal, run }) => {
         api.events.emit('pty:exited', { id, exitCode, signal });
         ws.setPanes((prev) =>
           prev.map((p) =>
-            p.kind === 'terminal' && p.id === id
+            // An exit from before a restart must not mark the new process as exited.
+            p.kind === 'terminal' && p.id === id && p.restartCount === run
               ? { ...p, status: 'exited', exitCode, pendingAccessPath: undefined }
               : p
           )

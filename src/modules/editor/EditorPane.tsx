@@ -215,7 +215,8 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     if (res.ok) {
       setSaveError(null);
       savedContentRef.current = text;
-      onDirtyChange(session.id, false);
+      // The user may have kept typing while the write was in flight.
+      onDirtyChange(session.id, view.state.doc.toString() !== text);
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 1200);
     } else {
@@ -231,6 +232,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     setLoading(true);
     setError(null);
     setSaveError(null);
+    const docBefore = viewRef.current?.state.doc;
     const res = await host.fs.readFile(session.filePath);
     setLoading(false);
     if (!res.ok) {
@@ -239,6 +241,18 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     }
     const content = res.content ?? '';
     savedContentRef.current = content;
+
+    // The user may have typed while the file was being read.
+    const openView = viewRef.current;
+    if (
+      openView &&
+      docBefore &&
+      !openView.state.doc.eq(docBefore) &&
+      !window.confirm('You made changes while this file was reloading. Discard them?')
+    ) {
+      onDirtyChange(session.id, openView.state.doc.toString() !== content);
+      return;
+    }
     onDirtyChange(session.id, false);
 
     if (viewRef.current) {

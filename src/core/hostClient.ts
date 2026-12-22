@@ -27,6 +27,7 @@ export interface HostClient {
   readonly pty: {
     create: JsCodeApi['createPty'];
     write: JsCodeApi['writePty'];
+    approveAccess: JsCodeApi['approvePtyAccess'];
     resize: JsCodeApi['resizePty'];
     kill: JsCodeApi['killPty'];
     onData: JsCodeApi['onPtyData'];
@@ -102,6 +103,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     pty: {
       create: (...args) => bridge.createPty(...args),
       write: (...args) => bridge.writePty(...args),
+      approveAccess: (...args) => bridge.approvePtyAccess(...args),
       resize: (...args) => bridge.resizePty(...args),
       kill: (...args) => bridge.killPty(...args),
       onData: (...args) => bridge.onPtyData(...args),
