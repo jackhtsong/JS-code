@@ -2,7 +2,7 @@ import { ChildProcess, spawn } from 'child_process';
 import * as os from 'os';
 import { AgentChats } from '../agentChats';
 import { getAgentAdapter } from './agents';
-import { ChatCliKind, ChatEvent, ChatSendOptions, CliModelCatalog } from './types';
+import { ChatCliKind, ChatEvent, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './types';
 
 interface ActiveChatProcess {
   proc: ChildProcess;
@@ -14,35 +14,57 @@ interface ActiveChatProcess {
   aborted: boolean;
 }
 
+/** How long an interrupted CLI gets to save its chat and exit. */
+const EXIT_WAIT_MS = 3000;
+
 export class ChatManager {
   private active = new Map<string, ActiveChatProcess>();
-  private sessionIds = new Map<string, { cliKind: ChatCliKind; cwd: string; sessionId: string }>();
+  /** The latest send per pane: one that is still waiting must not start after a stop or a newer send. */
+  private sends = new Map<string, symbol>();
+  /** Codex conversations. AgentChats keeps the ones of claude and agy, which terminals share. */
+  private codexSessions = new Map<string, { cwd: string; sessionId: string }>();
 
   constructor(
-    private onEvent: (event: ChatEvent) => void,
-    private agentChats: AgentChats
+    private onEvent: (event: ChatTurnEvent) => void,
+    private agentChats: AgentChats,
+    private waitForPtyExit: (id: string, ms: number) => Promise<boolean>
   ) {}
 
   async getModels(cliKind: ChatCliKind): Promise<CliModelCatalog> {
     return getAgentAdapter(cliKind).getModels();
   }
 
+  /** Wait until nothing else has this pane's conversation open, stopping a turn that still runs. */
+  private async endPrevious(id: string): Promise<void> {
+    const previous = this.active.get(id);
+    // A finished turn is only saving its chat, so let it exit by itself.
+    if (previous && !previous.sawTurnDone) this.interrupt(previous);
+    if (!(await this.agentChats.waitForChatExit(id, EXIT_WAIT_MS)) && previous) {
+      previous.proc.kill('SIGTERM');
+      await this.agentChats.waitForChatExit(id, 1000);
+    }
+    await this.waitForPtyExit(id, EXIT_WAIT_MS);
+  }
+
+  private async resumeId(opts: ChatSendOptions): Promise<string | undefined> {
+    if (opts.cliKind === 'codex') {
+      const last = this.codexSessions.get(opts.id);
+      return last?.cwd === opts.cwd ? last.sessionId : undefined;
+    }
+    return (await this.agentChats.resumeForChat(opts.id, opts.cliKind, opts.cwd)) ?? undefined;
+  }
+
   async send(opts: ChatSendOptions): Promise<{ ok: boolean; error?: string }> {
     const adapter = getAgentAdapter(opts.cliKind);
+    const token = Symbol(opts.id);
+    this.sends.set(opts.id, token);
 
-    // Abort any still-running turn for this pane before starting a new one.
-    if (this.active.has(opts.id)) {
-      this.abort(opts.id);
-    }
+    await this.endPrevious(opts.id);
+    if (this.sends.get(opts.id) !== token) return { ok: true };
+    const sessionId = await this.resumeId(opts);
+    if (this.sends.get(opts.id) !== token) return { ok: true };
 
-    // Resolve session ID: explicit -> chatManager cache -> AgentChats (from Terminal mode).
-    const cached = this.sessionIds.get(opts.id);
-    let sessionId =
-      opts.sessionId ||
-      (cached && cached.cliKind === opts.cliKind && cached.cwd === opts.cwd ? cached.sessionId : undefined);
-    if (!sessionId && (opts.cliKind === 'claude' || opts.cliKind === 'agy')) {
-      sessionId = this.agentChats.getSessionId(opts.id, opts.cliKind, opts.cwd) ?? undefined;
-    }
+    const emit = (event: ChatEvent) => this.onEvent({ ...event, turn: opts.turn });
 
     const { command, stdinLine } = adapter.buildCommand({
       cwd: opts.cwd,
@@ -86,6 +108,13 @@ export class ChatManager {
         aborted: false,
       };
       this.active.set(opts.id, entry);
+      this.agentChats.trackChatProcess(
+        opts.id,
+        new Promise((resolve) => {
+          proc.once('close', () => resolve());
+          proc.once('error', () => resolve());
+        })
+      );
 
       if (stdinLine) {
         proc.stdin.write(`${stdinLine}\n`);
@@ -97,20 +126,18 @@ export class ChatManager {
         if (!line) return;
         const events = adapter.parseLine(line, opts.id);
         for (const ev of events) {
-          if (ev.type === 'session' && ev.sessionId) {
-            this.sessionIds.set(opts.id, {
-              cliKind: opts.cliKind,
-              cwd: opts.cwd,
-              sessionId: ev.sessionId,
-            });
-            if (opts.cliKind === 'claude' || opts.cliKind === 'agy') {
+          if (ev.type === 'session') {
+            if (opts.cliKind === 'codex') {
+              this.codexSessions.set(opts.id, { cwd: opts.cwd, sessionId: ev.sessionId });
+            } else {
               this.agentChats.rememberSession(opts.id, opts.cliKind, opts.cwd, ev.sessionId);
             }
+            continue;
           }
           if (ev.type === 'turn_done') {
             entry.sawTurnDone = true;
           }
-          this.onEvent(ev);
+          emit(ev);
         }
       };
 
@@ -135,8 +162,8 @@ export class ChatManager {
       proc.on('error', (err) => {
         if (this.active.get(opts.id) !== entry) return;
         this.active.delete(opts.id);
-        this.onEvent({ id: opts.id, type: 'error', message: err.message });
-        this.onEvent({ id: opts.id, type: 'exit', exitCode: 1 });
+        emit({ id: opts.id, type: 'error', message: err.message });
+        emit({ id: opts.id, type: 'exit', exitCode: 1 });
       });
 
       proc.on('close', (code) => {
@@ -149,16 +176,16 @@ export class ChatManager {
         const exitCode = code ?? 0;
         if (!entry.aborted && exitCode !== 0 && !entry.sawTurnDone) {
           const stderrText = entry.stderrBuf.trim();
-          this.onEvent({
+          emit({
             id: opts.id,
             type: 'error',
             message: stderrText || `${opts.cliKind} exited with code ${exitCode}`,
           });
         }
         if (!entry.sawTurnDone) {
-          this.onEvent({ id: opts.id, type: 'turn_done' });
+          emit({ id: opts.id, type: 'turn_done' });
         }
-        this.onEvent({ id: opts.id, type: 'exit', exitCode });
+        emit({ id: opts.id, type: 'exit', exitCode });
       });
 
       return { ok: true };
@@ -168,35 +195,30 @@ export class ChatManager {
     }
   }
 
-  abort(id: string): void {
-    const entry = this.active.get(id);
-    if (!entry) return;
+  private interrupt(entry: ActiveChatProcess): void {
+    // Once is enough: a second Ctrl+C can cut off a CLI that is still saving its chat.
+    if (entry.aborted) return;
     entry.aborted = true;
-    try {
-      entry.proc.kill('SIGINT');
-    } catch {
-      // Already exited
-    }
+    entry.proc.kill('SIGINT');
   }
 
+  abort(id: string): void {
+    this.sends.delete(id);
+    const entry = this.active.get(id);
+    if (entry && !entry.sawTurnDone) this.interrupt(entry);
+  }
+
+  /** Stop the pane's turn and forget its conversation. */
   kill(id: string): void {
     this.abort(id);
-    const entry = this.active.get(id);
-    if (entry) {
-      this.active.delete(id);
-      try {
-        entry.proc.kill('SIGTERM');
-      } catch {
-        // Already exited
-      }
-    }
-    this.sessionIds.delete(id);
+    this.active.get(id)?.proc.kill('SIGTERM');
+    this.active.delete(id);
+    this.codexSessions.delete(id);
+    this.agentChats.forget(id);
   }
 
   killAll(): void {
-    for (const id of [...this.active.keys()]) {
-      this.kill(id);
-    }
-    this.sessionIds.clear();
+    for (const id of new Set([...this.active.keys(), ...this.sends.keys()])) this.kill(id);
+    this.codexSessions.clear();
   }
 }

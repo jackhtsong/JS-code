@@ -121,7 +121,8 @@ export interface ChatSendOptions {
   effort?: string;
   mode?: string;
   extraDirs?: string[];
-  sessionId?: string;
+  /** Identifies the turn; its events carry the same number. */
+  turn: number;
 }
 
 export type ChatEvent =
@@ -134,6 +135,8 @@ export type ChatEvent =
   | { id: string; type: 'turn_done'; usage?: { inputTokens?: number; outputTokens?: number } }
   | { id: string; type: 'error'; message: string }
   | { id: string; type: 'exit'; exitCode: number };
+
+export type ChatTurnEvent = ChatEvent & { turn: number };
 
 export interface EditorSession {
   kind: 'editor';
@@ -390,7 +393,8 @@ export interface JsCodeApi {
   }) => Promise<{ ok: boolean; error?: string }>;
   writePty: (id: string, data: string) => void;
   resizePty: (id: string, cols: number, rows: number) => void;
-  killPty: (id: string) => Promise<void>;
+  /** `keepChat`: the pane goes on in chat mode, so keep its conversation. */
+  killPty: (id: string, keepChat?: boolean) => Promise<void>;
   onPtyData: (callback: (payload: { id: string; data: string }) => void) => () => void;
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
@@ -404,7 +408,7 @@ export interface JsCodeApi {
   abortChat: (id: string) => Promise<void>;
   killChat: (id: string) => Promise<void>;
   getChatModels: (cliKind: ChatCliKind) => Promise<CliModelCatalog>;
-  onChatEvent: (callback: (event: ChatEvent) => void) => () => void;
+  onChatEvent: (callback: (event: ChatTurnEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
   onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
   onOverlordStarted: (callback: (payload: { paneId: string }) => void) => () => void;

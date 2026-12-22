@@ -57,6 +57,9 @@ function normalizePath(p: string): string {
   return trimTrailingSep(p) || p;
 }
 
+/** Unique across panes and remounts, so events of an older turn are never taken for a newer one. */
+let lastTurn = 0;
+
 export const ChatPane: React.FC<ChatPaneProps> = ({
   session,
   homeDir,
@@ -101,7 +104,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
-  const sessionIdRef = useRef<string | undefined>(undefined);
+  /** The turn on screen. Events of any other turn (stopped, or before a restart) are dropped. */
+  const turnRef = useRef<number | null>(null);
 
   useEffect(() => {
     setDraftLabel(session.label);
@@ -127,18 +131,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setMessages([]);
     setStreaming(false);
     setNeedsTerminalFallback(false);
-    sessionIdRef.current = undefined;
+    turnRef.current = null;
   }, [session.restartCount]);
 
   // Subscribe to streaming chat events for this pane.
   useEffect(() => {
     return host.chat.onEvent((ev) => {
-      if (ev.id !== session.id) return;
-
-      if (ev.type === 'session') {
-        sessionIdRef.current = ev.sessionId;
-        return;
-      }
+      if (ev.id !== session.id || ev.turn !== turnRef.current) return;
 
       if (ev.type === 'assistant_delta') {
         setMessages((prev) => {
@@ -264,6 +263,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         ? `${attachments.join('\n')}${trimmed ? `\n\n${trimmed}` : ''}`
         : trimmed;
 
+    const turn = ++lastTurn;
+    turnRef.current = turn;
     setDraft('');
     setAttachments([]);
     setNeedsTerminalFallback(false);
@@ -287,10 +288,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       effort: session.effort || undefined,
       mode: effectiveMode || undefined,
       extraDirs,
-      sessionId: sessionIdRef.current,
+      turn,
     });
 
-    if (!res.ok) {
+    if (!res.ok && turnRef.current === turn) {
       setStreaming(false);
       setMessages((prev) => [
         ...prev.filter((m) => !m.streaming || m.text),
@@ -301,7 +302,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   const handleAbort = () => {
     void host.chat.abort(session.id);
+    turnRef.current = null;
     setStreaming(false);
+    setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
   };
 
   const handleFeedScroll = () => {

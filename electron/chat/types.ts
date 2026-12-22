@@ -23,7 +23,8 @@ export interface ChatSendOptions {
   effort?: string;
   mode?: string;
   extraDirs?: string[];
-  sessionId?: string;
+  /** Identifies the turn; its events carry the same number. */
+  turn: number;
 }
 
 export type ChatEvent =
@@ -36,6 +37,8 @@ export type ChatEvent =
   | { id: string; type: 'turn_done'; usage?: { inputTokens?: number; outputTokens?: number } }
   | { id: string; type: 'error'; message: string }
   | { id: string; type: 'exit'; exitCode: number };
+
+export type ChatTurnEvent = ChatEvent & { turn: number };
 
 export interface AgentTurnOptions {
   cwd: string;

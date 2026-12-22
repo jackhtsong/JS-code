@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { ChatCli, ChatState } from './agentChats';
-import type { ChatCliKind, ChatEvent, ChatSendOptions, CliModelCatalog } from './chat/types';
+import type { ChatCliKind, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './chat/types';
 
 export interface DirEntry {
   name: string;
@@ -118,7 +118,8 @@ const api = {
   writePty: (id: string, data: string): void => ipcRenderer.send('pty:write', { id, data }),
   resizePty: (id: string, cols: number, rows: number): void =>
     ipcRenderer.send('pty:resize', { id, cols, rows }),
-  killPty: (id: string): Promise<void> => ipcRenderer.invoke('pty:kill', id),
+  killPty: (id: string, keepChat?: boolean): Promise<void> =>
+    ipcRenderer.invoke('pty:kill', id, keepChat),
 
   onPtyData: (callback: (payload: { id: string; data: string }) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; data: string }) => {
@@ -164,8 +165,8 @@ const api = {
   killChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:kill', id),
   getChatModels: (cliKind: ChatCliKind): Promise<CliModelCatalog> =>
     ipcRenderer.invoke('chat:getModels', cliKind),
-  onChatEvent: (callback: (event: ChatEvent) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: ChatEvent) => {
+  onChatEvent: (callback: (event: ChatTurnEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ChatTurnEvent) => {
       callback(payload);
     };
     ipcRenderer.on('chat:event', listener);

@@ -25,7 +25,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerSettingsIpc();
   registerFsIpc(ctx);
   const pty = registerPtyIpc(ctx);
-  const disposeChat = registerChatIpc(ctx, pty.agentChats);
+  const disposeChat = registerChatIpc(ctx, pty.agentChats, pty.ptyManager);
   const disposeOverlord = registerOverlordIpc(ctx, pty.ptyManager, pty.agentChats);
   const disposeGit = registerGitIpc(ctx);
   registerGitHubIpc();

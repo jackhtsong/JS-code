@@ -111,11 +111,13 @@ export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
     ptyManager.resize(id, cols, rows);
   });
 
-  ipcMain.handle('pty:kill', async (_event, id: string) => {
+  ipcMain.handle('pty:kill', async (_event, id: string, keepChat?: boolean) => {
     creating.delete(id);
-    ptyManager.kill(id);
-    agentChats.forget(id);
+    // First, so the renderer drops what the ending terminal still reports.
     runs.delete(id);
+    ptyManager.kill(id);
+    if (keepChat) agentChats.suspend(id);
+    else agentChats.forget(id);
   });
 
   return { ptyManager, agentChats, dispose: () => ptyManager.killAll() };

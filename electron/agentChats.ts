@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { cleanTranscript } from './claudeTranscript';
 
 export type ChatCli = 'claude' | 'agy';
@@ -63,6 +65,21 @@ const AGY_SETTINGS = JSON.stringify({
   title: { type: 'command', command: postTo('/agy/state') },
 });
 
+/** Where Claude saved a chat whose path no hook reported (one started in chat mode), or null. */
+function findClaudeTranscript(sessionId: string): string | null {
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  const root = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  try {
+    for (const dir of fs.readdirSync(root)) {
+      const file = path.join(root, dir, `${sessionId}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
+  } catch {
+    // No saved chats
+  }
+  return null;
+}
+
 /**
  * Follows the claude and agy terminals JS Code launches, so a restart can resume the same chat, and
  * reports when each one is idle: folders can only be removed then, because that restarts the CLI.
@@ -71,6 +88,8 @@ export class AgentChats {
   private sessions = new Map<string, AgentChat>();
   /** The latest launch per id: an older one that is still waiting must not replace its chat. */
   private launches = new Map<string, symbol>();
+  /** Chat mode processes that have not exited yet, by pane. */
+  private chatProcesses = new Map<string, Set<Promise<void>>>();
 
   constructor(private onState: (id: string, state: ChatState) => void) {}
 
@@ -89,13 +108,20 @@ export class AgentChats {
   ): Promise<string> {
     const token = Symbol(id);
     this.launches.set(id, token);
+    // A chat mode turn may still be writing to this conversation, or about to report its ID.
+    if (this.chatProcesses.has(id)) await this.waitForChatExit(id, 5000);
+    if (this.launches.get(id) !== token) return command;
     const last = this.sessions.get(id);
     if (last?.settleTimer) clearTimeout(last.settleTimer);
     let resumeId = last?.cli === cli && last.cwd === cwd ? last.sessionId : null;
-    if (cli === 'claude' && !(last?.transcriptPath && fs.existsSync(last.transcriptPath))) resumeId = null;
+    let transcriptPath: string | null = null;
+    if (cli === 'claude' && resumeId) {
+      transcriptPath = last!.transcriptPath ?? findClaudeTranscript(resumeId);
+      if (!transcriptPath || !fs.existsSync(transcriptPath)) resumeId = null;
+    }
     if (resumeId) {
       const gone = await exited();
-      if (cli === 'claude' && gone && !(await cleanTranscript(last!.transcriptPath!))) resumeId = null;
+      if (cli === 'claude' && gone && !(await cleanTranscript(transcriptPath!))) resumeId = null;
       // Closed or launched again meanwhile: the caller won't start this one.
       if (this.launches.get(id) !== token) return command;
     }
@@ -104,7 +130,7 @@ export class AgentChats {
       cwd,
       reported: false,
       sessionId: resumeId,
-      transcriptPath: resumeId ? last!.transcriptPath : null,
+      transcriptPath: resumeId ? transcriptPath : null,
       idle: false,
       asks: 0,
       multiStep: false,
@@ -123,21 +149,58 @@ export class AgentChats {
   }
 
   forget(id: string): void {
-    this.onEnd(id);
+    this.suspend(id);
     this.sessions.delete(id);
+  }
+
+  /** The terminal is gone but the pane stays, in chat mode: keep its conversation. */
+  suspend(id: string): void {
+    this.onEnd(id);
     this.launches.delete(id);
   }
 
-  /** Return the last known session ID for this pane if it matches the CLI and folder. */
-  getSessionId(id: string, cli: ChatCli, cwd: string): string | null {
+  /**
+   * The conversation a chat mode turn should continue, if this pane has one for the CLI and folder.
+   * Only call this once the pane's previous process has exited.
+   */
+  async resumeForChat(id: string, cli: ChatCli, cwd: string): Promise<string | null> {
     const s = this.sessions.get(id);
-    return s && s.cli === cli && s.cwd === cwd ? s.sessionId : null;
+    if (!s || s.cli !== cli || s.cwd !== cwd || !s.sessionId) return null;
+    const { sessionId, transcriptPath } = s;
+    if (cli === 'claude' && transcriptPath) {
+      // Claude reports a terminal chat before its first message, when nothing is saved yet.
+      if (!fs.existsSync(transcriptPath) || !(await cleanTranscript(transcriptPath))) return null;
+    }
+    return sessionId;
+  }
+
+  trackChatProcess(id: string, exited: Promise<void>): void {
+    const live = this.chatProcesses.get(id) ?? new Set();
+    this.chatProcesses.set(id, live.add(exited));
+    void exited.then(() => {
+      live.delete(exited);
+      if (live.size === 0 && this.chatProcesses.get(id) === live) this.chatProcesses.delete(id);
+    });
+  }
+
+  /** Wait for this pane's chat mode processes to be gone. False if one is still there after `ms`. */
+  async waitForChatExit(id: string, ms: number): Promise<boolean> {
+    const live = this.chatProcesses.get(id);
+    if (!live) return true;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    const gone = await Promise.race([Promise.all(live).then(() => true), timeout]);
+    clearTimeout(timer);
+    return gone;
   }
 
   /** Record a session ID discovered in Chat GUI mode so switching to Terminal can resume it. */
   rememberSession(id: string, cli: ChatCli, cwd: string, sessionId: string): void {
     const prev = this.sessions.get(id);
     if (prev && prev.cli === cli && prev.cwd === cwd) {
+      if (prev.sessionId !== sessionId) prev.transcriptPath = null;
       prev.sessionId = sessionId;
       return;
     }

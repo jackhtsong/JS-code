@@ -62,17 +62,21 @@ function getLegacySettingsPath(): string {
   return path.join(app.getPath('userData'), 'j-code-settings.json');
 }
 
-export function loadSettings(): AppSettings {
-  let raw: string;
-  try {
-    raw = fsSync.readFileSync(getSettingsPath(), 'utf-8');
-  } catch {
+/** The settings file, or the one from before the app was renamed. Null if there is neither. */
+function readSettingsFile(): string | null {
+  for (const file of [getSettingsPath(), getLegacySettingsPath()]) {
     try {
-      raw = fsSync.readFileSync(getLegacySettingsPath(), 'utf-8');
+      return fsSync.readFileSync(file, 'utf-8');
     } catch {
-      return { ...DEFAULT_SETTINGS };
+      // Try the next one
     }
   }
+  return null;
+}
+
+export function loadSettings(): AppSettings {
+  const raw = readSettingsFile();
+  if (raw === null) return { ...DEFAULT_SETTINGS };
   try {
     const parsed = JSON.parse(raw) as Partial<StoredSettings>;
     return {
@@ -118,8 +122,8 @@ export function loadSettings(): AppSettings {
 
 function readStoredSettings(): StoredSettings {
   try {
-    const raw = fsSync.readFileSync(getSettingsPath(), 'utf-8');
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<StoredSettings>) };
+    const raw = readSettingsFile();
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw ?? '{}') as Partial<StoredSettings>) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -159,7 +163,18 @@ export function registerSettingsIpc(): void {
     const ext = path.extname(src).toLowerCase() || '.png';
     const filename = `workspace-bg${ext}`;
     const dest = path.join(app.getPath('userData'), filename);
+    // Put the new file in place before removing the old one: the copy can fail.
+    const tmp = `${dest}.tmp`;
+    fsSync.mkdirSync(path.dirname(dest), { recursive: true });
+    try {
+      fsSync.copyFileSync(src, tmp);
+      fsSync.renameSync(tmp, dest);
+    } catch (err) {
+      fsSync.rmSync(tmp, { force: true });
+      throw err;
+    }
     const current = readStoredSettings();
+    writeStoredSettings({ ...current, workspaceBgFile: filename });
     if (current.workspaceBgFile && current.workspaceBgFile !== filename) {
       try {
         fsSync.unlinkSync(path.join(app.getPath('userData'), path.basename(current.workspaceBgFile)));
@@ -167,9 +182,6 @@ export function registerSettingsIpc(): void {
         // Ignore missing previous wallpaper
       }
     }
-    fsSync.mkdirSync(path.dirname(dest), { recursive: true });
-    fsSync.copyFileSync(src, dest);
-    writeStoredSettings({ ...current, workspaceBgFile: filename });
     return readWallpaperDataUrl(filename) ?? null;
   });
   ipcMain.handle('settings:clearWallpaper', () => {

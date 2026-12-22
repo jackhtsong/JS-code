@@ -110,7 +110,9 @@ export function removeContextBlocker(p: TerminalSession): string | null {
   if (p.permittedPaths.length <= 1) return 'At least 1 folder or file must stay active';
   // Removing restarts the CLI, which would stop its work. An agy that never reports its state gets
   // the manual restart banner instead.
-  const tracked = p.cliKind === 'claude' || (p.cliKind === 'agy' && p.chatState);
+  // Chat mode starts the CLI anew for each message, so a change simply applies to the next one.
+  const tracked =
+    p.viewMode !== 'chat' && (p.cliKind === 'claude' || (p.cliKind === 'agy' && p.chatState));
   if (tracked && p.status === 'running' && !p.chatState?.idle) {
     return `${p.cliKind === 'claude' ? 'Claude' : 'agy'} is busy. You can remove this when it finishes`;
   }
@@ -119,7 +121,7 @@ export function removeContextBlocker(p: TerminalSession): string | null {
 
 /** Why no folder can be added to this terminal right now, or null if one can. */
 export function addContextBlocker(p: TerminalSession): string | null {
-  if (p.status !== 'running' || !p.chatState) return null;
+  if (p.viewMode === 'chat' || p.status !== 'running' || !p.chatState) return null;
   const name = p.cliKind === 'claude' ? 'Claude' : 'agy';
   // An /add-dir typed while the CLI has a question open is lost, or stacks a second question on it.
   const waiting = p.requestedContext?.[0];
@@ -235,7 +237,7 @@ export function createTerminalModule(
         const accessibleDirs = [normalizePath(target.cwd), ...target.permittedPaths.map(contextDir)];
         const isNewDir = !accessibleDirs.some((dir) => isInsideDir(targetDir, dir));
 
-        if (target.status === 'running' && isNewDir) {
+        if (target.viewMode !== 'chat' && target.status === 'running' && isNewDir) {
           if (target.cliKind === 'claude' || target.cliKind === 'agy') {
             if (addContextBlocker(target)) return;
             if (target.requestedContext?.some((item) => item.path === normPath)) return;
@@ -295,7 +297,10 @@ export function createTerminalModule(
           target.status === 'running' && Boolean(target.chatState?.resumable) && nextCwd === target.cwd;
         const needsRestart =
           Boolean(target.contextNeedsRestart) ||
-          (!autoRestart && target.status === 'running' && supportsAddDirCli(target.cliKind));
+          (!autoRestart &&
+            target.viewMode !== 'chat' &&
+            target.status === 'running' &&
+            supportsAddDirCli(target.cliKind));
 
         ws.setPanes((prev) =>
           prev.map((p) => {
@@ -322,7 +327,7 @@ export function createTerminalModule(
         );
         if (!current || !supportsAddDirCli(current.cliKind) || current.viewMode === nextMode) return;
         if (current.viewMode === 'terminal') {
-          void api.host.pty.kill(id);
+          void api.host.pty.kill(id, true);
         } else {
           void api.host.chat.abort(id);
         }
@@ -335,6 +340,13 @@ export function createTerminalModule(
                   status: 'running',
                   exitCode: undefined,
                   pendingAccessPath: undefined,
+                  // Questions of the old process are gone. Codex takes added folders as launch flags.
+                  requestedContext: undefined,
+                  permittedPaths:
+                    p.cliKind === 'codex'
+                      ? withPermitted(p, p.requestedContext ?? [])
+                      : p.permittedPaths,
+                  chatState: undefined,
                   contextNeedsRestart: false,
                 }
               : p
@@ -487,6 +499,7 @@ export function createTerminalModule(
           prev.map((p) => {
             // A message from before a restart is about the old process.
             if (p.kind !== 'terminal' || p.id !== event.id || p.restartCount !== event.run) return p;
+            if (p.viewMode === 'chat') return p;
             if (event.status === 'granted' && event.path) {
               return grantAccess(p, event.path);
             }
@@ -502,7 +515,7 @@ export function createTerminalModule(
       const unsubChatState = api.host.pty.onChatState(({ id, run, idle, resumable, asking }) => {
         ws.setPanes((prev) =>
           prev.map((p) =>
-            p.kind === 'terminal' && p.id === id && p.restartCount === run
+            p.kind === 'terminal' && p.id === id && p.restartCount === run && p.viewMode !== 'chat'
               ? { ...p, chatState: { idle, resumable, asking } }
               : p
           )
@@ -514,7 +527,7 @@ export function createTerminalModule(
         ws.setPanes((prev) =>
           prev.map((p) =>
             // An exit from before a restart must not mark the new process as exited.
-            p.kind === 'terminal' && p.id === id && p.restartCount === run
+            p.kind === 'terminal' && p.id === id && p.restartCount === run && p.viewMode !== 'chat'
               ? { ...p, status: 'exited', exitCode, chatState: undefined }
               : p
           )
@@ -568,7 +581,7 @@ export function createTerminalModule(
               permittedPaths: remaining,
               contextNeedsRestart:
                 p.contextNeedsRestart ||
-                (p.status === 'running' && supportsAddDirCli(p.cliKind)),
+                (p.viewMode !== 'chat' && p.status === 'running' && supportsAddDirCli(p.cliKind)),
             };
           })
         );

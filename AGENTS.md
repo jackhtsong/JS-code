@@ -44,6 +44,10 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - Replacing an editor pane with a new `id` in `panes` ensures `EditorPane` remounts cleanly with fresh CodeMirror state and language highlighting, while `handlePathRenamed` preserves the existing `id` so renaming a file does not discard unsaved edits.
 - **Unsaved changes & running PTYs**: Guard destructive actions (closing dirty editors/tabs, replacing a dirty editor, quitting with running terminals or dirty editors) with confirmation prompts using `panesRef.current`.
 - **Claude's permission mode**: JS Code starts and restarts Claude with `--permission-mode acceptEdits`. Don't default to auto mode: there, shell commands can read folders outside the terminal's permitted ones.
+- **Chat mode**: A pane's `viewMode` is `terminal` or `chat`. Chat mode runs one CLI process per message.
+  - The main process owns the conversation: `AgentChats` for claude and agy (shared with the terminal), `ChatManager` for codex. The renderer never holds a session ID.
+  - Only one process may have a conversation open, so `ChatManager.send` and `AgentChats.launch` wait for the previous one to exit.
+  - Every chat event carries its `turn`, and `ChatPane` drops events of any other turn.
 - **Overlord mode**: An overlord is a `claude` terminal that orchestrates by spawning real terminal panes, not in-process subagents.
   - Each terminal's `lineage` is `solo`, `overlord`, or `spawned` (with its `overlordId`). Derive an overlord's children from `panes`. Never store a second list.
   - Typing `overlord` in a JS Code terminal turns it into an overlord rooted at the shell's current folder. There is no button for it.
