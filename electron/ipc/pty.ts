@@ -14,17 +14,21 @@ export interface PtyIpcHandle {
 }
 
 export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
+  // Which run each terminal is on, so the renderer can drop messages from before a restart.
+  const runs = new Map<string, number | undefined>();
+
   const agentChats = new AgentChats((id, state) => {
+    if (state.idle) accessDetector.onIdle(id);
     const win = ctx.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('pty:chatState', { id, ...state });
+      win.webContents.send('pty:chatState', { id, run: runs.get(id), ...state });
     }
   });
 
   const accessDetector = new AccessDetector((event) => {
     const win = ctx.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('pty:access', event);
+      win.webContents.send('pty:access', { ...event, run: runs.get(event.id) });
     }
   });
 
@@ -72,6 +76,7 @@ export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
       try {
         // End the previous run first: its end would otherwise wipe the state set up below.
         ptyManager.kill(opts.id);
+        runs.set(opts.id, opts.run);
         accessDetector.onCreate(opts.id, opts.cwd);
         // The hooks and quoting need a POSIX shell.
         const command =
@@ -97,7 +102,7 @@ export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
   );
 
   ipcMain.on('pty:write', (_event, { id, data }: { id: string; data: string }) => {
-    agentChats.onInput(id, data);
+    agentChats.onInput(id, data, accessDetector.isAsking(id));
     accessDetector.onInput(id, data);
     ptyManager.write(id, data);
   });
@@ -110,6 +115,7 @@ export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
     creating.delete(id);
     ptyManager.kill(id);
     agentChats.forget(id);
+    runs.delete(id);
   });
 
   return { ptyManager, agentChats, dispose: () => ptyManager.killAll() };

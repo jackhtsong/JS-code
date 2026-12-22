@@ -8,6 +8,8 @@ export interface ChatState {
   idle: boolean;
   /** Whether a restart can reopen this conversation. */
   resumable: boolean;
+  /** A question is open, so a typed command could be lost. */
+  asking: boolean;
 }
 
 interface AgentChat {
@@ -24,6 +26,10 @@ interface AgentChat {
   asks: number;
   /** One of them is a question or plan, where Enter may only move to the next step. */
   multiStep: boolean;
+  /** The user moved to a text field of the open question, so digits may be text, not an answer. */
+  editing: boolean;
+  /** Typed into the message box while a question is open: Enter sends this and answers nothing. */
+  message: string;
   backgroundTasks: boolean;
   changedAt: number;
   titleTail: string;
@@ -63,6 +69,8 @@ const AGY_SETTINGS = JSON.stringify({
  */
 export class AgentChats {
   private sessions = new Map<string, AgentChat>();
+  /** The latest launch per id: an older one that is still waiting must not replace its chat. */
+  private launches = new Map<string, symbol>();
 
   constructor(private onState: (id: string, state: ChatState) => void) {}
 
@@ -79,6 +87,8 @@ export class AgentChats {
     resumeCommand: string,
     exited: () => Promise<boolean>
   ): Promise<string> {
+    const token = Symbol(id);
+    this.launches.set(id, token);
     const last = this.sessions.get(id);
     if (last?.settleTimer) clearTimeout(last.settleTimer);
     let resumeId = last?.cli === cli && last.cwd === cwd ? last.sessionId : null;
@@ -86,6 +96,8 @@ export class AgentChats {
     if (resumeId) {
       const gone = await exited();
       if (cli === 'claude' && gone && !(await cleanTranscript(last!.transcriptPath!))) resumeId = null;
+      // Closed or launched again meanwhile: the caller won't start this one.
+      if (this.launches.get(id) !== token) return command;
     }
     this.sessions.set(id, {
       cli,
@@ -96,6 +108,8 @@ export class AgentChats {
       idle: false,
       asks: 0,
       multiStep: false,
+      editing: false,
+      message: '',
       backgroundTasks: false,
       changedAt: Date.now(),
       titleTail: '',
@@ -111,6 +125,7 @@ export class AgentChats {
   forget(id: string): void {
     this.onEnd(id);
     this.sessions.delete(id);
+    this.launches.delete(id);
   }
 
   /** The process ended. The conversation is kept so a restart can resume it. */
@@ -132,6 +147,7 @@ export class AgentChats {
       const chatId = payload.conversation_id;
       s.sessionId = typeof chatId === 'string' && SESSION_ID_RE.test(chatId) ? chatId : null;
     }
+    s.asks = payload.tool_confirmation_pending ? 1 : 0;
     const idle = state === 'idle' && !payload.tool_confirmation_pending && !payload.task_count;
     if (idle !== s.idle) {
       s.idle = idle;
@@ -191,21 +207,41 @@ export class AgentChats {
     this.check(id, s);
   }
 
-  onInput(id: string, data: string): void {
+  /** `addingDir`: Claude's /add-dir question is on top, so the key doesn't answer the one below it. */
+  onInput(id: string, data: string, addingDir = false): void {
     const s = this.sessions.get(id);
     if (!s || TERMINAL_REPLY_RE.test(data)) return;
     // This may have sent a message or approved a command: wait for the CLI to report it.
     if (s.asks > 0 || /[\r\n]/.test(data)) s.changedAt = Date.now();
-    if (s.asks > 0) {
+    if (s.asks > 0 && !addingDir) {
       if (data === '\x1b' || data === '\x03') this.clearAsks(s);
-      else if (!s.multiStep && /^[\r\n1-9]$/.test(data)) s.asks -= 1;
+      else if (s.cli === 'claude' && !s.multiStep) this.onAnswerKey(s, data);
     }
     this.check(id, s);
+  }
+
+  /** A key pressed while Claude asks for permission. */
+  private onAnswerKey(s: AgentChat, data: string): void {
+    const enter = /^[\r\n]$/.test(data);
+    if (s.message) {
+      if (enter || data === '\x15') s.message = '';
+      else if (data === '\x7f') s.message = s.message.slice(0, -1);
+      else if (!data.startsWith('\x1b')) s.message += data;
+    } else if (enter || (!s.editing && /^[1-9]$/.test(data))) {
+      s.asks -= 1;
+      s.editing = false;
+    } else if (data === '\t' || data.startsWith('\x1b')) {
+      s.editing = true;
+    } else if (!s.editing && data >= ' ' && data !== '\x7f') {
+      s.message = data;
+    }
   }
 
   private clearAsks(s: AgentChat): void {
     s.asks = 0;
     s.multiStep = false;
+    s.editing = false;
+    s.message = '';
   }
 
   /** Report the state if it changed, and look again once an idle CLI has settled. */
@@ -219,7 +255,7 @@ export class AgentChats {
     }
     // agy has no chat ID before the first message, so then a restart loses nothing.
     const resumable = s.sessionId !== null || (s.cli === 'agy' && s.reported);
-    const state: ChatState = { idle: quiet && remaining <= 0, resumable };
+    const state: ChatState = { idle: quiet && remaining <= 0, resumable, asking: s.asks > 0 };
     const key = JSON.stringify(state);
     if (!s.reported || key === s.sent || this.sessions.get(id) !== s) return;
     s.sent = key;

@@ -20,6 +20,7 @@ import {
   NewFolderModal,
   createTerminalModule,
   type LaunchTerminalPayload,
+  addContextBlocker,
   removeContextBlocker,
 } from './modules/terminal';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
@@ -281,6 +282,7 @@ export const App: React.FC = () => {
         accent: CLI_PRESETS[focused.cliKind].accent,
         permittedPaths: focused.permittedPaths,
         removeBlocker: removeContextBlocker(focused),
+        addBlocker: addContextBlocker(focused),
       };
     }
     const visibleTerms = ws.activeTabPanes.filter(
@@ -296,6 +298,7 @@ export const App: React.FC = () => {
         accent: CLI_PRESETS[term.cliKind].accent,
         permittedPaths: term.permittedPaths,
         removeBlocker: removeContextBlocker(term),
+        addBlocker: addContextBlocker(term),
       };
     }
     return null;

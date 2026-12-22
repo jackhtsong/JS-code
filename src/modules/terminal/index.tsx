@@ -114,6 +114,20 @@ export function removeContextBlocker(p: TerminalSession): string | null {
   return null;
 }
 
+/** Why no folder can be added to this terminal right now, or null if one can. */
+export function addContextBlocker(p: TerminalSession): string | null {
+  if (p.status !== 'running' || !p.chatState) return null;
+  const name = p.cliKind === 'claude' ? 'Claude' : 'agy';
+  // An /add-dir typed while the CLI has a question open is lost, or stacks a second question on it.
+  const waiting = p.requestedContext?.[0];
+  if (waiting) {
+    return p.cliKind === 'claude'
+      ? `Answer Claude's question about "${basename(waiting.path)}" first`
+      : `agy is still adding "${basename(waiting.path)}"`;
+  }
+  return p.chatState.asking ? `Answer ${name}'s question first` : null;
+}
+
 function supportsAddDirCli(cliKind: CliKind): boolean {
   return cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex';
 }
@@ -215,11 +229,12 @@ export function createTerminalModule(
 
         if (target.status === 'running' && isNewDir) {
           if (target.cliKind === 'claude' || target.cliKind === 'agy') {
+            if (addContextBlocker(target)) return;
+            if (target.requestedContext?.some((item) => item.path === normPath)) return;
             sendAddDir((data) => api.host.pty.write(target.id, data), target.cliKind, targetDir);
           }
-          // Claude asks first (its answer arrives through onAccess) and codex needs a restart, so
-          // neither is permitted yet. agy adds the folder without asking, so it is marked below.
-          if (target.cliKind === 'claude' || target.cliKind === 'codex') {
+          // Not permitted yet: claude and agy confirm through onAccess, and codex needs a restart.
+          if (supportsAddDirCli(target.cliKind)) {
             const needsRestart = target.cliKind === 'codex';
             ws.setPanes((prev) =>
               prev.map((p) => {
@@ -390,7 +405,8 @@ export function createTerminalModule(
       const unsubPtyAccess = api.host.pty.onAccess((event) => {
         ws.setPanes((prev) =>
           prev.map((p) => {
-            if (p.kind !== 'terminal' || p.id !== event.id) return p;
+            // A message from before a restart is about the old process.
+            if (p.kind !== 'terminal' || p.id !== event.id || p.restartCount !== event.run) return p;
             if (event.status === 'granted' && event.path) {
               return grantAccess(p, event.path);
             }
@@ -403,10 +419,12 @@ export function createTerminalModule(
         );
       });
 
-      const unsubChatState = api.host.pty.onChatState(({ id, idle, resumable }) => {
+      const unsubChatState = api.host.pty.onChatState(({ id, run, idle, resumable, asking }) => {
         ws.setPanes((prev) =>
           prev.map((p) =>
-            p.kind === 'terminal' && p.id === id ? { ...p, chatState: { idle, resumable } } : p
+            p.kind === 'terminal' && p.id === id && p.restartCount === run
+              ? { ...p, chatState: { idle, resumable, asking } }
+              : p
           )
         );
       });

@@ -6,6 +6,8 @@ export interface PtyAccessEvent {
   id: string;
   status: 'granted' | 'declined';
   path?: string;
+  /** Which run of the terminal it is about. */
+  run?: number;
 }
 
 interface SessionState {
@@ -167,7 +169,20 @@ export class AccessDetector {
 
   onInput(id: string, data: string): void {
     const state = this.sessions.get(id);
-    if (state) this.trackAddDirCommand(state, data);
+    if (state) this.trackAddDirCommand(id, state, data);
+  }
+
+  /** Whether Claude's question about an /add-dir is open. */
+  isAsking(id: string): boolean {
+    return this.sessions.get(id)?.addDir === 'asked';
+  }
+
+  /** The CLI is idle again. An /add-dir it never reacted to was lost, e.g. to a question that was open. */
+  onIdle(id: string): void {
+    const state = this.sessions.get(id);
+    if (state?.addDir !== 'sent' || state.resultTimer) return;
+    state.addDir = 'none';
+    this.onEvent({ id, status: 'declined' });
   }
 
   /** The last /add-dir result on screen, or null if there is none or Claude is still asking. */
@@ -195,7 +210,7 @@ export class AccessDetector {
     this.onEvent(result.dir ? { id, status: 'granted', path: result.dir } : { id, status: 'declined' });
   }
 
-  private trackAddDirCommand(state: SessionState, data: string): void {
+  private trackAddDirCommand(id: string, state: SessionState, data: string): void {
     const text = data.replace(/\x1b\[20[01]~/g, '');
     if (text === '\x1b' || text === '\x03' || text === '\x15') {
       state.typedLine = '';
@@ -206,6 +221,11 @@ export class AccessDetector {
       if (ch === '\r' || ch === '\n') {
         // "/a" is enough: the CLIs complete the rest of the command.
         if (/^\s*\/a/.test(state.typedLine)) {
+          // Report the previous result now: the next one would hide it.
+          if (state.resultTimer) {
+            clearTimeout(state.resultTimer);
+            this.settleAddDir(id, state);
+          }
           state.addDir = 'sent';
           state.buffer = '';
         }

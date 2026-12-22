@@ -420,9 +420,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     return (
       <button
-        className="context-toggle-btn add"
+        className={`context-toggle-btn add${activeTerminalScope.addBlocker ? ' disabled' : ''}`}
+        disabled={Boolean(activeTerminalScope.addBlocker)}
         style={getAccentStyle({})}
-        title={`Add "${name}" to ${activeTerminalScope.label} context`}
+        title={activeTerminalScope.addBlocker ?? `Add "${name}" to ${activeTerminalScope.label} context`}
         onClick={(e) => {
           e.stopPropagation();
           onAddContextPath(activeTerminalScope.sessionId, targetPath, isDirectory);
@@ -915,6 +916,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ) : (
                 <button
                   className="context-menu-item"
+                  disabled={Boolean(activeTerminalScope.addBlocker)}
+                  title={activeTerminalScope.addBlocker ?? undefined}
                   onClick={() => {
                     onAddContextPath(
                       activeTerminalScope.sessionId,

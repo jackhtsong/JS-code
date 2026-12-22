@@ -125,8 +125,8 @@ const api = {
     return () => ipcRenderer.removeListener('pty:exit', listener);
   },
 
-  onPtyChatState: (callback: (payload: { id: string } & ChatState) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: { id: string } & ChatState) => {
+  onPtyChatState: (callback: (payload: { id: string; run?: number } & ChatState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { id: string; run?: number } & ChatState) => {
       callback(payload);
     };
     ipcRenderer.on('pty:chatState', listener);

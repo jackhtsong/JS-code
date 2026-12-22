@@ -60,7 +60,7 @@ cfg=$(printf '%s\\n' "$resp" | sed -n 1p)
 prompt=$(printf '%s\\n' "$resp" | sed -n 2p)
 
 trap ':' INT
-claude --mcp-config "$cfg" --append-system-prompt "$prompt" "$@"
+claude --permission-mode acceptEdits --mcp-config "$cfg" --append-system-prompt "$prompt" "$@"
 status=$?
 post /overlord/stop "{$pty}" >/dev/null 2>&1
 exit $status

@@ -32,6 +32,7 @@ export interface PtyAccessEvent {
   id: string;
   status: 'granted' | 'declined';
   path?: string;
+  run?: number;
 }
 
 export interface ActiveTerminalScope {
@@ -43,6 +44,8 @@ export interface ActiveTerminalScope {
   permittedPaths: PermittedContextItem[];
   /** Why items can't be removed right now, or null if they can. */
   removeBlocker: string | null;
+  /** Why folders can't be added right now, or null if they can. */
+  addBlocker: string | null;
 }
 
 export type TerminalLineage =
@@ -74,7 +77,7 @@ export interface TerminalSession {
   requestedContext?: PermittedContextItem[];
   contextNeedsRestart?: boolean;
   /** claude and agy only: unset until the CLI first reports. */
-  chatState?: { idle: boolean; resumable: boolean };
+  chatState?: { idle: boolean; resumable: boolean; asking: boolean };
   status: 'running' | 'exited';
   exitCode?: number;
   minimized: boolean;
@@ -151,7 +154,9 @@ export const CLI_PRESETS: Record<CliKind, CliPresetMeta> = {
   claude: {
     kind: 'claude',
     name: 'claude',
-    command: 'claude',
+    // In auto mode, shell commands can read folders that were never added. This mode edits files in the
+    // added folders without asking, and stops at their edge.
+    command: 'claude --permission-mode acceptEdits',
     accent: '#e28b6a',
     subtleBg: 'rgba(226, 139, 106, 0.16)',
   },
@@ -340,7 +345,7 @@ export interface JsCodeApi {
   ) => () => void;
   /** claude and agy terminals only: whether the CLI is idle, and whether a restart keeps its chat. */
   onPtyChatState: (
-    callback: (payload: { id: string; idle: boolean; resumable: boolean }) => void
+    callback: (payload: { id: string; run?: number; idle: boolean; resumable: boolean; asking: boolean }) => void
   ) => () => void;
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
