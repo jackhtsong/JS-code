@@ -139,6 +139,19 @@ function createWindow(): void {
   // A reload drops every pane, so end the terminals the previous page owned.
   mainWindow.webContents.on('did-navigate', () => ipc?.endSessions());
 
+  const sendFullscreen = (isFullscreen: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:fullscreen', isFullscreen);
+    }
+  };
+  mainWindow.on('enter-full-screen', () => sendFullscreen(true));
+  mainWindow.on('leave-full-screen', () => sendFullscreen(false));
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      sendFullscreen(mainWindow.isFullScreen());
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

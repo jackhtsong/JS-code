@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
 import * as path from 'path';
 import * as fsSync from 'fs';
 
@@ -11,6 +11,35 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   keybindings: Record<string, string>;
   cliViewMode: CliViewMode;
+  uiBgColor: string;
+  uiFrost: number;
+  chatFrost: number;
+  workspaceBgImage?: string;
+}
+
+interface StoredSettings extends Omit<AppSettings, 'workspaceBgImage'> {
+  workspaceBgFile?: string;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+function readWallpaperDataUrl(filename?: string): string | undefined {
+  if (!filename) return undefined;
+  const fullPath = path.join(app.getPath('userData'), path.basename(filename));
+  try {
+    const ext = path.extname(fullPath).toLowerCase();
+    const mime = MIME_BY_EXT[ext] || 'image/png';
+    const buf = fsSync.readFileSync(fullPath);
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return undefined;
+  }
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -20,6 +49,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   showHiddenFiles: false,
   keybindings: {},
   cliViewMode: 'terminal',
+  uiBgColor: '#141416',
+  uiFrost: 60,
+  chatFrost: 40,
 };
 
 function getSettingsPath(): string {
@@ -42,7 +74,7 @@ export function loadSettings(): AppSettings {
     }
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const parsed = JSON.parse(raw) as Partial<StoredSettings>;
     return {
       pinnedRoots: Array.isArray(parsed.pinnedRoots) ? parsed.pinnedRoots : [],
       sidebarWidth:
@@ -56,6 +88,19 @@ export function loadSettings(): AppSettings {
           ? (parsed.keybindings as Record<string, string>)
           : {},
       cliViewMode: parsed.cliViewMode === 'chat' ? 'chat' : 'terminal',
+      uiBgColor:
+        typeof parsed.uiBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.uiBgColor)
+          ? parsed.uiBgColor
+          : DEFAULT_SETTINGS.uiBgColor,
+      uiFrost:
+        typeof parsed.uiFrost === 'number' && Number.isFinite(parsed.uiFrost)
+          ? Math.max(0, Math.min(100, Math.round(parsed.uiFrost / 10) * 10))
+          : DEFAULT_SETTINGS.uiFrost,
+      chatFrost:
+        typeof parsed.chatFrost === 'number' && Number.isFinite(parsed.chatFrost)
+          ? Math.max(0, Math.min(100, Math.round(parsed.chatFrost / 10) * 10))
+          : DEFAULT_SETTINGS.chatFrost,
+      workspaceBgImage: readWallpaperDataUrl(parsed.workspaceBgFile),
     };
   } catch (err) {
     // Keep a copy of the unreadable file so the user's pinned roots etc. can be recovered,
@@ -71,23 +116,72 @@ export function loadSettings(): AppSettings {
   }
 }
 
-export function saveSettings(patch: Partial<AppSettings>): AppSettings {
-  const current = loadSettings();
-  const next: AppSettings = { ...current, ...patch };
+function readStoredSettings(): StoredSettings {
   try {
-    const target = getSettingsPath();
-    fsSync.mkdirSync(path.dirname(target), { recursive: true });
-    // Write atomically: a crash mid-write must never leave a truncated settings file.
-    const tmp = `${target}.${process.pid}.tmp`;
-    fsSync.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
-    fsSync.renameSync(tmp, target);
+    const raw = fsSync.readFileSync(getSettingsPath(), 'utf-8');
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<StoredSettings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function writeStoredSettings(next: StoredSettings): void {
+  const target = getSettingsPath();
+  fsSync.mkdirSync(path.dirname(target), { recursive: true });
+  // Write atomically: a crash mid-write must never leave a truncated settings file.
+  const tmp = `${target}.${process.pid}.tmp`;
+  fsSync.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+  fsSync.renameSync(tmp, target);
+}
+
+export function saveSettings(patch: Partial<AppSettings>): AppSettings {
+  const current = readStoredSettings();
+  const { workspaceBgImage: _ignored, ...cleanPatch } = patch;
+  const next: StoredSettings = { ...current, ...cleanPatch };
+  try {
+    writeStoredSettings(next);
   } catch (err) {
     console.error('Failed to save settings:', err);
   }
-  return next;
+  return loadSettings();
 }
 
 export function registerSettingsIpc(): void {
   ipcMain.handle('settings:get', () => loadSettings());
   ipcMain.handle('settings:save', (_event, patch: Partial<AppSettings>) => saveSettings(patch));
+  ipcMain.handle('settings:pickWallpaper', async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const src = result.filePaths[0];
+    const ext = path.extname(src).toLowerCase() || '.png';
+    const filename = `workspace-bg${ext}`;
+    const dest = path.join(app.getPath('userData'), filename);
+    const current = readStoredSettings();
+    if (current.workspaceBgFile && current.workspaceBgFile !== filename) {
+      try {
+        fsSync.unlinkSync(path.join(app.getPath('userData'), path.basename(current.workspaceBgFile)));
+      } catch {
+        // Ignore missing previous wallpaper
+      }
+    }
+    fsSync.mkdirSync(path.dirname(dest), { recursive: true });
+    fsSync.copyFileSync(src, dest);
+    writeStoredSettings({ ...current, workspaceBgFile: filename });
+    return readWallpaperDataUrl(filename) ?? null;
+  });
+  ipcMain.handle('settings:clearWallpaper', () => {
+    const current = readStoredSettings();
+    if (current.workspaceBgFile) {
+      try {
+        fsSync.unlinkSync(path.join(app.getPath('userData'), path.basename(current.workspaceBgFile)));
+      } catch {
+        // Ignore missing file
+      }
+    }
+    const { workspaceBgFile: _removed, ...rest } = current;
+    writeStoredSettings(rest);
+  });
 }

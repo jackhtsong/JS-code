@@ -9,7 +9,6 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { PanelCloseButton } from '../../components/PanelCloseButton';
 import {
   AgentTarget,
   CLI_PRESETS,
@@ -50,7 +49,7 @@ function errorMessage(err: unknown, fallback: string): string {
   return raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 }
 
-export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
+export const PluginsPanel: React.FC<PluginsPanelProps> = () => {
   const { host } = useModuleApi();
   const [data, setData] = useState<PluginsPayload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -193,20 +192,11 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({ onClose }) => {
   return (
     <aside className="gh-panel">
       <div className="gh-header">
-        <div className="gh-header-top">
-          <div className="gh-header-actions">
+        <div className="skills-subbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
             <button className="icon-btn" onClick={load} title="Refresh" disabled={!!busy}>
               <RefreshCw size={13} className={busy ? 'spin' : undefined} />
             </button>
-            <PanelCloseButton onClose={onClose} title="Close Plugins panel" />
-          </div>
-          <span className="gh-repo-name" style={{ cursor: 'default' }}>
-            Plugins
-          </span>
-        </div>
-
-        <div className="skills-subbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
             <span
               className="skills-path"
               onClick={() => data?.rootDir && host.fs.revealInFinder(data.rootDir)}

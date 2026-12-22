@@ -3,9 +3,14 @@ import type { JsCodeApi } from '../types';
 export interface HostClient {
   readonly platform: string;
   readonly backdrop: 'vibrancy' | 'acrylic' | 'solid';
+  readonly window: {
+    onFullscreen: JsCodeApi['onWindowFullscreen'];
+  };
   readonly settings: {
     get: JsCodeApi['getSettings'];
     save: JsCodeApi['saveSettings'];
+    pickWallpaper: JsCodeApi['pickWallpaper'];
+    clearWallpaper: JsCodeApi['clearWallpaper'];
   };
   readonly fs: {
     getHomeDir: JsCodeApi['getHomeDir'];
@@ -86,9 +91,14 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     get backdrop() {
       return bridge.backdrop;
     },
+    window: {
+      onFullscreen: (...args) => bridge.onWindowFullscreen(...args),
+    },
     settings: {
       get: (...args) => bridge.getSettings(...args),
       save: (...args) => bridge.saveSettings(...args),
+      pickWallpaper: (...args) => bridge.pickWallpaper(...args),
+      clearWallpaper: (...args) => bridge.clearWallpaper(...args),
     },
     fs: {
       getHomeDir: (...args) => bridge.getHomeDir(...args),

@@ -9,7 +9,19 @@ export { SettingsPanel } from './SettingsPanel';
 export interface SettingsPanelState {
   keybindings: KeybindingsMap;
   cliViewMode: CliViewMode;
+  uiBgColor: string;
+  uiFrost: number;
+  chatFrost: number;
+  workspaceBgImage?: string;
   onUpdateCliViewMode: (mode: CliViewMode) => void;
+  onUpdateUiBgColor: (color: string) => void;
+  onCommitUiBgColor: (color: string) => void;
+  onUpdateUiFrost: (frost: number) => void;
+  onCommitUiFrost: (frost: number) => void;
+  onUpdateChatFrost: (frost: number) => void;
+  onCommitChatFrost: (frost: number) => void;
+  onPickWallpaper: () => void;
+  onClearWallpaper: () => void;
   onUpdateKeybinding: (action: KeyAction, shortcut: string) => void;
   onResetKeybindings: () => void;
 }
@@ -28,7 +40,19 @@ export function createSettingsModule(getState: () => SettingsPanelState): Featur
           const {
             keybindings,
             cliViewMode,
+            uiBgColor,
+            uiFrost,
+            chatFrost,
+            workspaceBgImage,
             onUpdateCliViewMode,
+            onUpdateUiBgColor,
+            onCommitUiBgColor,
+            onUpdateUiFrost,
+            onCommitUiFrost,
+            onUpdateChatFrost,
+            onCommitChatFrost,
+            onPickWallpaper,
+            onClearWallpaper,
             onUpdateKeybinding,
             onResetKeybindings,
           } = getState();
@@ -36,7 +60,19 @@ export function createSettingsModule(getState: () => SettingsPanelState): Featur
             <SettingsPanel
               keybindings={keybindings}
               cliViewMode={cliViewMode}
+              uiBgColor={uiBgColor}
+              uiFrost={uiFrost}
+              chatFrost={chatFrost}
+              workspaceBgImage={workspaceBgImage}
               onUpdateCliViewMode={onUpdateCliViewMode}
+              onUpdateUiBgColor={onUpdateUiBgColor}
+              onCommitUiBgColor={onCommitUiBgColor}
+              onUpdateUiFrost={onUpdateUiFrost}
+              onCommitUiFrost={onCommitUiFrost}
+              onUpdateChatFrost={onUpdateChatFrost}
+              onCommitChatFrost={onCommitChatFrost}
+              onPickWallpaper={onPickWallpaper}
+              onClearWallpaper={onClearWallpaper}
               onUpdateKeybinding={onUpdateKeybinding}
               onResetKeybindings={onResetKeybindings}
               onClose={onClose}

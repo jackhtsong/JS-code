@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { FolderPlus, Plus } from 'lucide-react';
 import { useModuleApi, type BasePane } from '../../core';
 import type { DropZone } from '../../types';
@@ -59,6 +59,10 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   onOpenNewFolder,
 }) => {
   const api = useModuleApi();
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const prevTabRef = useRef<string>(activeTabId);
+  const activeAnimsRef = useRef<Map<string, Animation>>(new Map());
 
   // Keep DOM order stable by creation time so swapping, edge-dropping, or prepending panes
   // only updates CSS grid-area/order and never moves DOM nodes (which resets scrollTop in Chromium).
@@ -66,6 +70,107 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
     () => [...panes].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
     [panes]
   );
+
+  const layoutKey = useMemo(() => {
+    const parts = visiblePanes
+      .map((p) => `${p.id}:${gridAreaMap.get(p.id) ?? ''}:${visibleOrderMap.get(p.id) ?? 0}`)
+      .sort();
+    return `${activeTabId}|${effectiveMaximizedId ?? ''}|${parts.join(',')}`;
+  }, [activeTabId, effectiveMaximizedId, visiblePanes, gridAreaMap, visibleOrderMap]);
+
+  // Keep stored pane rects fresh when the grid resizes (window resize, sidebar toggle)
+  // so the next rearrange animates from the true resting positions.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const ro = new ResizeObserver(() => {
+      const next = new Map<string, DOMRect>();
+      for (const el of grid.querySelectorAll<HTMLElement>('[data-pane-id]')) {
+        const id = el.dataset.paneId;
+        if (!id || el.classList.contains('hidden-pane')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) next.set(id, rect);
+      }
+      prevRectsRef.current = next;
+    });
+    ro.observe(grid);
+    return () => ro.disconnect();
+  }, []);
+
+  // FLIP animation whenever panes rearrange (swap, edge-drop, open/close, minimize/maximize).
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+
+    const sameTab = prevTabRef.current === activeTabId;
+    const prevRects = prevRectsRef.current;
+    prevTabRef.current = activeTabId;
+
+    // Cancel any in-flight animations before reading final layout rects.
+    for (const anim of activeAnimsRef.current.values()) {
+      anim.cancel();
+    }
+    activeAnimsRef.current.clear();
+
+    const nextRects = new Map<string, DOMRect>();
+    const els: { id: string; el: HTMLElement; rect: DOMRect }[] = [];
+    for (const el of grid.querySelectorAll<HTMLElement>('[data-pane-id]')) {
+      const id = el.dataset.paneId;
+      if (!id || el.classList.contains('hidden-pane')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        nextRects.set(id, rect);
+        els.push({ id, el, rect });
+      }
+    }
+
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (sameTab && !reduceMotion && prevRects.size > 0) {
+      for (const { id, el, rect } of els) {
+        const prev = prevRects.get(id);
+        if (prev) {
+          const dx = prev.left - rect.left;
+          const dy = prev.top - rect.top;
+          const sx = prev.width / rect.width;
+          const sy = prev.height / rect.height;
+          if (
+            Math.abs(dx) > 1 ||
+            Math.abs(dy) > 1 ||
+            Math.abs(sx - 1) > 0.01 ||
+            Math.abs(sy - 1) > 0.01
+          ) {
+            const anim = el.animate(
+              [
+                {
+                  transformOrigin: 'top left',
+                  transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+                },
+                {
+                  transformOrigin: 'top left',
+                  transform: 'none',
+                },
+              ],
+              { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+            activeAnimsRef.current.set(id, anim);
+            anim.onfinish = () => activeAnimsRef.current.delete(id);
+          }
+        } else {
+          const anim = el.animate(
+            [
+              { opacity: 0.55, transform: 'scale(0.97)' },
+              { opacity: 1, transform: 'none' },
+            ],
+            { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
+          activeAnimsRef.current.set(id, anim);
+          anim.onfinish = () => activeAnimsRef.current.delete(id);
+        }
+      }
+    }
+
+    prevRectsRef.current = nextRects;
+  }, [layoutKey, activeTabId]);
 
   const computeWorkspaceDrop = (
     e: React.DragEvent<HTMLDivElement>,
@@ -140,6 +245,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
 
   return (
     <div
+      ref={gridRef}
       className="terminal-grid-container"
       onDragOver={handleGridDragOver}
       onDragLeave={handleGridDragLeave}
@@ -153,37 +259,39 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
 
       {visiblePanes.length === 0 && (
         <div className="workspace-empty">
-          <div className="empty-shortcuts">
-            <div className="empty-shortcut-row">
-              <span>Launch</span>
-              <span className="kbd-hint">{formatShortcut(keybindings.newFolderLaunch)}</span>
+          <div className="workspace-empty-card">
+            <div className="empty-shortcuts">
+              <div className="empty-shortcut-row">
+                <span>Launch</span>
+                <span className="kbd-hint">{formatShortcut(keybindings.newFolderLaunch)}</span>
+              </div>
+              <div className="empty-shortcut-row">
+                <span>New tab</span>
+                <span className="kbd-hint">{formatShortcut(keybindings.newTab)}</span>
+              </div>
+              <div className="empty-shortcut-row">
+                <span>Launch CLI / terminal</span>
+                <span>Hover any folder</span>
+              </div>
+              <div className="empty-shortcut-row">
+                <span>Open code editor</span>
+                <span>Click any file</span>
+              </div>
+              <div className="empty-shortcut-row">
+                <span>Move pane to new tab</span>
+                <span>Drag header onto +</span>
+              </div>
             </div>
-            <div className="empty-shortcut-row">
-              <span>New tab</span>
-              <span className="kbd-hint">{formatShortcut(keybindings.newTab)}</span>
-            </div>
-            <div className="empty-shortcut-row">
-              <span>Launch CLI / terminal</span>
-              <span>Hover any folder</span>
-            </div>
-            <div className="empty-shortcut-row">
-              <span>Open code editor</span>
-              <span>Click any file</span>
-            </div>
-            <div className="empty-shortcut-row">
-              <span>Move pane to new tab</span>
-              <span>Drag header onto +</span>
-            </div>
-          </div>
-          <div className="empty-actions">
-            {!hasPinnedRoots && (
-              <button className="primary-btn" onClick={onPinRoot}>
-                <Plus size={13} /> Pin Folder
+            <div className="empty-actions">
+              {!hasPinnedRoots && (
+                <button className="primary-btn" onClick={onPinRoot}>
+                  <Plus size={13} /> Pin Folder
+                </button>
+              )}
+              <button className="secondary-btn" onClick={onOpenNewFolder}>
+                <FolderPlus size={13} /> Launch
               </button>
-            )}
-            <button className="secondary-btn" onClick={onOpenNewFolder}>
-              <FolderPlus size={13} /> Launch
-            </button>
+            </div>
           </div>
         </div>
       )}

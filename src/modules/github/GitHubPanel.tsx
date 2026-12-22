@@ -12,7 +12,6 @@ import {
   Clock,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { PanelCloseButton } from '../../components/PanelCloseButton';
 import { GhRepoPayload } from '../../types';
 import { useScrollHover } from '../../hooks/useScrollHover';
 
@@ -63,7 +62,6 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
   activeCwd,
   availableDirs,
   onSelectDir,
-  onClose,
 }) => {
   const { host } = useModuleApi();
   const [tab, setTab] = useState<GhTab>('prs');
@@ -181,52 +179,33 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
   return (
     <aside className="gh-panel" onMouseEnter={handleMouseEnter}>
       <div className="gh-header">
-        <div className="gh-header-top">
-          <div className="gh-header-actions">
+        {availableDirs.length > 0 && (
+          <div className="gh-dir-row">
+            <select
+              className="gh-dir-select"
+              value={activeCwd}
+              onChange={(e) => onSelectDir(e.target.value)}
+              title="Select repository directory"
+            >
+              {availableDirs.map((d) => (
+                <option key={d.path} value={d.path}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
             <button className="icon-btn" onClick={load} title="Refresh GitHub data">
               <RefreshCw size={13} className={loading ? 'spin' : undefined} />
             </button>
-            <PanelCloseButton onClose={onClose} title="Close GitHub panel" />
-          </div>
-          {data?.repo ? (
-            <span
-              className="gh-repo-name"
-              onClick={() => data.repo?.url && host.url.openExternal(data.repo.url)}
-              title={`Open ${data.repo.nameWithOwner} on GitHub`}
-            >
-              {data.repo.nameWithOwner}
-            </span>
-          ) : (
-            <span className="gh-repo-name" style={{ cursor: 'default' }}>
-              GitHub
-            </span>
-          )}
-          {data?.repo?.url && (
-            <div className="gh-header-actions gh-header-actions-right">
+            {data?.repo?.url && (
               <button
                 className="icon-btn"
                 onClick={() => host.url.openExternal(data.repo!.url)}
-                title="Open repo on GitHub"
+                title={`Open ${data.repo.nameWithOwner} on GitHub`}
               >
                 <ExternalLink size={13} />
               </button>
-            </div>
-          )}
-        </div>
-
-        {availableDirs.length > 0 && (
-          <select
-            className="gh-dir-select"
-            value={activeCwd}
-            onChange={(e) => onSelectDir(e.target.value)}
-            title="Select repository directory"
-          >
-            {availableDirs.map((d) => (
-              <option key={d.path} value={d.path}>
-                {d.label}
-              </option>
-            ))}
-          </select>
+            )}
+          </div>
         )}
 
         {data?.repo && (

@@ -100,13 +100,16 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
     >
       <div className="topbar-tabs">
         {sidebarCollapsed && (
-          <button
-            className="icon-btn topbar-sidebar-btn"
-            onClick={onToggleSidebar}
-            title={`Show sidebar (${formatShortcut(keybindings.toggleSidebar)})`}
-          >
-            <PanelLeftOpen size={14} />
-          </button>
+          <div className="sidebar-brand-group topbar-brand-group">
+            <span className="app-brand">JS Code</span>
+            <button
+              className="icon-btn topbar-sidebar-btn"
+              onClick={onToggleSidebar}
+              title={`Show sidebar (${formatShortcut(keybindings.toggleSidebar)})`}
+            >
+              <PanelLeftOpen size={18} />
+            </button>
+          </div>
         )}
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;

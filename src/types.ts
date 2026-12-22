@@ -15,6 +15,10 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   keybindings?: Record<string, string>;
   cliViewMode?: CliViewMode;
+  uiBgColor?: string;
+  uiFrost?: number;
+  chatFrost?: number;
+  workspaceBgImage?: string;
 }
 
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
@@ -330,8 +334,11 @@ export interface UsagePayload {
 export interface JsCodeApi {
   platform: string;
   backdrop: 'vibrancy' | 'acrylic' | 'solid';
+  onWindowFullscreen: (callback: (isFullscreen: boolean) => void) => () => void;
   getSettings: () => Promise<AppSettings>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  pickWallpaper: () => Promise<string | null>;
+  clearWallpaper: () => Promise<void>;
   pickDirectory: () => Promise<string | null>;
   readDir: (dirPath: string, showHidden?: boolean) => Promise<DirEntry[]>;
   createDir: (parentPath: string, folderName: string) => Promise<{ path: string; name: string }>;

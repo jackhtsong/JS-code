@@ -748,46 +748,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }}
     >
       <div className="sidebar-titlebar">
-        <span className="app-brand">JS Code</span>
-        <div className="sidebar-toolbar">
-          <button className="icon-btn" onClick={onPinRoot} title="Pin folder">
-            <Plus size={14} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => {
-              const target = pinnedRoots.find((r) => expanded[r]) || pinnedRoots[0] || '';
-              if (target) startInlineCreate(target, 'file');
-            }}
-            title="New file"
-          >
-            <FilePlus size={13} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => {
-              const target = pinnedRoots.find((r) => expanded[r]) || pinnedRoots[0] || '';
-              if (target) startInlineCreate(target, 'folder');
-              else onOpenNewFolder('');
-            }}
-            title="New folder"
-          >
-            <FolderPlus size={13} />
-          </button>
-          <button
-            className={`icon-btn${showHiddenFiles ? ' active' : ''}`}
-            onClick={onToggleHidden}
-            title={showHiddenFiles ? 'Hide dotfiles' : 'Show dotfiles'}
-          >
-            {showHiddenFiles ? <Eye size={13} /> : <EyeOff size={13} />}
-          </button>
-          <button
-            className="icon-btn"
-            onClick={onCollapse}
-            title="Collapse sidebar"
-          >
-            <PanelLeftClose size={13} />
-          </button>
+        <div className="sidebar-brand-group">
+          <span className="app-brand">JS Code</span>
+          <div className="sidebar-toolbar">
+            <button className="icon-btn" onClick={onCollapse} title="Hide sidebar">
+              <PanelLeftClose size={18} />
+            </button>
+            <button className="icon-btn" onClick={onPinRoot} title="Pin folder">
+              <Plus size={18} />
+            </button>
+            <button
+              className={`icon-btn${showHiddenFiles ? ' active' : ''}`}
+              onClick={onToggleHidden}
+              title={showHiddenFiles ? 'Hide dotfiles' : 'Show dotfiles'}
+            >
+              {showHiddenFiles ? <Eye size={18} /> : <EyeOff size={18} />}
+            </button>
+          </div>
         </div>
       </div>
 

@@ -52,6 +52,10 @@ export const App: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showHiddenFiles, setShowHiddenFiles] = useState(false);
   const [cliViewMode, setCliViewMode] = useState<CliViewMode>('terminal');
+  const [uiBgColor, setUiBgColor] = useState('#141416');
+  const [uiFrost, setUiFrost] = useState(60);
+  const [chatFrost, setChatFrost] = useState(40);
+  const [workspaceBgImage, setWorkspaceBgImage] = useState<string | undefined>(undefined);
   const cliViewModeRef = useRef<CliViewMode>('terminal');
   cliViewModeRef.current = cliViewMode;
 
@@ -83,7 +87,19 @@ export const App: React.FC = () => {
   const settingsStateRef = useRef<SettingsPanelState>({
     keybindings,
     cliViewMode: 'terminal',
+    uiBgColor: '#141416',
+    uiFrost: 60,
+    chatFrost: 40,
+    workspaceBgImage: undefined,
     onUpdateCliViewMode: () => {},
+    onUpdateUiBgColor: () => {},
+    onCommitUiBgColor: () => {},
+    onUpdateUiFrost: () => {},
+    onCommitUiFrost: () => {},
+    onUpdateChatFrost: () => {},
+    onCommitChatFrost: () => {},
+    onPickWallpaper: () => {},
+    onClearWallpaper: () => {},
     onUpdateKeybinding: () => {},
     onResetKeybindings: () => {},
   });
@@ -115,9 +131,25 @@ export const App: React.FC = () => {
       if (settings.cliViewMode === 'chat' || settings.cliViewMode === 'terminal') {
         setCliViewMode(settings.cliViewMode);
       }
+      if (settings.uiBgColor && /^#[0-9a-fA-F]{6}$/.test(settings.uiBgColor)) {
+        setUiBgColor(settings.uiBgColor);
+      }
+      if (typeof settings.uiFrost === 'number') {
+        setUiFrost(Math.max(0, Math.min(100, Math.round(settings.uiFrost / 10) * 10)));
+      }
+      if (typeof settings.chatFrost === 'number') {
+        setChatFrost(Math.max(0, Math.min(100, Math.round(settings.chatFrost / 10) * 10)));
+      }
+      setWorkspaceBgImage(settings.workspaceBgImage);
       if (settings.keybindings) {
         setKeybindings(resolveKeybindings(settings.keybindings));
       }
+    });
+  }, [api]);
+
+  useEffect(() => {
+    return api.host.window.onFullscreen((isFullscreen) => {
+      document.documentElement.classList.toggle('window-fullscreen', isFullscreen);
     });
   }, [api]);
 
@@ -144,6 +176,24 @@ export const App: React.FC = () => {
     api.host.settings.save({ keybindings: next });
   }, [api]);
 
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-bg-color', uiBgColor);
+  }, [uiBgColor]);
+
+  useEffect(() => {
+    const pct = Math.max(0, Math.min(100, Math.round(uiFrost / 10) * 10));
+    const blurPx = pct >= 100 ? 0 : Math.round((pct / 100) * 44);
+    document.documentElement.style.setProperty('--ui-frost-opacity', `${pct}%`);
+    document.documentElement.style.setProperty('--ui-frost-blur', `${blurPx}px`);
+  }, [uiFrost]);
+
+  useEffect(() => {
+    const pct = Math.max(0, Math.min(100, Math.round(chatFrost / 10) * 10));
+    const blurPx = pct >= 100 ? 0 : Math.round((pct / 100) * 44);
+    document.documentElement.style.setProperty('--chat-frost-opacity', `${pct}%`);
+    document.documentElement.style.setProperty('--chat-frost-blur', `${blurPx}px`);
+  }, [chatFrost]);
+
   const handleUpdateCliViewMode = useCallback(
     (mode: CliViewMode) => {
       setCliViewMode(mode);
@@ -151,6 +201,42 @@ export const App: React.FC = () => {
     },
     [api]
   );
+
+  const handleCommitUiBgColor = useCallback(
+    (color: string) => {
+      setUiBgColor(color);
+      api.host.settings.save({ uiBgColor: color });
+    },
+    [api]
+  );
+
+  const handleCommitUiFrost = useCallback(
+    (frost: number) => {
+      const snapped = Math.max(0, Math.min(100, Math.round(frost / 10) * 10));
+      setUiFrost(snapped);
+      api.host.settings.save({ uiFrost: snapped });
+    },
+    [api]
+  );
+
+  const handleCommitChatFrost = useCallback(
+    (frost: number) => {
+      const snapped = Math.max(0, Math.min(100, Math.round(frost / 10) * 10));
+      setChatFrost(snapped);
+      api.host.settings.save({ chatFrost: snapped });
+    },
+    [api]
+  );
+
+  const handlePickWallpaper = useCallback(async () => {
+    const dataUrl = await api.host.settings.pickWallpaper();
+    if (dataUrl) setWorkspaceBgImage(dataUrl);
+  }, [api]);
+
+  const handleClearWallpaper = useCallback(async () => {
+    await api.host.settings.clearWallpaper();
+    setWorkspaceBgImage(undefined);
+  }, [api]);
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -300,7 +386,19 @@ export const App: React.FC = () => {
   settingsStateRef.current = {
     keybindings,
     cliViewMode,
+    uiBgColor,
+    uiFrost,
+    chatFrost,
+    workspaceBgImage,
     onUpdateCliViewMode: handleUpdateCliViewMode,
+    onUpdateUiBgColor: setUiBgColor,
+    onCommitUiBgColor: handleCommitUiBgColor,
+    onUpdateUiFrost: setUiFrost,
+    onCommitUiFrost: handleCommitUiFrost,
+    onUpdateChatFrost: setChatFrost,
+    onCommitChatFrost: handleCommitChatFrost,
+    onPickWallpaper: handlePickWallpaper,
+    onClearWallpaper: handleClearWallpaper,
     onUpdateKeybinding: handleUpdateKeybinding,
     onResetKeybindings: handleResetKeybindings,
   };
@@ -359,7 +457,14 @@ export const App: React.FC = () => {
   }, [ws.panes]);
 
   return (
-    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+    <div
+      className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${workspaceBgImage ? ' has-workspace-bg' : ''}`}
+      style={
+        workspaceBgImage
+          ? ({ ['--workspace-bg-image' as string]: `url("${workspaceBgImage}")` } as React.CSSProperties)
+          : undefined
+      }
+    >
       {!sidebarCollapsed && (
         <Sidebar
           width={sidebarWidth}
@@ -413,43 +518,47 @@ export const App: React.FC = () => {
           }
         />
 
-        <WorkspaceGrid
-          panes={ws.panes}
-          visiblePanes={ws.visiblePanes}
-          activeTabId={ws.activeTabId}
-          homeDir={homeDir}
-          keybindings={keybindings}
-          gridAreaMap={ws.gridAreaMap}
-          visibleOrderMap={ws.visibleOrderMap}
-          effectiveMaximizedId={ws.effectiveMaximizedId}
-          focusedId={ws.focusedId}
-          draggingPaneId={ws.draggingPaneId}
-          workspaceDrop={ws.workspaceDrop}
-          hasPinnedRoots={pinnedRoots.length > 0}
-          onSetWorkspaceDrop={ws.setWorkspaceDrop}
-          onSetDraggingPaneId={ws.setDraggingPaneId}
-          onFocus={ws.setFocusedId}
-          onToggleMaximize={ws.handleToggleMaximize}
-          onMinimize={ws.handleMinimize}
-          onClose={ws.handleClose}
-          onDragStartPane={ws.handleDragStartPane}
-          onDragEndPane={ws.handleDragEndPane}
-          onEdgeDrop={ws.handleWorkspaceEdgeDrop}
-          onSwapPanes={ws.handleSwapPanes}
-          onPinRoot={handlePinRoot}
-          onOpenNewFolder={() =>
-            setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
-          }
-        />
+        <div className="workspace-content">
+          <div className="workspace-stage">
+            <WorkspaceGrid
+              panes={ws.panes}
+              visiblePanes={ws.visiblePanes}
+              activeTabId={ws.activeTabId}
+              homeDir={homeDir}
+              keybindings={keybindings}
+              gridAreaMap={ws.gridAreaMap}
+              visibleOrderMap={ws.visibleOrderMap}
+              effectiveMaximizedId={ws.effectiveMaximizedId}
+              focusedId={ws.focusedId}
+              draggingPaneId={ws.draggingPaneId}
+              workspaceDrop={ws.workspaceDrop}
+              hasPinnedRoots={pinnedRoots.length > 0}
+              onSetWorkspaceDrop={ws.setWorkspaceDrop}
+              onSetDraggingPaneId={ws.setDraggingPaneId}
+              onFocus={ws.setFocusedId}
+              onToggleMaximize={ws.handleToggleMaximize}
+              onMinimize={ws.handleMinimize}
+              onClose={ws.handleClose}
+              onDragStartPane={ws.handleDragStartPane}
+              onDragEndPane={ws.handleDragEndPane}
+              onEdgeDrop={ws.handleWorkspaceEdgeDrop}
+              onSwapPanes={ws.handleSwapPanes}
+              onPinRoot={handlePinRoot}
+              onOpenNewFolder={() =>
+                setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
+              }
+            />
 
-        <MinimizedTray
-          panes={ws.minimizedPanes}
-          onRestore={ws.handleRestore}
-          onClose={ws.handleClose}
-        />
+            <MinimizedTray
+              panes={ws.minimizedPanes}
+              onRestore={ws.handleRestore}
+              onClose={ws.handleClose}
+            />
+          </div>
+
+          {activePanel?.render({ onClose: () => setRightPanel(null) })}
+        </div>
       </main>
-
-      {activePanel?.render({ onClose: () => setRightPanel(null) })}
 
       <NewFolderModal
         isOpen={newFolderModal.open}

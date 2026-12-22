@@ -16,6 +16,10 @@ export interface AppSettings {
   sidebarCollapsed?: boolean;
   showHiddenFiles: boolean;
   cliViewMode?: 'terminal' | 'chat';
+  uiBgColor?: string;
+  uiFrost?: number;
+  chatFrost?: number;
+  workspaceBgImage?: string;
 }
 
 const backdropArg = process.argv.find((arg) => arg.startsWith('--jscode-backdrop='));
@@ -24,11 +28,20 @@ const api = {
   // Platform
   platform: process.platform as string,
   backdrop: (backdropArg?.split('=')[1] ?? 'solid') as 'vibrancy' | 'acrylic' | 'solid',
+  onWindowFullscreen: (callback: (isFullscreen: boolean) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, isFullscreen: boolean) => {
+      callback(isFullscreen);
+    };
+    ipcRenderer.on('window:fullscreen', listener);
+    return () => ipcRenderer.removeListener('window:fullscreen', listener);
+  },
 
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:save', patch),
+  pickWallpaper: (): Promise<string | null> => ipcRenderer.invoke('settings:pickWallpaper'),
+  clearWallpaper: (): Promise<void> => ipcRenderer.invoke('settings:clearWallpaper'),
 
   // Filesystem
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('fs:pickDirectory'),

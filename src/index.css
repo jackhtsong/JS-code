@@ -18,10 +18,12 @@
   /* Keep in sync with MONO_FONT_STACK in src/fonts.ts */
   --font-mono: 'SF Mono', Menlo, 'Cascadia Mono', 'Cascadia Code', Consolas, 'JetBrains Mono', Monaco,
     monospace;
-  /* Sidebar, workspace and right panel share one even fade. It spans so few dark shades
-     that it would show as bands, so a barely visible grain breaks up the steps. */
-  --panel-gradient: linear-gradient(180deg, rgba(14, 14, 14, 0.26) 0%, rgba(0, 0, 0, 0.58) 100%);
-  --panel-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='192'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .06 0 0 0 -.02'/%3E%3C/filter%3E%3Crect width='192' height='192' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* Flat UI background colour & frost strength, customizable in Settings. */
+  --ui-bg-color: #141416;
+  --ui-frost-opacity: 60%;
+  --ui-frost-blur: 26px;
+  --chat-frost-opacity: 40%;
+  --chat-frost-blur: 18px;
   --pane-pad-y: 10px;
   --pane-pad-x: 12px;
 }
@@ -52,7 +54,7 @@ body,
 }
 
 body {
-  background: var(--bg-canvas);
+  background: transparent;
 }
 
 ::-webkit-scrollbar {
@@ -79,15 +81,52 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  position: relative;
+  z-index: 0;
 }
 
-/* Sidebar — pure desktop-vibrancy translucent background, divider starts below topbar */
+.app-shell.has-workspace-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--workspace-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-shell.has-workspace-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--ui-bg-color) var(--ui-frost-opacity, 58%), transparent);
+  backdrop-filter: blur(var(--ui-frost-blur, 26px)) saturate(125%);
+  -webkit-backdrop-filter: blur(var(--ui-frost-blur, 26px)) saturate(125%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-shell.has-workspace-bg > :not(.modal-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
+.app-shell.has-workspace-bg .sidebar,
+.app-shell.has-workspace-bg .gh-panel,
+.app-shell.has-workspace-bg .workspace-main,
+.app-shell.has-workspace-bg .workspace-topbar {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Sidebar — flat frosted UI background (macOS under-window vibrancy provides the desktop blur) */
 .sidebar {
   display: flex;
   flex-direction: column;
-  background: var(--panel-grain), var(--panel-gradient);
-  backdrop-filter: blur(44px) saturate(110%);
-  -webkit-backdrop-filter: blur(44px) saturate(110%);
+  background: color-mix(in srgb, var(--ui-bg-color) var(--ui-frost-opacity, 58%), transparent);
   border-right: none;
   flex-shrink: 0;
   min-width: 282px;
@@ -100,14 +139,39 @@ body {
   padding: 0 8px 0 76px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   background: transparent;
   border-bottom: none;
   -webkit-app-region: drag;
   flex-shrink: 0;
 }
 
+.sidebar-titlebar .icon-btn,
+.topbar-sidebar-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.sidebar-brand-group {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  gap: 8px;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.topbar-brand-group {
+  margin-right: 8px;
+}
+
 .app-brand {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  line-height: 1;
   font-weight: 600;
   font-size: 13.5px;
   letter-spacing: -0.01em;
@@ -119,6 +183,7 @@ body {
 .sidebar-toolbar {
   display: flex;
   align-items: center;
+  height: 26px;
   gap: 2px;
   -webkit-app-region: no-drag;
 }
@@ -701,9 +766,22 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--panel-grain), var(--panel-gradient);
-  backdrop-filter: blur(44px) saturate(110%);
-  -webkit-backdrop-filter: blur(44px) saturate(110%);
+  background: color-mix(in srgb, var(--ui-bg-color) var(--ui-frost-opacity, 58%), transparent);
+}
+
+.workspace-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.workspace-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .workspace-topbar {
@@ -730,17 +808,17 @@ body {
   padding-left: 76px;
 }
 
+:root:not(.platform-darwin) .app-shell.sidebar-collapsed .workspace-topbar,
+:root.window-fullscreen .app-shell.sidebar-collapsed .workspace-topbar {
+  padding-left: 14px;
+}
+
 .app-shell.sidebar-collapsed .terminal-grid-container {
   padding-left: 6px;
 }
 
 .app-shell.sidebar-collapsed .minimized-tray {
   padding-left: 6px;
-}
-
-.topbar-sidebar-btn {
-  flex-shrink: 0;
-  margin-right: 4px;
 }
 
 .topbar-left,
@@ -766,6 +844,7 @@ body {
   align-items: center;
   gap: 6px;
   height: 26px;
+  line-height: 1;
   padding: 0 10px;
   border-radius: 12px;
   color: var(--text-muted);
@@ -930,6 +1009,68 @@ body {
   position: relative;
 }
 
+.app-shell.has-workspace-bg .workspace-empty {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 12, 0.08) 0%,
+      rgba(8, 8, 12, 0.2) 60%,
+      rgba(8, 8, 12, 0.44) 100%
+    ),
+    var(--workspace-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+.app-shell.has-workspace-bg .workspace-empty-card {
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: rgba(14, 14, 18, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+}
+
+.app-shell.has-workspace-bg .chat-pane {
+  background-color: #0e0e12;
+  background-image: var(--workspace-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+.app-shell.has-workspace-bg .chat-pane::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, #0e0e12 var(--chat-frost-opacity, 40%), transparent);
+  backdrop-filter: blur(var(--chat-frost-blur, 18px)) saturate(125%);
+  -webkit-backdrop-filter: blur(var(--chat-frost-blur, 18px)) saturate(125%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-shell.has-workspace-bg .chat-pane.focused::before {
+  background: color-mix(in srgb, #121216 var(--chat-frost-opacity, 40%), transparent);
+}
+
+.app-shell.has-workspace-bg .chat-pane > * {
+  position: relative;
+  z-index: 1;
+}
+
+.app-shell.has-workspace-bg .chat-pane .pane-header {
+  background: color-mix(in srgb, #141418 var(--chat-frost-opacity, 40%), transparent);
+}
+
+.app-shell.has-workspace-bg .chat-pane .chat-composer {
+  background: color-mix(in srgb, #16161a var(--chat-frost-opacity, 40%), rgba(20, 20, 24, 0.35));
+}
+
 /* Empty Canvas — shaped like a single terminal pane */
 .workspace-empty {
   grid-column: 1 / -1;
@@ -943,8 +1084,21 @@ body {
   gap: 16px;
   padding: 24px;
   background: #0d0d0e;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
   overflow: hidden;
+}
+
+.workspace-empty-card {
+  position: fixed;
+  left: 50vw;
+  top: 50vh;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  z-index: 2;
 }
 
 .empty-shortcuts {
@@ -1507,7 +1661,7 @@ body {
   color: var(--text-primary);
 }
 
-/* Right GitHub & Plugins Panel — matches left sidebar gradient, borderless */
+/* Right GitHub & Plugins Panel — matches flat frosted UI background, borderless */
 .gh-panel {
   width: 340px;
   flex-shrink: 0;
@@ -1515,19 +1669,28 @@ body {
   display: flex;
   flex-direction: column;
   position: relative;
-  background: var(--panel-grain), var(--panel-gradient);
-  backdrop-filter: blur(44px) saturate(110%);
-  -webkit-backdrop-filter: blur(44px) saturate(110%);
+  background: color-mix(in srgb, var(--ui-bg-color) var(--ui-frost-opacity, 58%), transparent);
   border-left: none;
 }
 
 .gh-header {
-  padding: 0 12px 12px;
+  padding: 8px 12px 12px;
   border-bottom: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.gh-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gh-dir-row .gh-dir-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .gh-header-top {
@@ -1963,11 +2126,30 @@ body {
 
 /* Settings / Keybindings Panel */
 .settings-panel .gh-header {
-  padding: 0 24px 16px;
+  padding: 0 24px 4px;
+}
+
+.settings-panel .gh-header-actions {
+  margin-left: -6px;
 }
 
 .settings-group {
   padding: 16px 24px 12px;
+}
+
+.settings-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.settings-group-header .settings-group-title {
+  margin-bottom: 0;
+}
+
+.settings-group-header .icon-btn {
+  margin-right: -6px;
 }
 
 .settings-group-title {
@@ -1984,8 +2166,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: 0 -10px;
-  padding: 10px;
+  margin: 0 -8px;
+  padding: 8px;
   border-radius: 10px;
 }
 
@@ -2053,6 +2235,131 @@ body {
 .settings-seg-btn.active {
   background: var(--bg-active);
   color: var(--text-primary);
+}
+
+.settings-color-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.settings-color-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-color-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-color-meta .icon-btn,
+.settings-wallpaper-actions .icon-btn {
+  margin-right: -6px;
+}
+
+.settings-color-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.settings-color-hex {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.settings-color-presets {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+
+.settings-preset-swatch {
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+}
+
+.settings-preset-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.settings-preset-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1px #ffffff;
+}
+
+.settings-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-slider-label {
+  width: 40px;
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.settings-color-slider {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.settings-color-slider.hue {
+  background: linear-gradient(
+    90deg,
+    hsl(0 65% 45%),
+    hsl(60 65% 45%),
+    hsl(120 65% 45%),
+    hsl(180 65% 45%),
+    hsl(240 65% 45%),
+    hsl(300 65% 45%),
+    hsl(360 65% 45%)
+  );
+}
+
+.settings-color-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #0b0b0e;
+  cursor: pointer;
+}
+
+.settings-wallpaper-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-wallpaper-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
 }
 
 /* Chat GUI Pane */
@@ -2343,7 +2650,6 @@ body {
   border-radius: 18px;
   background: #161619;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.03);
 }
 
 .chat-composer:focus-within {
@@ -2846,7 +3152,8 @@ body {
 }
 
 /* No traffic lights to leave room for. */
-:root:not(.platform-darwin) .sidebar-titlebar {
+:root:not(.platform-darwin) .sidebar-titlebar,
+:root.window-fullscreen .sidebar-titlebar {
   padding-left: 14px;
 }
 
@@ -2887,13 +3194,13 @@ body {
 /* Without acrylic (Windows 10, Linux) nothing shows through the window, so make
    the layers opaque rather than letting them sit washed out on a flat colour. */
 :root.backdrop-solid body {
-  background: #141414;
+  background: var(--ui-bg-color);
 }
 
 :root.backdrop-solid .sidebar,
 :root.backdrop-solid .gh-panel,
 :root.backdrop-solid .workspace-main {
-  background: var(--panel-grain), linear-gradient(180deg, #1a1a1a 0%, #0e0e0e 100%);
+  background: var(--ui-bg-color);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
