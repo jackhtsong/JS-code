@@ -193,6 +193,9 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   isVisibleRef.current = isVisible;
   const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const scrollCleanupRef = useRef<(() => void) | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const lastJumpRef = useRef<number | null>(null);
 
   useEffect(() => {
     keybindingsRef.current = keybindings;
@@ -228,11 +231,29 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     saveFnRef.current = handleSave;
   }, [handleSave]);
 
+  /** Go to the session's target, once per `jumpSeq`. A hidden pane can't scroll, so it jumps when shown. */
+  const jumpToTarget = useCallback(() => {
+    const view = viewRef.current;
+    const { targetLine, targetColumn = 1, jumpSeq = 0 } = sessionRef.current;
+    if (!view || !isVisibleRef.current) return;
+    if (targetLine === undefined || lastJumpRef.current === jumpSeq) return;
+    lastJumpRef.current = jumpSeq;
+    const { doc } = view.state;
+    const line = doc.line(Math.max(1, Math.min(targetLine, doc.lines)));
+    const pos = line.from + Math.max(0, Math.min(targetColumn - 1, line.length));
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+    });
+    view.focus();
+  }, []);
+
   const loadFile = useCallback(async () => {
     setLoading(true);
     setError(null);
     setSaveError(null);
     const docBefore = viewRef.current?.state.doc;
+    const jumpBefore = lastJumpRef.current;
     const res = await host.fs.readFile(session.filePath);
     setLoading(false);
     if (!res.ok) {
@@ -259,6 +280,9 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       viewRef.current.dispatch({
         changes: { from: 0, to: viewRef.current.state.doc.length, insert: content },
       });
+      // Replacing the text moved the cursor: redo a jump that was made during the read.
+      lastJumpRef.current = jumpBefore;
+      jumpToTarget();
       return;
     }
 
@@ -358,6 +382,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scrollCleanupRef.current = () => scroller.removeEventListener('scroll', onScroll);
+    jumpToTarget();
   }, [host, session.filePath, session.id, onDirtyChange]);
 
   useEffect(() => {
@@ -377,6 +402,9 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     scroller.scrollTop = scrollPosRef.current.top;
     scroller.scrollLeft = scrollPosRef.current.left;
   }, [isVisible, isMaximized, gridArea, gridOrder]);
+
+  // After the layout effect above, so a jump wins over the restored scroll position.
+  useEffect(jumpToTarget, [session.jumpSeq, isVisible]);
 
   useEffect(() => {
     if (isVisible && isFocused) {
