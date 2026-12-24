@@ -64,6 +64,8 @@ export interface WorkspaceController<TPane extends BasePane = BasePane> {
   panesRef: React.MutableRefObject<TPane[]>;
   activeTabIdRef: React.MutableRefObject<string>;
   focusedIdRef: React.MutableRefObject<string | null>;
+  /** The pane that covers the active tab, if any. */
+  maximizedIdRef: React.MutableRefObject<string | null>;
   setPanes: React.Dispatch<React.SetStateAction<TPane[]>>;
   setFocusedId: React.Dispatch<React.SetStateAction<string | null>>;
   addPane: (pane: TPane, opts?: AddOptions) => void;
@@ -411,6 +413,8 @@ export function useWorkspace<TPane extends BasePane>() {
 
   const effectiveMaximizedId =
     maximizedId && activeTabPanes.some((p) => p.id === maximizedId) ? maximizedId : null;
+  const maximizedIdRef = useRef<string | null>(null);
+  maximizedIdRef.current = effectiveMaximizedId;
   const bigSlot: BigSlot =
     activeTab?.bigSlot ?? (activeLayout === 'vertical' ? 'top' : 'left');
 
@@ -437,6 +441,7 @@ export function useWorkspace<TPane extends BasePane>() {
       panesRef,
       activeTabIdRef,
       focusedIdRef,
+      maximizedIdRef,
       setPanes,
       setFocusedId,
       addPane,

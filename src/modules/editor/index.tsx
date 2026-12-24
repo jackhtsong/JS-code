@@ -8,12 +8,23 @@ import { EditorPane } from './EditorPane';
 
 export { EditorPane } from './EditorPane';
 
+export type OpenEditorPayload = string | { filePath: string; line?: number; column?: number };
+
 export function createEditorModule(ws: WorkspaceController<WorkspacePane>): FeatureModule {
-  const openFile = (filePath: string) => {
+  const openFile = (filePath: string, line?: number, column?: number) => {
     const current = ws.panesRef.current;
     const existing = current.find((p) => p.kind === 'editor' && p.filePath === filePath);
     if (existing) {
       ws.focusExistingPane(existing.id);
+      if (line !== undefined) {
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'editor' && p.id === existing.id
+              ? { ...p, targetLine: line, targetColumn: column, jumpSeq: (p.jumpSeq ?? 0) + 1 }
+              : p
+          )
+        );
+      }
       return;
     }
 
@@ -46,6 +57,8 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
         dirty: false,
         minimized: false,
         createdAt: Date.now(),
+        targetLine: line,
+        targetColumn: column,
       };
       ws.replacePane(targetEditor.id, nextEditor);
       return;
@@ -60,6 +73,8 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
       dirty: false,
       minimized: false,
       createdAt: Date.now(),
+      targetLine: line,
+      targetColumn: column,
     };
     ws.addPane(newEditor);
   };
@@ -131,8 +146,11 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
         open: openFile,
       });
 
-      const unsubCmd = api.commands.register<string>('editor:open', (filePath) => {
-        if (filePath) openFile(filePath);
+      const unsubCmd = api.commands.register<OpenEditorPayload>('editor:open', (payload) => {
+        if (!payload) return;
+        const { filePath, line, column } =
+          typeof payload === 'string' ? { filePath: payload } : payload;
+        if (filePath) openFile(filePath, line, column);
       });
 
       const unsubRenamed = api.events.on('fs:renamed', ({ oldPath, newPath }) => {

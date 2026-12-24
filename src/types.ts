@@ -147,6 +147,10 @@ export interface EditorSession {
   dirty: boolean;
   minimized: boolean;
   createdAt: number;
+  /** Where to put the cursor, 1-based. Each new `jumpSeq` jumps there again. */
+  targetLine?: number;
+  targetColumn?: number;
+  jumpSeq?: number;
 }
 
 export interface DiffSession {
