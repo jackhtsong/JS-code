@@ -27,6 +27,7 @@ import {
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { createOverlordModule } from './modules/overlord';
+import { registerAgentHandoff } from './modules/audit/agentHandoff';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
 import { Sidebar } from './modules/sidebar';
 import {
@@ -116,6 +117,7 @@ export const App: React.FC = () => {
       createPluginsModule(),
       createGitHubModule(() => githubStateRef.current),
       createSettingsModule(() => settingsStateRef.current),
+      { id: 'audit-handoff', register: (moduleApi) => registerAgentHandoff(moduleApi, ws.controller) },
     ]);
     setModulesVersion((v) => v + 1);
     return cleanup;
