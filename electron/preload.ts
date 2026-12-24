@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { AuditProgressEvent, AuditReport, AuditRunOptions, AuditToolDetection } from './audit/types';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { ChatCli, ChatState } from './agentChats';
@@ -77,6 +78,17 @@ const api = {
     };
     ipcRenderer.on('git:changed', listener);
     return () => ipcRenderer.removeListener('git:changed', listener);
+  },
+  detectAudit: (cwd: string): Promise<AuditToolDetection> => ipcRenderer.invoke('audit:detect', cwd),
+  runAudit: (opts: AuditRunOptions): Promise<AuditReport> => ipcRenderer.invoke('audit:run', opts),
+  cancelAudit: (repoRoot: string): Promise<void> => ipcRenderer.invoke('audit:cancel', repoRoot),
+  getCachedAudit: (cwd: string): Promise<AuditReport | null> => ipcRenderer.invoke('audit:getCached', cwd),
+  onAuditProgress: (callback: (event: AuditProgressEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: AuditProgressEvent) => {
+      callback(event);
+    };
+    ipcRenderer.on('audit:progress', listener);
+    return () => ipcRenderer.removeListener('audit:progress', listener);
   },
   getCliUsage: (force?: boolean): Promise<unknown> => ipcRenderer.invoke('usage:get', force),
   listPlugins: (): Promise<unknown> => ipcRenderer.invoke('plugins:list'),
