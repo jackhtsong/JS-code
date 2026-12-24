@@ -2,6 +2,7 @@ export type KeyAction =
   | 'newFolderLaunch'
   | 'newTab'
   | 'toggleSidebar'
+  | 'toggleAudit'
   | 'toggleGitHub'
   | 'togglePlugins'
   | 'toggleSettings'
@@ -19,6 +20,7 @@ const MAC_KEYBINDINGS: KeybindingsMap = {
   newFolderLaunch: 'Mod+Shift+N',
   newTab: 'Mod+T',
   toggleSidebar: 'Mod+B',
+  toggleAudit: 'Mod+Shift+A',
   toggleGitHub: 'Mod+G',
   togglePlugins: 'Mod+Shift+S',
   toggleSettings: 'Mod+,',
@@ -65,6 +67,7 @@ export const APP_ACTIONS: KeyAction[] = [
   'newFolderLaunch',
   'newTab',
   'toggleSidebar',
+  'toggleAudit',
   'toggleGitHub',
   'togglePlugins',
   'toggleSettings',
@@ -80,6 +83,7 @@ export const KEY_ACTIONS: KeyActionMeta[] = [
   { action: 'newFolderLaunch', label: 'Launch', group: 'Workspace' },
   { action: 'newTab', label: 'New tab', group: 'Workspace' },
   { action: 'toggleSidebar', label: 'Toggle sidebar', group: 'Workspace' },
+  { action: 'toggleAudit', label: 'Toggle Audit panel', group: 'Workspace' },
   { action: 'toggleGitHub', label: 'Toggle GitHub panel', group: 'Workspace' },
   { action: 'togglePlugins', label: 'Toggle Plugins panel', group: 'Workspace' },
   { action: 'toggleSettings', label: 'Toggle Settings', group: 'Workspace' },

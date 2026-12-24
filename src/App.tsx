@@ -24,6 +24,7 @@ import {
   addContextBlocker,
   removeContextBlocker,
 } from './modules/terminal';
+import { createAuditModule } from './modules/audit';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { createOverlordModule } from './modules/overlord';
@@ -114,6 +115,7 @@ export const App: React.FC = () => {
       }),
       createOverlordModule(ws.controller),
       createPluginsModule(),
+      createAuditModule(() => githubStateRef.current),
       createGitHubModule(() => githubStateRef.current),
       createSettingsModule(() => settingsStateRef.current),
     ]);

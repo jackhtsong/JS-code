@@ -55,6 +55,15 @@ export interface HostClient {
   readonly github: {
     fetch: JsCodeApi['fetchGitHub'];
   };
+  /** Call the other members only when `available` is true. */
+  readonly audit: {
+    readonly available: boolean;
+    detect: NonNullable<JsCodeApi['detectAudit']>;
+    run: NonNullable<JsCodeApi['runAudit']>;
+    cancel: NonNullable<JsCodeApi['cancelAudit']>;
+    getCached: NonNullable<JsCodeApi['getCachedAudit']>;
+    onProgress: NonNullable<JsCodeApi['onAuditProgress']>;
+  };
   readonly plugins: {
     list: JsCodeApi['listPlugins'];
     install: JsCodeApi['installPlugin'];
@@ -142,6 +151,16 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     },
     github: {
       fetch: (...args) => bridge.fetchGitHub(...args),
+    },
+    audit: {
+      get available() {
+        return Boolean(bridge.runAudit);
+      },
+      detect: (...args) => bridge.detectAudit!(...args),
+      run: (...args) => bridge.runAudit!(...args),
+      cancel: (...args) => bridge.cancelAudit!(...args),
+      getCached: (...args) => bridge.getCachedAudit!(...args),
+      onProgress: (...args) => bridge.onAuditProgress!(...args),
     },
     plugins: {
       list: (...args) => bridge.listPlugins(...args),
