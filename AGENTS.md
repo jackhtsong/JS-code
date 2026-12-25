@@ -63,6 +63,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
 
 - `npm run dev` — Run Vite dev server and Electron together.
 - `npm run typecheck` — Typecheck both renderer (`tsconfig.json`) and main process (`tsconfig.electron.json`).
+- `npm run verify:chat-lifecycle` — Run the TLA+ / TLC model check for Terminal/Chat conversation lifecycle (`verification/chat-lifecycle/`).
 - `npm run build` — Production build (`vite build && tsc -p tsconfig.electron.json`).
 - `npm start` — Build and launch Electron.
 - `npm run rebuild` — Rebuild `node-pty` for Electron if native module loading fails.
@@ -76,3 +77,5 @@ Before finishing any code change, run:
 npm run typecheck
 npm run build
 ```
+
+When editing Terminal/Chat process or conversation lifecycle code (`electron/ipc/pty.ts`, `electron/ptyManager.ts`, `electron/agentChats.ts`, `electron/chat/chatManager.ts`, `src/modules/terminal/index.tsx`, `src/modules/chat/ChatPane.tsx`), follow `.agents/skills/verify-chat-lifecycle/SKILL.md` and run `npm run verify:chat-lifecycle` to check the TLA+ model and keep it in sync.

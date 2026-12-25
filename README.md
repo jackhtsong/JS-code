@@ -37,6 +37,7 @@ npm run rebuild
 - `npm start` — Build and launch the app
 - `npm run build` — Build the UI and Electron code
 - `npm run typecheck` — Check TypeScript types
+- `npm run verify:chat-lifecycle` — Run the TLA+ / TLC model check for Terminal/Chat conversation lifecycle (requires Java 11+)
 - `npm run rebuild` — Rebuild `node-pty` for Electron
 
 ## Default shortcuts
@@ -59,3 +60,4 @@ All shortcuts can be changed in Settings (`Cmd + ,`).
 
 - `src/` — React UI (sidebar, terminal, editor, diff viewer, side panels)
 - `electron/` — Electron main process, terminal sessions (`node-pty`), Git/GitHub, plugins/skills, and usage tracking
+- `verification/` — Formal TLA+ models and runners (Terminal/Chat conversation lifecycle)
