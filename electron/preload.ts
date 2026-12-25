@@ -3,6 +3,12 @@ import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { ChatCli, ChatState } from './agentChats';
 import type { ChatCliKind, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './chat/types';
+import type {
+  AuditProgressEvent,
+  AuditReport,
+  AuditRunOptions,
+  AuditToolDetection,
+} from './audit/types';
 
 export interface DirEntry {
   name: string;
@@ -201,6 +207,23 @@ const api = {
     };
     ipcRenderer.on('overlord:ended', listener);
     return () => ipcRenderer.removeListener('overlord:ended', listener);
+  },
+
+  // Audit
+  detectAudit: (cwd: string): Promise<AuditToolDetection> =>
+    ipcRenderer.invoke('audit:detect', cwd),
+  runAudit: (opts: AuditRunOptions): Promise<AuditReport> =>
+    ipcRenderer.invoke('audit:run', opts),
+  cancelAudit: (repoRoot: string): Promise<void> =>
+    ipcRenderer.invoke('audit:cancel', repoRoot),
+  getCachedAudit: (cwd: string): Promise<AuditReport | null> =>
+    ipcRenderer.invoke('audit:getCached', cwd),
+  onAuditProgress: (callback: (payload: AuditProgressEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: AuditProgressEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on('audit:progress', listener);
+    return () => ipcRenderer.removeListener('audit:progress', listener);
   },
 };
 

@@ -1,4 +1,10 @@
-import type { JsCodeApi } from '../types';
+import type {
+  AuditProgressEvent,
+  AuditReport,
+  AuditRunOptions,
+  AuditToolDetection,
+  JsCodeApi,
+} from '../types';
 
 export interface HostClient {
   readonly platform: string;
@@ -80,6 +86,13 @@ export interface HostClient {
     onClose: JsCodeApi['onOverlordClose'];
     onStarted: JsCodeApi['onOverlordStarted'];
     onEnded: JsCodeApi['onOverlordEnded'];
+  };
+  readonly audit: {
+    detect: (cwd: string) => Promise<AuditToolDetection>;
+    run: (opts: AuditRunOptions) => Promise<AuditReport>;
+    cancel: (repoRoot: string) => Promise<void>;
+    getCached: (cwd: string) => Promise<AuditReport | null>;
+    onProgress: (cb: (event: AuditProgressEvent) => void) => () => void;
   };
 }
 
@@ -168,6 +181,45 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       onClose: (...args) => bridge.onOverlordClose(...args),
       onStarted: (...args) => bridge.onOverlordStarted(...args),
       onEnded: (...args) => bridge.onOverlordEnded(...args),
+    },
+    audit: {
+      detect: (cwd) =>
+        bridge.detectAudit
+          ? bridge.detectAudit(cwd)
+          : Promise.resolve({
+              ok: false,
+              linters: [],
+              coverageTools: [],
+              existingCoverageFiles: [],
+              error: 'Audit engine unavailable.',
+            }),
+      run: (opts) =>
+        bridge.runAudit
+          ? bridge.runAudit(opts)
+          : Promise.resolve({
+              ok: false,
+              repoRoot: opts.cwd,
+              branch: '',
+              ranAt: Date.now(),
+              durationMs: 0,
+              status: 'warnings',
+              tests: { ran: false },
+              summary: {
+                errors: 0,
+                warnings: 0,
+                overallCoveragePct: null,
+                diffCoveragePct: null,
+              },
+              diagnostics: [],
+              coverage: [],
+              changedFiles: [],
+              error: 'Audit engine unavailable.',
+            }),
+      cancel: (repoRoot) =>
+        bridge.cancelAudit ? bridge.cancelAudit(repoRoot) : Promise.resolve(),
+      getCached: (cwd) =>
+        bridge.getCachedAudit ? bridge.getCachedAudit(cwd) : Promise.resolve(null),
+      onProgress: (cb) => (bridge.onAuditProgress ? bridge.onAuditProgress(cb) : () => {}),
     },
   };
 }

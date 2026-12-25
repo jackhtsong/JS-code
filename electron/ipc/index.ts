@@ -5,6 +5,7 @@ import { registerPtyIpc } from './pty';
 import { registerChatIpc } from './chat';
 import { registerOverlordIpc } from './overlord';
 import { registerGitIpc } from './git';
+import { registerAuditIpc } from './audit';
 import { registerGitHubIpc } from './github';
 import { registerPluginsIpc } from './plugins';
 import { registerUsageIpc } from './usage';
@@ -28,6 +29,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   const disposeChat = registerChatIpc(ctx, pty.agentChats, pty.ptyManager);
   const disposeOverlord = registerOverlordIpc(ctx, pty.ptyManager, pty.agentChats);
   const disposeGit = registerGitIpc(ctx);
+  const disposeAudit = registerAuditIpc(ctx);
   registerGitHubIpc();
   registerPluginsIpc();
   registerUsageIpc();
@@ -37,6 +39,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
     pty.dispose();
     disposeChat();
     disposeGit();
+    disposeAudit();
   };
   return {
     endSessions,
