@@ -42,6 +42,7 @@ import { useModuleApi } from '../../core';
 import { EditorSession } from '../../types';
 import { KeybindingsMap, formatShortcut, matchesShortcut } from '../../keybindings';
 import { formatShortPath } from '../../paths';
+import { clampEditorPosition } from './editorJump';
 
 interface EditorPaneProps {
   session: EditorSession;
@@ -193,6 +194,40 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   isVisibleRef.current = isVisible;
   const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const scrollCleanupRef = useRef<(() => void) | null>(null);
+  const targetLineRef = useRef<number | undefined>(session.targetLine);
+  targetLineRef.current = session.targetLine;
+  const targetColumnRef = useRef<number | undefined>(session.targetColumn);
+  targetColumnRef.current = session.targetColumn;
+  const jumpSeqRef = useRef<number | undefined>(session.jumpSeq);
+  jumpSeqRef.current = session.jumpSeq;
+  const handledJumpSeqRef = useRef<number | undefined>(undefined);
+
+  const jumpToTarget = useCallback(
+    (view: EditorView, targetLine: number, targetColumn?: number) => {
+      const { lineNumber } = clampEditorPosition(view.state.doc.lines, 0, targetLine, targetColumn);
+      const line = view.state.doc.line(lineNumber);
+      const { columnOffset } = clampEditorPosition(
+        view.state.doc.lines,
+        line.length,
+        targetLine,
+        targetColumn
+      );
+      const pos = line.from + columnOffset;
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+      });
+      view.focus();
+      const scroller = view.scrollDOM;
+      scrollPosRef.current = { top: scroller.scrollTop, left: scroller.scrollLeft };
+      requestAnimationFrame(() => {
+        if (viewRef.current === view) {
+          scrollPosRef.current = { top: scroller.scrollTop, left: scroller.scrollLeft };
+        }
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     keybindingsRef.current = keybindings;
@@ -358,17 +393,32 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scrollCleanupRef.current = () => scroller.removeEventListener('scroll', onScroll);
-  }, [host, session.filePath, session.id, onDirtyChange]);
+
+    if (targetLineRef.current !== undefined) {
+      handledJumpSeqRef.current = jumpSeqRef.current;
+      jumpToTarget(view, targetLineRef.current, targetColumnRef.current);
+    }
+  }, [host, session.filePath, session.id, onDirtyChange, jumpToTarget]);
 
   useEffect(() => {
     loadFile();
     return () => {
+      handledJumpSeqRef.current = undefined;
       scrollCleanupRef.current?.();
       scrollCleanupRef.current = null;
       viewRef.current?.destroy();
       viewRef.current = null;
     };
   }, [session.id]);
+
+  useEffect(() => {
+    if (session.jumpSeq === undefined) return;
+    if (handledJumpSeqRef.current === session.jumpSeq) return;
+    const view = viewRef.current;
+    if (!view || targetLineRef.current === undefined) return;
+    handledJumpSeqRef.current = session.jumpSeq;
+    jumpToTarget(view, targetLineRef.current, targetColumnRef.current);
+  }, [session.jumpSeq, jumpToTarget]);
 
   useLayoutEffect(() => {
     if (!isVisible) return;

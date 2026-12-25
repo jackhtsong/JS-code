@@ -5,15 +5,34 @@ import type { EditorSession, WorkspacePane } from '../../types';
 import { basename, dirname } from '../../paths';
 import { makeWorkspaceId, type WorkspaceController } from '../workspace';
 import { EditorPane } from './EditorPane';
+import { normalizeOpenEditorPayload, type OpenEditorPayload } from './editorJump';
 
 export { EditorPane } from './EditorPane';
+export type { OpenEditorPayload } from './editorJump';
 
 export function createEditorModule(ws: WorkspaceController<WorkspacePane>): FeatureModule {
-  const openFile = (filePath: string) => {
+  const openFile = (payload: OpenEditorPayload) => {
+    const { filePath, line, column } = normalizeOpenEditorPayload(payload);
+    if (!filePath) return;
+
     const current = ws.panesRef.current;
     const existing = current.find((p) => p.kind === 'editor' && p.filePath === filePath);
     if (existing) {
       ws.focusExistingPane(existing.id);
+      if (line !== undefined) {
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'editor' && p.id === existing.id
+              ? {
+                  ...p,
+                  targetLine: line,
+                  targetColumn: column,
+                  jumpSeq: (p.jumpSeq ?? 0) + 1,
+                }
+              : p
+          )
+        );
+      }
       return;
     }
 
@@ -26,6 +45,11 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
       editorsInTab.find((p) => p.id === focusedId && !p.minimized) ||
       editorsInTab.find((p) => !p.minimized) ||
       editorsInTab[0];
+
+    const jumpProps =
+      line !== undefined
+        ? { targetLine: line, targetColumn: column, jumpSeq: 1 }
+        : { targetLine: undefined, targetColumn: column, jumpSeq: undefined };
 
     if (targetEditor) {
       if (
@@ -46,6 +70,7 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
         dirty: false,
         minimized: false,
         createdAt: Date.now(),
+        ...jumpProps,
       };
       ws.replacePane(targetEditor.id, nextEditor);
       return;
@@ -60,6 +85,7 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
       dirty: false,
       minimized: false,
       createdAt: Date.now(),
+      ...jumpProps,
     };
     ws.addPane(newEditor);
   };
@@ -131,8 +157,8 @@ export function createEditorModule(ws: WorkspaceController<WorkspacePane>): Feat
         open: openFile,
       });
 
-      const unsubCmd = api.commands.register<string>('editor:open', (filePath) => {
-        if (filePath) openFile(filePath);
+      const unsubCmd = api.commands.register<OpenEditorPayload>('editor:open', (payload) => {
+        if (payload) openFile(payload);
       });
 
       const unsubRenamed = api.events.on('fs:renamed', ({ oldPath, newPath }) => {
