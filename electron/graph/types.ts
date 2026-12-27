@@ -77,6 +77,8 @@ export interface GraphEdge {
 export interface GraphStats {
   /** Source files found, including any past the cap. */
   totalFiles: number;
+  /** Files whose text could not be read, usually for lack of permission. They keep an empty card. */
+  unreadable: number;
   symbols: number;
   edges: number;
   pythonParser?: 'ast' | 'fallback';

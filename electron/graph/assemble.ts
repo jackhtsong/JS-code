@@ -185,8 +185,8 @@ export function assembleGraph(
   files: AnalyzedFile[],
   analysis: Analysis,
   manifestEntries: Set<string>,
-  /** Files left out by the cap could be the ones that use a file, so nothing is called unused. */
-  truncated: boolean
+  /** Files that were not read could be the ones that use a file, so nothing is called unused. */
+  isPartial: boolean
 ): { files: GraphFileNode[]; edges: GraphEdge[]; cycles: string[][] } {
   const references = [...analysis.references, ...connectEndpoints(analysis.endpoints)];
   const edges = mergeReferences(references);
@@ -236,7 +236,7 @@ export function assembleGraph(
       language: file.language,
       loc: file.loc,
       isEntryPoint: isEntry,
-      isUnused: !truncated && !isEntry && !referenced.has(relPath),
+      isUnused: !isPartial && !isEntry && !referenced.has(relPath),
       symbols: (symbolsByFile.get(relPath) ?? []).sort((a, b) => a.line - b.line),
     };
   });

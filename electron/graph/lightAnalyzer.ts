@@ -190,6 +190,8 @@ export function analyzeLightly(
     const file: Parsed = { fileId, language, lines, code, definitions: [] };
     let lastType: string | undefined;
     code.forEach((line, i) => {
+      const implemented = language === 'rust' && /^\s*(?:unsafe\s+)?impl\b(?:<.*?>)?\s+(?:.*\sfor\s+)?(?:\w+::)*(\w+)/.exec(line);
+      if (implemented) lastType = implemented[1];
       for (const [pattern, kind] of rules.definitions) {
         const name = pattern.exec(line)?.[1];
         if (!name || KEYWORDS.has(name)) continue;
@@ -202,7 +204,10 @@ export function analyzeLightly(
         file.definitions.push({ line: i + 1, name, id });
         const key = `${language}:${name}`;
         const goReceiver = /^func\s+\([^)]*?(\w+)(?:\[[^\]]*\])?\)/.exec(line)?.[1];
-        const owner = kind === 'class' ? undefined : language === 'go' ? goReceiver : lastType;
+        // A Kotlin extension or a top-level function belongs to no type, wherever it is written.
+        const isFree = !/^\s/.test(line) || /\bfun\s+(?:<[^>]*>\s*)?\w+\./.test(line);
+        const owner =
+          kind === 'class' ? undefined : language === 'go' ? goReceiver : isFree ? undefined : lastType;
         if (kind === 'class') lastType = name;
         definers.set(key, [...(definers.get(key) ?? []), { fileId, id, owner }]);
         break;
@@ -239,7 +244,14 @@ export function analyzeLightly(
       const key = `${owner}|${target}`;
       let known = mentions.get(key);
       if (known === undefined) {
-        known = new RegExp(`\\b(${owner}|${path.posix.basename(stemPath(target)).replace(/\W/g, '.')})\\b`, 'i').test(text);
+        const stem = path.posix.basename(stemPath(target)).replace(/\W/g, '.');
+        const named = new RegExp(`\\b((?:new)?${owner}|${stem})\\b`, 'i');
+        // A Go field's type is often declared in another file of the same package.
+        const samePackage =
+          language === 'go'
+            ? parsed.filter((p) => p.fileId !== target && path.posix.dirname(p.fileId) === dir)
+            : [];
+        known = named.test(text) || samePackage.some((p) => named.test(p.code.join('\n')));
         mentions.set(key, known);
       }
       return known;

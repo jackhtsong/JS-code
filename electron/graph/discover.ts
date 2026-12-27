@@ -100,6 +100,14 @@ async function gitListFiles(dir: string): Promise<string[] | null> {
   }
 }
 
+/** A folder like that with nothing listed is one its repo ignores, and still worth showing when pinned. */
+async function isBelowRepoTop(dir: string): Promise<boolean> {
+  return execFileAsync('git', ['rev-parse', '--show-prefix'], { cwd: dir, env: buildEnv() }).then(
+    ({ stdout }) => stdout.trim() !== '',
+    () => false
+  );
+}
+
 /** False for a symlink: it can lead back into this repo, or out to another one. */
 async function isRepoFolder(dir: string): Promise<boolean> {
   try {
@@ -113,8 +121,7 @@ async function isRepoFolder(dir: string): Promise<boolean> {
 async function listFiles(dir: string, prefix: string, tryGit: boolean): Promise<string[]> {
   if (tryGit) {
     const listed = await gitListFiles(dir);
-    // Nothing listed: an empty repo, or a pinned folder that its parent repo ignores.
-    if (listed && listed.length > 0) {
+    if (listed && (listed.length > 0 || !(await isBelowRepoTop(dir)))) {
       // A submodule's name can look like a source file: libs/three.js
       const gitmodules = listed.includes('.gitmodules')
         ? await fs.readFile(path.join(dir, '.gitmodules'), 'utf-8').catch(() => '')

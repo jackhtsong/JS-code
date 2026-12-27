@@ -23,14 +23,17 @@ const CODE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '
 
 /** Loaded by Next.js by name or place, without an import. */
 const NEXT_FILE =
-  /^(src\/)?(pages\/.+|app\/(.+\/)?(page|layout|route|loading|error|global-error|not-found|template|default|icon|sitemap|robots|manifest|opengraph-image)|middleware|instrumentation)\.[jt]sx?$/;
+  /^(src\/)?(pages\/.+|app\/(.+\/)?(page|layout|route|loading|error|global-error|not-found|template|default|icon|sitemap|robots|manifest|opengraph-image|twitter-image)|middleware|proxy|instrumentation|instrumentation-client)\.[jt]sx?$/;
 
-/** Null for a file that can't be read: deleted since it was listed, or not permitted. */
-function readText(absPath: string): string | null {
+type ReadResult = { text: string } | { missing: boolean };
+
+function readText(absPath: string): ReadResult {
   try {
-    return fs.readFileSync(absPath, 'utf-8').replace(/^\uFEFF/, '');
-  } catch {
-    return null;
+    const bytes = fs.readFileSync(absPath);
+    const isUtf16 = bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe;
+    return { text: bytes.toString(isUtf16 ? 'utf16le' : 'utf-8').replace(/^\uFEFF/, '') };
+  } catch (err) {
+    return { missing: (err as NodeJS.ErrnoException).code === 'ENOENT' };
   }
 }
 
@@ -53,7 +56,8 @@ function manifestEntryFiles(rootDir: string, manifests: string[], known: Set<str
 
   for (const manifest of manifests) {
     const dir = path.posix.dirname(manifest);
-    const text = readText(path.join(rootDir, manifest)) ?? '';
+    const read = readText(path.join(rootDir, manifest));
+    const text = 'text' in read ? read.text : '';
     if (manifest.endsWith('index.html')) {
       for (const m of text.matchAll(/<script[^>]+src=["']([^"']+)/g)) add(dir, m[1]);
     } else if (manifest.endsWith('package.json')) {
@@ -95,10 +99,16 @@ async function build(
 
   const truncated = sources.length > maxFiles;
   const texts = new Map<string, string>();
+  let unreadable = 0;
   const selected = sources.slice(0, maxFiles).filter(({ relPath }) => {
-    const text = readText(path.join(realRoot, relPath));
-    if (text !== null) texts.set(relPath, text);
-    return text !== null;
+    const read = readText(path.join(realRoot, relPath));
+    if ('text' in read) texts.set(relPath, read.text);
+    else if (read.missing) return false; // deleted since it was listed
+    else {
+      texts.set(relPath, '');
+      unreadable++;
+    }
+    return true;
   });
   const files: AnalyzedFile[] = selected.map((f) => ({
     ...f,
@@ -131,7 +141,7 @@ async function build(
     files,
     analysis,
     manifestEntryFiles(realRoot, manifests, known),
-    truncated
+    truncated || unreadable > 0
   );
   return {
     type: 'done',
@@ -146,6 +156,7 @@ async function build(
       cycles,
       stats: {
         totalFiles: sources.length,
+        unreadable,
         symbols: analysis.symbols.size,
         edges: edges.length,
         pythonParser,

@@ -53,7 +53,8 @@ def annotation(node):
 def from_regex(route):
     """A regex route in the notation of path()."""
     route = re.sub(r"\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)", r"<\1>", route.lstrip("^").rstrip("$"))
-    return re.sub(r"\((?:[^()]|\([^()]*\))*\)", "<x>", route)
+    route = re.sub(r"\((?:[^()]|\([^()]*\))*\)", "<x>", route)
+    return re.sub(r"\\(\W)", r"\1", route.replace("/?", "/"))
 
 class Reader(ast.NodeVisitor):
     def __init__(self, source):
@@ -68,16 +69,20 @@ class Reader(ast.NodeVisitor):
         before = line.encode("utf-8")[: node.col_offset].decode("utf-8", "ignore")
         return {"line": node.lineno, "column": len(before.encode("utf-16-le")) // 2 + 1}
 
+    def deferred(self):
+        # A class body runs when its module loads. A function body does not.
+        return self.type_only or (bool(self.scope) and self.scope != self.classes[-1:])
+
     def where(self):
         return ".".join(self.scope) or None
 
     def visit_Import(self, node):
         for a in node.names:
-            self.out["imports"].append(dict(self.at(node), module=a.name, level=0, name=None, alias=a.asname, deferred=self.type_only or bool(self.scope)))
+            self.out["imports"].append(dict(self.at(node), module=a.name, level=0, name=None, alias=a.asname, deferred=self.deferred()))
 
     def visit_ImportFrom(self, node):
         for a in node.names:
-            self.out["imports"].append(dict(self.at(node), module=node.module or "", level=node.level, name=a.name, alias=a.asname, deferred=self.type_only or bool(self.scope)))
+            self.out["imports"].append(dict(self.at(node), module=node.module or "", level=node.level, name=a.name, alias=a.asname, deferred=self.deferred()))
 
     def visit_If(self, node):
         test = ast.dump(node.test)

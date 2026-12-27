@@ -246,9 +246,10 @@ const GraphBody: React.FC<{
     );
   };
 
+  const isPartial = graph.truncated || graph.stats.unreadable > 0;
   const counts: Partial<Record<GraphLens, number>> = {
     cycles: graph.cycles.length,
-    unused: graph.truncated ? undefined : graph.files.filter((f) => f.isUnused).length,
+    unused: isPartial ? undefined : graph.files.filter((f) => f.isUnused).length,
     impact: graph.files.filter((f) => f.gitStatus).length,
   };
 
@@ -293,11 +294,11 @@ const GraphBody: React.FC<{
             <button
               key={lens.id}
               title={
-                lens.id === 'unused' && graph.truncated
-                  ? 'Scan all files first: a file left out may use one of these'
+                lens.id === 'unused' && isPartial
+                  ? 'Not known: some files were not read, and could use these'
                   : lens.title
               }
-              disabled={lens.id === 'unused' && graph.truncated}
+              disabled={lens.id === 'unused' && isPartial}
               className={settings.lens === lens.id ? 'active' : undefined}
               onClick={() => {
                 patch({ lens: lens.id });
@@ -396,6 +397,12 @@ const GraphBody: React.FC<{
         <div className="graph-notice">
           Showing {graph.files.length} of {graph.stats.totalFiles} files, starting from the top folders.
           <button onClick={onScanAll}>Scan all {graph.stats.totalFiles}</button>
+        </div>
+      )}
+
+      {graph.stats.unreadable > 0 && (
+        <div className="graph-notice">
+          {graph.stats.unreadable} files could not be read, so their connections are missing.
         </div>
       )}
 

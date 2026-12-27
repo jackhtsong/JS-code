@@ -84,6 +84,16 @@ function runAstHelper(
   });
 }
 
+/** The same as from_regex in the helper. */
+function fromRegex(route: string): string {
+  return route
+    .replace(/^\^|\$$/g, '')
+    .replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, '<$1>')
+    .replace(/\((?:[^()]|\([^()]*\))*\)/g, '<x>')
+    .replace(/\/\?/g, '/')
+    .replace(/\\(\W)/g, '$1');
+}
+
 /** Line-based stand-in for the AST helper: no python on this machine, or a file it can't parse. */
 export function parsePythonLightly(source: string): PythonFacts {
   const facts: PythonFacts = {
@@ -120,14 +130,14 @@ export function parsePythonLightly(source: string): PythonFacts {
       for (const part of m[3].split(',')) {
         const [name, alias] = part.trim().split(/\s+as\s+/);
         if (!name) continue;
-        facts.imports.push({ ...at, module: m[2], level: m[1].length, name, alias: alias ?? null, deferred: Boolean(scope) });
+        facts.imports.push({ ...at, module: m[2], level: m[1].length, name, alias: alias ?? null, deferred: Boolean(scope) && scope.kind !== 'class' });
       }
       return;
     }
     if ((m = /^\s*import\s+(.+)$/.exec(code))) {
       for (const part of m[1].split(',')) {
         const [module, alias] = part.trim().split(/\s+as\s+/);
-        facts.imports.push({ ...at, module, level: 0, name: null, alias: alias ?? null, deferred: Boolean(scope) });
+        facts.imports.push({ ...at, module, level: 0, name: null, alias: alias ?? null, deferred: Boolean(scope) && scope.kind !== 'class' });
       }
       return;
     }
@@ -176,11 +186,12 @@ export function parsePythonLightly(source: string): PythonFacts {
       const replaces = m[2] === 'register_blueprint' && prefix !== undefined;
       facts.mounts.push({ parent: m[1], child: m[3], prefix: prefix ?? '', replaces });
     }
-    if ((m = /\bpath\(\s*r?["']([^"']*)["']\s*,\s*(include\(\s*["']?)?([\w.]+)/.exec(code))) {
-      if (m[2]) facts.mounts.push({ ...at, parent: 'urlpatterns', child: m[3], prefix: m[1], urls: true });
+    if ((m = /\b(path|re_path|url)\(\s*r?["']([^"']*)["']\s*,\s*(include\(\s*["']?)?([\w.]+)/.exec(code))) {
+      const route = m[1] === 'path' ? m[2] : fromRegex(m[2]);
+      if (m[3]) facts.mounts.push({ ...at, parent: 'urlpatterns', child: m[4], prefix: route, urls: true });
       else {
-        const view = m[3].replace(/\.as_view$/, '');
-        facts.routes.push({ ...at, router: 'urlpatterns', method: 'ANY', route: m[1], handler: null, view });
+        const view = m[4].replace(/\.as_view$/, '');
+        facts.routes.push({ ...at, router: 'urlpatterns', method: 'ANY', route, handler: null, view });
       }
     }
     const http = /(?<![\w.])([\w.]*(?:request|http|client|session|api)\w*)\.(get|post|put|patch|delete)\(\s*(f?)["']([^"']+)/gi;
@@ -262,12 +273,16 @@ class PythonResolver {
       const joined = asPath ? path.posix.join(base, asPath) : base;
       return joined === '.' ? this.fileAt('__init__') : this.fileAt(joined);
     }
-    if (!asPath || STANDARD_MODULES.has(name.split('.')[0])) return null;
+    if (!asPath) return null;
+    // The root comes before Python's own modules, so a package there can share a name: profile.models
+    if (STANDARD_MODULES.has(name.split('.')[0])) return asPath.includes('/') ? this.fileAt(asPath) : null;
+    const isScript = this.facts.get(fromFile)?.main;
     // The folder on sys.path may be the repo root or any folder above the importing file.
     for (let base = dir; ; base = path.posix.dirname(base)) {
       const prefix = base === '.' ? '' : `${base}/`;
-      // A package's own folder is not searched: a plain `import redis` never means a sibling redis.py.
-      const isPackage = this.facts.has(`${prefix}__init__.py`);
+      // A package's own folder is only searched for a script run from it. Elsewhere in a package,
+      // `import redis` never means a sibling redis.py.
+      const isPackage = !(isScript && base === dir) && this.facts.has(`${prefix}__init__.py`);
       const found = isPackage ? null : this.fileAt(prefix + asPath);
       if (found && found !== fromFile) return found;
       if (base === '.') break;
@@ -394,7 +409,7 @@ class PythonResolver {
 
 /** Loaded by Django by name. */
 const DJANGO_FILE =
-  /(^|\/)(settings|urls|admin|apps)\.py$|(^|\/)(settings|management\/commands|templatetags)\/[^/]+\.py$/;
+  /(^|\/)(settings|urls|admin|apps|models)\.py$|(^|\/)(settings|management\/commands|templatetags)\/[^/]+\.py$/;
 
 export async function analyzePython(
   rootDir: string,

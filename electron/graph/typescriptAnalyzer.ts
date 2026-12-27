@@ -74,22 +74,68 @@ function withBundlerLookup(options: ts.CompilerOptions): ts.CompilerOptions {
     : options;
 }
 
+type PackageJson = Record<string, unknown>;
+
+function readPackage(absPath: string): PackageJson {
+  try {
+    const json: unknown = JSON.parse((ts.sys.readFile(absPath) ?? '').replace(/^\uFEFF/, ''));
+    return json && typeof json === 'object' ? (json as PackageJson) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Folders that npm, yarn, or pnpm treat as packages of this repo. */
+function workspacePatterns(
+  rootDir: string,
+  packages: Array<{ dir: string; json: PackageJson }>
+): RegExp[] {
+  const globs = packages.flatMap(({ dir, json }) => {
+    const { workspaces } = json;
+    const listed = Array.isArray(workspaces) ? workspaces : (workspaces as PackageJson | undefined)?.packages;
+    return Array.isArray(listed) ? listed.map((g) => path.posix.join(dir, String(g))) : [];
+  });
+  const pnpm = ts.sys.readFile(path.join(rootDir, 'pnpm-workspace.yaml')) ?? '';
+  const pnpmPackages = /^packages:[ \t]*\r?\n((?:[ \t]*(?:-.*|#.*)?\r?\n?)*)/m.exec(pnpm)?.[1] ?? '';
+  for (const m of pnpmPackages.matchAll(/^\s*-\s*["']?([^"'#\s]+)/gm)) globs.push(path.posix.normalize(m[1]));
+  return globs
+    .filter((g) => !g.startsWith('!'))
+    .map((g) => {
+      const pattern = g
+        .replace(/\/$/, '')
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*+/g, (stars) => (stars.length > 1 ? '.*' : '[^/]*'));
+      return new RegExp(`^${pattern}$`);
+    });
+}
+
 /** Points the packages of a monorepo at their source: their `main` is build output, or not installed. */
 function workspacePaths(rootDir: string, files: Set<string>, manifests: string[]): ts.MapLike<string[]> {
   const paths: ts.MapLike<string[]> = {};
-  for (const manifest of manifests) {
-    const dir = path.posix.dirname(manifest);
-    if (dir === '.' || !manifest.endsWith('package.json')) continue;
-    let name: unknown;
-    try {
-      name = JSON.parse((ts.sys.readFile(path.join(rootDir, manifest)) ?? '').replace(/^\uFEFF/, '')).name;
-    } catch {
-      continue;
-    }
-    if (typeof name !== 'string' || !name) continue;
-    const entry = ['src/index', 'index', 'src/main', 'lib/index']
-      .flatMap((stem) => ['.ts', '.tsx', '.js', '.jsx', '.mjs'].map((ext) => `${dir}/${stem}${ext}`))
-      .find((f) => files.has(f));
+  const packages = manifests
+    .filter((m) => path.posix.basename(m) === 'package.json')
+    .map((m) => ({ dir: path.posix.dirname(m), json: readPackage(path.join(rootDir, m)) }));
+  const members = workspacePatterns(rootDir, packages);
+  // Without a workspace list, a name that is installed from the registry means that package.
+  const installed = new Set(
+    packages.flatMap(({ json }) =>
+      Object.entries({ ...(json.dependencies as object), ...(json.devDependencies as object) })
+        .filter(([, version]) => !/^(workspace|file|link|portal):|^\*$/.test(String(version)))
+        .map(([name]) => name)
+    )
+  );
+  for (const { dir, json } of packages) {
+    const { name } = json;
+    if (dir === '.' || typeof name !== 'string' || !name) continue;
+    if (members.length > 0 ? !members.some((m) => m.test(dir)) : installed.has(name)) continue;
+    const own = (json.exports as Record<string, unknown> | undefined)?.['.'] ?? json.exports;
+    const declared = [json.source, json.module, json.main, json.types, own, ...Object.values(Object(own))]
+      .filter((v) => typeof v === 'string')
+      .map((v) => path.posix.join(dir, v));
+    const guessed = ['src/index', 'index', 'src/main', 'lib/index'].flatMap((stem) =>
+      ['.ts', '.tsx', '.js', '.jsx', '.mjs'].map((ext) => `${dir}/${stem}${ext}`)
+    );
+    const entry = [...declared, ...guessed].find((f) => files.has(f));
     if (entry) paths[name] = [path.join(rootDir, entry)];
     paths[`${name}/*`] = [path.join(rootDir, dir, '*'), path.join(rootDir, dir, 'src/*')];
   }
@@ -114,7 +160,13 @@ const OUTPUT_OPTIONS = [
  * Gives every file the options of the tsconfig that includes it, else of the closest one above it
  * (tests often sit outside `include` but use the same path aliases), else defaults.
  */
-function groupByConfig(rootDir: string, files: string[], manifests: string[]): ProgramGroup[] {
+function groupByConfig(
+  rootDir: string,
+  files: string[],
+  manifests: string[],
+  /** Files without imports or exports. What they declare is global in their program. */
+  scripts: Set<string>
+): ProgramGroup[] {
   const packages = workspacePaths(rootDir, new Set(files), manifests);
   const prepare = (raw: ts.CompilerOptions): ts.CompilerOptions => {
     const options: ts.CompilerOptions = {
@@ -164,7 +216,8 @@ function groupByConfig(rootDir: string, files: string[], manifests: string[]): P
   const merged = new Map<string, ProgramGroup>();
   for (const { options, files: members } of [...configs, rest]) {
     if (members.length === 0) continue;
-    const key = JSON.stringify(options);
+    const isShareable = !members.some((f) => scripts.has(f));
+    const key = isShareable ? JSON.stringify(options) : `own:${merged.size}`;
     const group = merged.get(key);
     if (group) group.files.push(...members);
     else merged.set(key, { options, files: members });
@@ -181,6 +234,15 @@ function isFunctionLike(node: ts.Expression | undefined): boolean {
     : false;
 }
 
+/** `(req, res) => ...`, which only a server calls. */
+function takesRequest(node: ts.Expression): boolean {
+  return (
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+    node.parameters.length >= 2 &&
+    /^_?(req|request)$/.test(node.parameters[0].name.getText())
+  );
+}
+
 function functionKind(name: string, fileId: string): GraphSymbolKind {
   if (/^use[A-Z]/.test(name)) return 'hook';
   if (/^[A-Z]/.test(name) && /\.[jt]sx$/.test(fileId)) return 'component';
@@ -195,6 +257,20 @@ function signatureOf(node: ts.Node, source: ts.SourceFile): string | undefined {
   if (!fn || !ts.isFunctionLike(fn)) return undefined;
   const params = fn.parameters.map((p) => p.name.getText(source).replace(/\s+/g, ' ')).join(', ');
   return `(${params})`;
+}
+
+const MAX_DEPTH = 5000;
+
+/** Generated code this deep takes the type checker minutes, or overflows its stack and loses the whole group. */
+function isTooDeep(source: ts.SourceFile): boolean {
+  let level: ts.Node[] = [source];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > MAX_DEPTH) return true;
+    const next: ts.Node[] = [];
+    for (const node of level) ts.forEachChild(node, (child) => void next.push(child));
+    level = next;
+  }
+  return false;
 }
 
 /** Finds declarations by position, so a symbol from one program can be named in another. */
@@ -315,15 +391,25 @@ function collectSymbols(
 
 const MAX_TEXT_HOPS = 8;
 
+/** An empty value is a placeholder, and one set elsewhere in its file is only a starting value. */
+function isReassigned(property: ts.PropertyAssignment): boolean {
+  if (ts.isStringLiteralLike(property.initializer) && !property.initializer.text) return true;
+  const name = property.name.getText().replace(/\W/g, '\\$&');
+  return new RegExp(`\\.${name}\\s*(?:[+?|&]{0,2}=(?![=>]))`).test(property.getSourceFile().text);
+}
+
 /** What a name stands for: the value of a `const`, or of a property in an object literal. */
 function constantValue(node: ts.Expression, checker: ts.TypeChecker): ts.Expression | undefined {
   let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   const decl = symbol?.valueDeclaration;
   if (!decl) return undefined;
-  if (ts.isPropertyAssignment(decl)) return decl.initializer;
+  if (ts.isPropertyAssignment(decl)) return isReassigned(decl) ? undefined : decl.initializer;
   const isConst = ts.isVariableDeclaration(decl) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const;
-  return isConst || ts.isPropertyDeclaration(decl)
+  const isFixed =
+    ts.isPropertyDeclaration(decl) &&
+    Boolean(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Readonly);
+  return isConst || isFixed
     ? (decl as ts.VariableDeclaration | ts.PropertyDeclaration).initializer
     : undefined;
 }
@@ -354,6 +440,11 @@ function textOf(node: ts.Expression, checker: ts.TypeChecker, hops = 0): string 
     return value ? textOf(value, checker, hops + 1) : null;
   }
   return null;
+}
+
+function isInFunction(node: ts.Node): boolean {
+  for (let n = node.parent; n; n = n.parent) if (ts.isFunctionLike(n)) return true;
+  return false;
 }
 
 function propertyOf(node: ts.Expression | undefined, name: string): ts.Expression | undefined {
@@ -394,15 +485,18 @@ export function analyzeTypeScript(
 
   // Symbols first, for every file, because a call can target a file in another program.
   onProgress(`Reading ${files.length} TypeScript and JavaScript files...`);
+  const scripts = new Set<string>();
   const parseable = files.filter((fileId) => {
     try {
       const source = ts.createSourceFile(fileId, texts.get(fileId)!, ts.ScriptTarget.Latest, true);
       collectSymbols(source, fileId, analysis, declared);
-      return true;
+      if (!ts.isExternalModule(source) && !/\brequire\s*\(|\bexports\b/.test(source.text)) scripts.add(fileId);
+      return !isTooDeep(source);
     } catch {
       return false; // Generated code nested too deep for the parser. It keeps its card, without details.
     }
   });
+  const checkable = new Set(parseable);
 
   /** The JavaScript file that a hand-written `foo.d.ts` next to it describes. */
   const implementationOf = (fileId: string): string => {
@@ -684,7 +778,8 @@ export function analyzeTypeScript(
           hasHandler &&
           (SERVER_FACTORY.test(init) ||
             SERVER_NAME.test(routerNode.getText(source)) ||
-            (isFunctionLike(last) && !ONLY_CLIENT_NAME.test(routerNode.getText(source))));
+            (isFunctionLike(last) &&
+              (takesRequest(last) || !ONLY_CLIENT_NAME.test(routerNode.getText(source)))));
         if (isServer) {
           const { line, column } = siteOf(callee.name);
           const name = method === 'all' ? 'ANY' : method.toUpperCase();
@@ -696,13 +791,25 @@ export function analyzeTypeScript(
     };
 
     /** Types run nothing, but `import('./types').Options` still refers to a file. */
+    let decoratedClasses = 0;
     const visitType = (node: ts.Node): void => {
+      // emitDecoratorMetadata keeps the types that decorated code mentions, and so their imports.
+      if (decoratedClasses > 0 && ts.isIdentifier(node)) usedAsValue.add(node.text);
       if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
         addImport(node.argument.literal as ts.Expression, true);
       }
       ts.forEachChild(node, visitType);
     };
     const visit = (node: ts.Node): void => {
+      const isDecorated =
+        Boolean(options.emitDecoratorMetadata) &&
+        ts.isClassLike(node) &&
+        [node, ...node.members].some((n) => ts.canHaveDecorators(n) && ts.getDecorators(n)?.length);
+      if (isDecorated) decoratedClasses++;
+      visitNode(node);
+      if (isDecorated) decoratedClasses--;
+    };
+    const visitNode = (node: ts.Node): void => {
       if (ts.isIdentifier(node)) {
         usedAsValue.add(node.text);
         return;
@@ -719,7 +826,7 @@ export function analyzeTypeScript(
         if (callee.kind === ts.SyntaxKind.ImportKeyword && first) {
           addImport(first, true);
         } else if (ts.isIdentifier(callee)) {
-          if (callee.text === 'require' && first) addImport(first, false);
+          if (callee.text === 'require' && first) addImport(first, isInFunction(node));
           else if (callee.text === 'fetch') addHttpCall(methodIn(second, 'GET'), first, node);
           else if (callee.text === 'axios' && first) {
             const isConfig = ts.isObjectLiteralExpression(first);
@@ -752,11 +859,9 @@ export function analyzeTypeScript(
       }
       if (ts.isExpressionWithTypeArguments(node)) {
         // `extends mix(Base)` runs. `implements Shape` is erased.
-        const isExtended =
-          ts.isHeritageClause(node.parent) &&
-          node.parent.token === ts.SyntaxKind.ExtendsKeyword &&
-          ts.isClassLike(node.parent.parent);
-        if (isExtended) visit(node.expression);
+        const isErasedClause =
+          ts.isHeritageClause(node.parent) && node.parent.token === ts.SyntaxKind.ImplementsKeyword;
+        if (!isErasedClause) visit(node.expression);
         node.typeArguments?.forEach(visitType);
       } else if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
         visitType(node);
@@ -803,6 +908,9 @@ export function analyzeTypeScript(
     const readSource = host.getSourceFile.bind(host);
     const libraryDir = host.getDefaultLibLocation?.() ?? '';
     host.getSourceFile = (fileName, target, ...rest) => {
+      // Another file can import one that is too deep, and would bring it back in.
+      const fileId = toFileId(fileName);
+      if (fileId && !checkable.has(fileId)) return ts.createSourceFile(fileName, 'export {}', target, true);
       if (!libraryDir || !fileName.startsWith(libraryDir)) return readSource(fileName, target, ...rest);
       const key = `${fileName}|${typeof target === 'object' ? target.languageVersion : target}`;
       if (!libraries.has(key)) libraries.set(key, readSource(fileName, target, ...rest));
@@ -840,7 +948,7 @@ export function analyzeTypeScript(
       if (++done % 100 === 0) onProgress(`Tracing calls (${done} of ${files.length} files)...`);
     }
   };
-  for (const group of groupByConfig(rootDir, parseable, manifests)) {
+  for (const group of groupByConfig(rootDir, parseable, manifests, scripts)) {
     try {
       analyzeGroup(group);
     } catch {
