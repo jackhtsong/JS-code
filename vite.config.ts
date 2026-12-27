@@ -50,6 +50,10 @@ export default defineConfig({
             return 'vendor-codemirror';
           }
           if (id.includes('lucide-react')) return 'vendor-icons';
+          // Before the React rule, which `@xyflow/react/` also matches.
+          if (/node_modules\/(@xyflow|@dagrejs|d3-|zustand|classcat|use-sync-external-store)/.test(id)) {
+            return 'vendor-graph';
+          }
           if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
             return 'vendor-react';
           }

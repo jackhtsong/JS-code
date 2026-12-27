@@ -1,6 +1,7 @@
 export interface AppEventMap {
   'fs:renamed': { oldPath: string; newPath: string };
   'fs:trashed': { path: string };
+  'fs:saved': { path: string };
   'fs:refresh': undefined;
   'pane:focused': { paneId: string; kind: string; cwd?: string };
   'pty:exited': { id: string; exitCode: number; signal?: number };

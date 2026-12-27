@@ -9,6 +9,12 @@ import type {
   AuditRunOptions,
   AuditToolDetection,
 } from './audit/types';
+import type {
+  CachedGraph,
+  GraphBuildOptions,
+  GraphBuildResult,
+  GraphProgressEvent,
+} from './graph/types';
 
 export interface DirEntry {
   name: string;
@@ -224,6 +230,20 @@ const api = {
     };
     ipcRenderer.on('audit:progress', listener);
     return () => ipcRenderer.removeListener('audit:progress', listener);
+  },
+
+  // Repo graph
+  buildGraph: (opts: GraphBuildOptions): Promise<GraphBuildResult> =>
+    ipcRenderer.invoke('graph:build', opts),
+  cancelGraph: (rootDir: string): Promise<void> => ipcRenderer.invoke('graph:cancel', rootDir),
+  getCachedGraph: (rootDir: string): Promise<CachedGraph | null> =>
+    ipcRenderer.invoke('graph:getCached', rootDir),
+  onGraphProgress: (callback: (payload: GraphProgressEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: GraphProgressEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on('graph:progress', listener);
+    return () => ipcRenderer.removeListener('graph:progress', listener);
   },
 };
 
