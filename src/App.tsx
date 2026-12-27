@@ -570,6 +570,7 @@ export const App: React.FC = () => {
           title={ws.closeTabPrompt.title}
           message={ws.closeTabPrompt.message}
           confirmLabel="Close tab"
+          focusCancel={ws.closeTabPrompt.losesChanges}
           onConfirm={ws.confirmCloseTab}
           onCancel={ws.cancelCloseTab}
         />

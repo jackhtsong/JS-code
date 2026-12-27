@@ -600,14 +600,15 @@ export function agentsAt(
   return [...kinds];
 }
 
-/** Agents in folders that have no box of their own, such as a root without source files. */
+/** Agents in folders that have no box, such as a root without source files. */
 export function agentsOffCanvas(
   agents: WorkspaceBadges['agents'],
-  view: Pick<GraphView, 'nodes'>
+  view: Pick<GraphView, 'nodes' | 'scope'>
 ): Array<{ folder: FolderKey; kinds: CliKind[] }> {
+  // Every folder above a card has a box too, up to the scope.
+  const hasBox = (at: FolderKey) =>
+    (!view.scope || isInFolder(at, view.scope)) && view.nodes.some((n) => isInFolder(n.folder, at));
   return [...agents]
-    .filter(([at]) =>
-      view.nodes.every((n) => (n.type === 'file' ? n.folder !== at : !isInFolder(at, n.folder)))
-    )
+    .filter(([at]) => !hasBox(at) && !view.nodes.some((n) => n.type === 'folder' && isInFolder(at, n.folder)))
     .map(([folder, kinds]) => ({ folder, kinds }));
 }

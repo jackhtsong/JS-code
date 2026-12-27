@@ -198,17 +198,20 @@ function countLabel({ kind, weight }: ViewEdge): string {
   return `${weight} ${kind}${isCountable && weight !== 1 ? 's' : ''}`;
 }
 
-/** Lines between the same two ends lie on top of each other, so they share one label. */
+const sourceEnd = (e: ViewEdge) => e.sourceSymbolId ?? e.source;
+const targetEnd = (e: ViewEdge) => e.targetSymbolId ?? e.target;
+
+/** Lines from one end to another lie on top of each other, so they share one label. */
 function edgeLabels(edges: ViewEdge[]): Map<string, string> {
   const byEnds = new Map<string, ViewEdge[]>();
   for (const e of edges) {
-    const ends = `${e.sourceSymbolId ?? e.source}|${e.targetSymbolId ?? e.target}`;
+    const ends = `${sourceEnd(e)}|${targetEnd(e)}`;
     byEnds.set(ends, [...(byEnds.get(ends) ?? []), e]);
   }
   return new Map([...byEnds.values()].map((group) => [group[0].id, group.map(countLabel).join(', ')]));
 }
 
-function toFlowEdge(edge: ViewEdge, label: string | undefined): GraphFlowEdge {
+function toFlowEdge(edge: ViewEdge, label: string | undefined, isTwoWay: boolean): GraphFlowEdge {
   const color = edge.isCycle ? CYCLE_COLOR : EDGE_COLORS[edge.kind];
   const isBoundary = edge.kind === 'ipc' || edge.kind === 'http';
   return {
@@ -219,6 +222,7 @@ function toFlowEdge(edge: ViewEdge, label: string | undefined): GraphFlowEdge {
     data: {
       sourceSymbolId: edge.sourceSymbolId,
       targetSymbolId: edge.targetSymbolId,
+      isTwoWay,
     },
     label,
     className: edge.dimmed ? 'graph-edge dimmed' : 'graph-edge',
@@ -279,7 +283,10 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     const labels = edgeLabels(
       view.edges.filter((e) => e.id === hoveredEdge || (selection !== null && !e.dimmed))
     );
-    return view.edges.map((e) => toFlowEdge(e, labels.get(e.id)));
+    const drawn = new Set(view.edges.map((e) => `${sourceEnd(e)}|${targetEnd(e)}`));
+    return view.edges.map((e) =>
+      toFlowEdge(e, labels.get(e.id), drawn.has(`${targetEnd(e)}|${sourceEnd(e)}`))
+    );
   }, [view.edges, hoveredEdge, selection]);
 
   // Holds the camera until the user moves it, so opening the inspector or resizing the pane

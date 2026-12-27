@@ -137,11 +137,26 @@ function resolvePortPair(source: Port, target: Port): { source: Port; target: Po
   };
 }
 
-/** Picks the pair of source/target ports closest to each other without turning back through a card. */
+const TWO_WAY_SHIFT = 5;
+
+/** Moves both ends to one side of the line. The opposite connection moves to the other side. */
+function shiftAside(source: Port, target: Port): { source: Port; target: Port } {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const shift = (port: Port): Port =>
+    port.side === 'top' || port.side === 'bottom'
+      ? { ...port, x: port.x + Math.sign(-dy || dx) * TWO_WAY_SHIFT }
+      : { ...port, y: port.y + Math.sign(dx || -dy) * TWO_WAY_SHIFT };
+  return { source: shift(source), target: shift(target) };
+}
+
+/** Picks the pair of source/target ports closest to each other without turning back through a card.
+ *  `isTwoWay` keeps the line clear of one that runs the opposite way between the same ends. */
 export function pickNearestPorts(
   sourcePorts: readonly Port[],
   targetPorts: readonly Port[],
-  direction: LayoutDirection = 'TB'
+  direction: LayoutDirection = 'TB',
+  isTwoWay = false
 ): { source: Port; target: Port } {
   const priority = SIDE_PRIORITY[direction];
   const pairs: Array<{ source: Port; target: Port; dist: number; back: number; isForward: boolean }> = [];
@@ -183,7 +198,7 @@ export function pickNearestPorts(
       bestCost = c;
     }
   }
-  return { source: best.source, target: best.target };
+  return isTwoWay ? shiftAside(best.source, best.target) : { source: best.source, target: best.target };
 }
 
 export interface LayoutCrossingMetrics {
@@ -948,7 +963,7 @@ export function minimizeCrossings(
       for (const sibId of childrenOf.get(container) ?? []) {
         if (sibId === itemId) continue;
         const sib = absBoxOfItem(sibId);
-        if (perpEnd(sib) <= bpStart + 0.5 || perpStart(sib) >= bpEnd - 0.5) continue;
+        if (perpEnd(sib) + gap <= bpStart + 0.5 || perpStart(sib) - gap >= bpEnd - 0.5) continue;
         const sStart = startOf(sib);
         const sEnd = endOf(sib);
         if (sEnd <= bStart + 0.5) leftLimit = Math.max(leftLimit, sEnd + gap);

@@ -21,7 +21,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
-    - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
+    - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `graphCrossing.ts` (fewer crossings, card stretching, connection points), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
@@ -63,7 +63,8 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - Tools: `spawn_agent`, `list_agents`, `read_agent_output`, `send_to_agent`, `close_agent`. The main process rejects any `cwd` outside the overlord's root (resolved with `realpath`) and any `agentId` that the calling overlord did not spawn.
   - Spawned panes never steal focus or switch the active tab. Closing an overlord leaves its children running.
   - Only `claude` can be an overlord for now, because it is the only CLI with per-session MCP config and system-prompt flags. Children can be `claude`, `codex`, or `agy`, never a plain shell, so every child still asks the user before risky commands or edits outside its folder. The root check covers only where a child starts. To add `agy` or `codex` as overlords later, find a per-session way to load the MCP server (agy's `--settings`, codex's `-c mcp_servers.<name>.url=...`). Don't use a global `agy mcp add`, because every agy session would then see the overlord tools.
-- **Repo Graph**: Right-click a pinned folder to open its graph. One pane per root folder.
+- **Repo Graph**: Right-click any folder, in the sidebar or in a graph, to open its graph. One pane per root folder.
+  - A graph of a folder inside a larger repo (`isInsideRepo`) never calls a file unused, because the rest of the repo was not scanned.
   - Static analysis only: never run or import the scanned repo's code. `python3` runs isolated (`-I`), and only parses.
   - Analyzers prefer a missing connection to a wrong one, and one bad file must never fail a scan.
   - The cache is never rebuilt on its own. `getCached` returns fresh Git status and whether files changed, and the pane offers a refresh.

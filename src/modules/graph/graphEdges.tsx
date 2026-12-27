@@ -23,6 +23,8 @@ import { GraphNodeActionsContext } from './graphNodes';
 export interface GraphEdgeData extends Record<string, unknown> {
   sourceSymbolId?: string;
   targetSymbolId?: string;
+  /** Another line runs the opposite way between the same two ends. */
+  isTwoWay: boolean;
 }
 
 export type GraphFlowEdge = Edge<GraphEdgeData, 'nearest'>;
@@ -133,6 +135,7 @@ const NearestEdge: React.FC<EdgeProps<GraphFlowEdge>> = ({
   const direction = useContext(GraphNodeActionsContext)?.direction ?? 'TB';
   const sourceSymbolId = data?.sourceSymbolId;
   const targetSymbolId = data?.targetSymbolId;
+  const isTwoWay = data?.isTwoWay ?? false;
 
   const endpoints = useStore(
     useCallback(
@@ -143,7 +146,8 @@ const NearestEdge: React.FC<EdgeProps<GraphFlowEdge>> = ({
         const { source: sPort, target: tPort } = pickNearestPorts(
           portsOf(sourceNode, sourceSymbolId),
           portsOf(targetNode, targetSymbolId),
-          direction
+          direction,
+          isTwoWay
         );
         return {
           sourceX: sPort.x,
@@ -154,13 +158,17 @@ const NearestEdge: React.FC<EdgeProps<GraphFlowEdge>> = ({
           targetPosition: SIDE_TO_POSITION[tPort.side],
         };
       },
-      [source, target, sourceSymbolId, targetSymbolId, direction]
+      [source, target, sourceSymbolId, targetSymbolId, direction, isTwoWay]
     ),
     sameEndpoints
   );
 
   if (!endpoints) return null;
-  const [path, labelX, labelY] = getBezierPath(endpoints);
+  const [path, middleX, middleY] = getBezierPath(endpoints);
+  // Near its own source, so the labels of the two directions stay apart.
+  const { sourceX, sourceY, targetX, targetY } = endpoints;
+  const labelX = isTwoWay ? sourceX + (targetX - sourceX) * 0.28 : middleX;
+  const labelY = isTwoWay ? sourceY + (targetY - sourceY) * 0.28 : middleY;
   return (
     <BaseEdge
       id={id}

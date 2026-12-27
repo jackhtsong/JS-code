@@ -880,9 +880,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {contextMenu && (
         <div
           className="context-menu"
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 204),
-            top: Math.min(contextMenu.y, window.innerHeight - 260),
+          // Its height depends on what was clicked, so place it once it is drawn.
+          ref={(menu) => {
+            if (!menu) return;
+            menu.style.left = `${Math.max(0, Math.min(contextMenu.x, window.innerWidth - menu.offsetWidth - 8))}px`;
+            menu.style.top = `${Math.max(0, Math.min(contextMenu.y, window.innerHeight - menu.offsetHeight - 8))}px`;
           }}
           onMouseDown={(e) => e.stopPropagation()}
         >

@@ -512,6 +512,8 @@ export interface RepoGraph {
   builtAt: number;
   durationMs: number;
   truncated: boolean;
+  /** The root is a folder inside a larger repo, whose other files were not scanned. */
+  isInsideRepo: boolean;
   files: GraphFileNode[];
   edges: GraphEdge[];
   cycles: string[][];

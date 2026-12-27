@@ -282,7 +282,7 @@ const GraphBody: React.FC<{
     );
   };
 
-  const isPartial = graph.truncated || graph.stats.unreadable > 0;
+  const isPartial = graph.truncated || graph.stats.unreadable > 0 || graph.isInsideRepo;
   const counts: Partial<Record<GraphLens, number>> = {
     cycles: graph.cycles.length,
     unused: isPartial ? undefined : graph.files.filter((f) => f.isUnused).length,
@@ -331,7 +331,7 @@ const GraphBody: React.FC<{
               key={lens.id}
               title={
                 lens.id === 'unused' && isPartial
-                  ? 'Not known: some files were not read, and could use these'
+                  ? 'Not known: files that were not scanned could use these'
                   : lens.title
               }
               disabled={lens.id === 'unused' && isPartial}

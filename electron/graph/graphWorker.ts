@@ -87,6 +87,17 @@ function countLines(text: string): number {
   return text.endsWith('\n') ? newlines - 1 : newlines;
 }
 
+/** Whether a Git repo starts above this folder and not in it. */
+function isInsideRepo(root: string): boolean {
+  const hasGit = (dir: string) => fs.existsSync(path.join(dir, '.git'));
+  if (hasGit(root)) return false;
+  for (let dir = root; dir !== path.dirname(dir); ) {
+    dir = path.dirname(dir);
+    if (hasGit(dir)) return true;
+  }
+  return false;
+}
+
 async function build(
   { rootDir, maxFiles, pythonCommand }: WorkerInput,
   progress: (stage: GraphProgressEvent['stage'], message: string) => void
@@ -98,6 +109,7 @@ async function build(
   const realRoot = fs.realpathSync(rootDir);
 
   const truncated = sources.length > maxFiles;
+  const insideRepo = isInsideRepo(realRoot);
   const texts = new Map<string, string>();
   let unreadable = 0;
   const selected = sources.slice(0, maxFiles).filter(({ relPath }) => {
@@ -141,7 +153,7 @@ async function build(
     files,
     analysis,
     manifestEntryFiles(realRoot, manifests, known),
-    truncated || unreadable > 0
+    truncated || unreadable > 0 || insideRepo
   );
   return {
     type: 'done',
@@ -151,6 +163,7 @@ async function build(
       builtAt: Date.now(),
       durationMs: Date.now() - startedAt,
       truncated,
+      isInsideRepo: insideRepo,
       files: nodes,
       edges,
       cycles,

@@ -4,6 +4,8 @@ interface ConfirmModalProps {
   title: string;
   message?: string;
   confirmLabel: string;
+  /** Start on Cancel, so a stray Enter does not confirm something that loses work. */
+  focusCancel?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -13,19 +15,29 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   message,
   confirmLabel,
+  focusCancel = false,
   onConfirm,
   onCancel,
 }) => {
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    // Capture phase, so Escape never also reaches a terminal or panel behind the modal.
+    // Capture phase, so no key reaches a shortcut, terminal, or panel behind the modal.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
       e.stopPropagation();
-      onCancelRef.current();
+      const buttons = [...cardRef.current!.querySelectorAll('button')];
+      const focused = buttons.findIndex((b) => b === document.activeElement);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancelRef.current();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const step = e.shiftKey ? -1 : 1;
+        const next = focused < 0 ? 0 : (focused + step + buttons.length) % buttons.length;
+        buttons[next].focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
@@ -34,6 +46,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   return (
     <div className="modal-backdrop" onMouseDown={onCancel}>
       <div
+        ref={cardRef}
         className="modal-card confirm-modal"
         role="alertdialog"
         aria-modal="true"
@@ -48,10 +61,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" className="secondary-btn" onClick={onCancel}>
+          <button type="button" className="secondary-btn" autoFocus={focusCancel} onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="primary-btn" autoFocus onClick={onConfirm}>
+          <button type="button" className="primary-btn" autoFocus={!focusCancel} onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>

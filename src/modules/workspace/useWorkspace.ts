@@ -351,33 +351,10 @@ export function useWorkspace<TPane extends BasePane>() {
     [tabs.length, movePaneToTab]
   );
 
-  // Closing a tab only asks; confirmCloseTab does it once the user agrees.
-  const requestCloseTab = useCallback((tabId: string) => {
-    if (tabsRef.current.length > 1) setClosingTabId(tabId);
-  }, []);
-
-  const cancelCloseTab = useCallback(() => setClosingTabId(null), []);
-
-  const closeTabPrompt = useMemo(() => {
-    const tab = tabs.find((t) => t.id === closingTabId);
-    if (!tab) return null;
-    const inTab = panes.filter((p) => p.tabId === tab.id);
-    const dirtyPanes = inTab.filter((p) => Boolean(api.panes.get(p.kind)?.isDirty?.(p)));
-    let message: string | undefined;
-    if (dirtyPanes.length > 0) {
-      message = `Unsaved changes in ${dirtyPanes.map((p) => `"${p.label}"`).join(', ')} will be discarded.`;
-    } else if (inTab.length > 0) {
-      message = `This also closes the ${inTab.length === 1 ? 'pane' : `${inTab.length} panes`} in it.`;
-    }
-    return { title: `Close "${tab.title}"?`, message };
-  }, [closingTabId, tabs, panes, api]);
-
-  const confirmCloseTab = useCallback(
-    () => {
-      const tabId = closingTabId;
-      setClosingTabId(null);
+  const closeTab = useCallback(
+    (tabId: string) => {
       const currentTabs = tabsRef.current;
-      if (!tabId || currentTabs.length <= 1) return;
+      if (currentTabs.length <= 1) return;
       const inTab = panesRef.current.filter((p) => p.tabId === tabId);
       for (const p of inTab) {
         api.panes.get(p.kind)?.onClose?.(p);
@@ -392,8 +369,39 @@ export function useWorkspace<TPane extends BasePane>() {
       }
       setMaximizedId(null);
     },
-    [activeTabId, api, closingTabId]
+    [activeTabId, api]
   );
+
+  // A tab with panes only asks; confirmCloseTab closes it once the user agrees.
+  const requestCloseTab = useCallback(
+    (tabId: string) => {
+      if (tabsRef.current.length <= 1) return;
+      if (panesRef.current.some((p) => p.tabId === tabId)) setClosingTabId(tabId);
+      else closeTab(tabId);
+    },
+    [closeTab]
+  );
+
+  const cancelCloseTab = useCallback(() => setClosingTabId(null), []);
+
+  const closeTabPrompt = useMemo(() => {
+    const tab = tabs.find((t) => t.id === closingTabId);
+    if (!tab) return null;
+    const inTab = panes.filter((p) => p.tabId === tab.id);
+    const dirtyPanes = inTab.filter((p) => Boolean(api.panes.get(p.kind)?.isDirty?.(p)));
+    let message: string | undefined;
+    if (dirtyPanes.length > 0) {
+      message = `Unsaved changes in ${dirtyPanes.map((p) => `"${p.label}"`).join(', ')} will be discarded.`;
+    } else if (inTab.length > 0) {
+      message = `This also closes the ${inTab.length === 1 ? 'pane' : `${inTab.length} panes`} in it.`;
+    }
+    return { title: `Close "${tab.title}"?`, message, losesChanges: dirtyPanes.length > 0 };
+  }, [closingTabId, tabs, panes, api]);
+
+  const confirmCloseTab = useCallback(() => {
+    setClosingTabId(null);
+    if (closingTabId) closeTab(closingTabId);
+  }, [closeTab, closingTabId]);
 
   const tabPaneCounts = useMemo(() => {
     const counts: Record<string, number> = {};
