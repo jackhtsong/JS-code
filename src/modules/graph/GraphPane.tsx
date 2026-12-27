@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import {
@@ -76,8 +76,8 @@ const EDGE_TOGGLES: Array<{ id: keyof GraphViewState['show']; label: string; tit
 ];
 
 const LAUNCHABLE: CliKind[] = ['agy', 'claude', 'codex', 'shell'];
-const MENU_WIDTH = 210;
-const MENU_HEIGHT = 280;
+const MENU_EDGE_GAP = 8;
+const MENU_WHEEL_GRACE_MS = 200;
 
 const GraphBody: React.FC<{
   graph: RepoGraph;
@@ -192,21 +192,34 @@ const GraphBody: React.FC<{
 
   useEffect(() => {
     if (!menu) return;
-    const close = (e: Event) => {
+    const openedAt = performance.now();
+    const closeOnMouse = (e: Event) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    const closeOnWheel = (e: Event) => {
+      // Ignore residual macOS trackpad momentum right after opening the menu.
+      if (performance.now() - openedAt < MENU_WHEEL_GRACE_MS) return;
       if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenu(null);
     };
     // Capture: React Flow stops these events before they reach the window.
-    window.addEventListener('mousedown', close, true);
-    window.addEventListener('wheel', close, true);
+    window.addEventListener('mousedown', closeOnMouse, true);
+    window.addEventListener('wheel', closeOnWheel, true);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', close, true);
-      window.removeEventListener('wheel', close, true);
+      window.removeEventListener('mousedown', closeOnMouse, true);
+      window.removeEventListener('wheel', closeOnWheel, true);
       window.removeEventListener('keydown', onKey);
     };
+  }, [menu]);
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!menu || !el) return;
+    el.style.left = `${Math.max(0, Math.min(menu.x, window.innerWidth - el.offsetWidth - MENU_EDGE_GAP))}px`;
+    el.style.top = `${Math.max(0, Math.min(menu.y, window.innerHeight - el.offsetHeight - MENU_EDGE_GAP))}px`;
   }, [menu]);
 
   const menuItem = (key: string, icon: React.ReactNode, label: string, run: () => void) => (
@@ -225,7 +238,7 @@ const GraphBody: React.FC<{
 
   const renderMenu = ({ x, y, target }: NodeMenu) => {
     const file = target.kind === 'file' ? graph.files.find((f) => f.id === target.fileId) : undefined;
-    const separator = graph.rootDir.includes('\\') ? '\\' : '/';
+    const separator = api.host.platform === 'win32' ? '\\' : '/';
     const cwd = file
       ? dirname(file.absPath)
       : target.kind === 'folder' && target.folder !== '.'
@@ -235,10 +248,7 @@ const GraphBody: React.FC<{
     return createPortal(
       <div
         className="context-menu"
-        style={{
-          left: Math.min(x, window.innerWidth - MENU_WIDTH),
-          top: Math.max(0, Math.min(y, window.innerHeight - MENU_HEIGHT)),
-        }}
+        style={{ left: x, top: y }}
         ref={menuRef}
       >
         {file && (

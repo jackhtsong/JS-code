@@ -475,12 +475,16 @@ export function analyzeTypeScript(
   onProgress: (message: string) => void
 ): void {
   const known = new Set(files);
+  const knownLower = ts.sys.useCaseSensitiveFileNames
+    ? null
+    : new Map(files.map((f) => [f.toLowerCase(), f]));
   const declared = new Map<string, string>();
   const routes: PendingRoute[] = [];
   const mounts: Mount[] = [];
   const toFileId = (absPath: string): string | null => {
     const rel = toPosix(path.relative(rootDir, absPath));
-    return known.has(rel) ? rel : null;
+    if (known.has(rel)) return rel;
+    return knownLower?.get(rel.toLowerCase()) ?? null;
   };
 
   // Symbols first, for every file, because a call can target a file in another program.
@@ -923,7 +927,10 @@ export function analyzeTypeScript(
       host
     );
     const checker = program.getTypeChecker();
-    const cache = ts.createModuleResolutionCache(rootDir, (f) => f, options);
+    const getCanonicalFileName = ts.sys.useCaseSensitiveFileNames
+      ? (f: string) => f
+      : (f: string) => f.toLowerCase();
+    const cache = ts.createModuleResolutionCache(rootDir, getCanonicalFileName, options);
     const resolveModule = (specifier: string, source: ts.SourceFile): string | null => {
       const { resolvedModule } = ts.resolveModuleName(
         specifier,

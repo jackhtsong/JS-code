@@ -1,4 +1,6 @@
 import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { buildEnv } from '../gitService';
 import {
@@ -49,16 +51,54 @@ interface PythonFacts {
 
 const HELPER_TIMEOUT_MS = 120_000;
 
+/**
+ * On macOS, `/usr/bin/python3` is an xcrun stub that pops up a GUI prompt to install Xcode
+ * Command Line Tools when neither CLT nor Xcode is installed. Finder-launched apps also inherit a
+ * minimal PATH that omits user Python managers (pyenv, uv, mise, asdf, python.org).
+ */
+export function resolvePythonCommand(
+  pythonCommand: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+  homeDir: string = os.homedir()
+): string | null {
+  if (platform !== 'darwin' || pythonCommand !== 'python3') return pythonCommand;
+  const pathDirs = (env.PATH ?? '').split(':').filter(Boolean);
+  const extraDirs = [
+    path.join(homeDir, '.pyenv', 'shims'),
+    path.join(homeDir, '.local', 'share', 'mise', 'shims'),
+    path.join(homeDir, '.asdf', 'shims'),
+    path.join(homeDir, '.local', 'bin'),
+    '/Library/Frameworks/Python.framework/Versions/Current/bin',
+  ];
+  const hasApplePython =
+    exists('/Library/Developer/CommandLineTools/usr/bin/python3') ||
+    exists('/Applications/Xcode.app/Contents/Developer/usr/bin/python3');
+  const seen = new Set<string>();
+  for (const dir of [...pathDirs, ...extraDirs]) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    const candidate = path.join(dir, 'python3');
+    if (candidate === '/usr/bin/python3' && !hasApplePython) continue;
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
 /** Facts for each file python could parse. Rejects when python itself can't run. */
 function runAstHelper(
   rootDir: string,
   files: string[],
   pythonCommand: string
 ): Promise<Map<string, PythonFacts>> {
+  const env = { ...buildEnv(), PYTHONIOENCODING: 'utf-8' };
+  const resolved = resolvePythonCommand(pythonCommand, env);
+  if (!resolved) return Promise.reject(new Error('python3 not found'));
   return new Promise((resolve, reject) => {
-    const child = spawn(pythonCommand, ['-I', '-c', PYTHON_HELPER], {
+    const child = spawn(resolved, ['-I', '-c', PYTHON_HELPER], {
       cwd: rootDir,
-      env: { ...buildEnv(), PYTHONIOENCODING: 'utf-8' },
+      env,
       stdio: ['pipe', 'pipe', 'ignore'],
       timeout: HELPER_TIMEOUT_MS,
       windowsHide: true,

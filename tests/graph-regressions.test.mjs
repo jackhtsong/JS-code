@@ -6,7 +6,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import ts from 'typescript';
 import { GraphService } from '../dist-electron/graph/graphService.js';
+import { resolvePythonCommand } from '../dist-electron/graph/pythonAnalyzer.js';
 
 // One fixture per defect found in review. Expected values come from how each language or framework
 // behaves, not from the analyzer.
@@ -621,6 +623,47 @@ describe('graph regressions', { concurrency: 4 }, () => {
     const graph = await buildDir(t, dir);
     assert.deepEqual(ids(graph), ['use.ts', 'vendor/lib.js/lib.ts']);
     assert.deepEqual(pairs(graph, 'call'), ['use.ts -> vendor/lib.js/lib.ts']);
+  });
+
+  test('ts: case-mismatched imports still link and detect cycles on case-insensitive filesystems', async (t) => {
+    if (ts.sys.useCaseSensitiveFileNames) return;
+    const graph = await buildRepo(t, {
+      'MyFile.ts': ["import { run } from './APP';", 'export function helper() { return run(); }'],
+      'app.ts': ["import { helper } from './myfile';", 'export function run() { return helper(); }'],
+    });
+    assert.deepEqual(pairs(graph, 'import').sort(), ['MyFile.ts -> app.ts', 'app.ts -> MyFile.ts']);
+    assert.deepEqual(graph.cycles, [['MyFile.ts', 'app.ts']]);
+  });
+
+  test('python (darwin): skips Apple /usr/bin/python3 stub without CLT and finds user shims', () => {
+    const finderEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+    // Without CLT or user Python, /usr/bin/python3 is Apple's GUI stub and must be skipped.
+    assert.equal(
+      resolvePythonCommand('python3', finderEnv, 'darwin', (p) => p === '/usr/bin/python3', '/Users/u'),
+      null
+    );
+    // With CLT installed, /usr/bin/python3 is usable.
+    assert.equal(
+      resolvePythonCommand(
+        'python3',
+        finderEnv,
+        'darwin',
+        (p) => p === '/usr/bin/python3' || p === '/Library/Developer/CommandLineTools/usr/bin/python3',
+        '/Users/u'
+      ),
+      '/usr/bin/python3'
+    );
+    // With pyenv installed and Finder's minimal PATH, finds pyenv shim instead of the stub.
+    assert.equal(
+      resolvePythonCommand(
+        'python3',
+        finderEnv,
+        'darwin',
+        (p) => p === '/usr/bin/python3' || p === '/Users/u/.pyenv/shims/python3',
+        '/Users/u'
+      ),
+      '/Users/u/.pyenv/shims/python3'
+    );
   });
 
   test('speed: very long lines finish fast', async (t) => {
