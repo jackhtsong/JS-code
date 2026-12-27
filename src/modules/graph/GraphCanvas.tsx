@@ -216,6 +216,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   // does not push the target out of view. A hidden pane has no size, so its request waits.
   const heldCameraRef = useRef<CameraTarget | null>(null);
   const seenCameraRef = useRef<CameraTarget | null>(null);
+  const shownCameraRef = useRef<CameraTarget | null>(null);
   if (seenCameraRef.current !== camera) {
     seenCameraRef.current = camera;
     heldCameraRef.current = camera;
@@ -226,14 +227,18 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   useEffect(() => {
     const held = heldCameraRef.current;
     if (!isVisible || !canvasWidth || !canvasHeight || !held) return;
+    // Only a new request glides. Following a new size must not: React Flow animates from its last
+    // known size, which is zero right after the pane was hidden.
+    const duration = shownCameraRef.current === held ? 0 : 220;
+    shownCameraRef.current = held;
     const target = held.to === 'node' ? absoluteBox(layout, viewRef.current, held.id) : undefined;
     const zoom = Math.min(MAX_FOCUS_ZOOM, Math.max(MIN_FOCUS_ZOOM, flow.getZoom()));
     if (target && target.width * zoom < canvasWidth && target.height * zoom < canvasHeight) {
-      void flow.setCenter(target.x + target.width / 2, target.y + target.height / 2, { zoom, duration: 250 });
+      void flow.setCenter(target.x + target.width / 2, target.y + target.height / 2, { zoom, duration });
       return;
     }
     const box = target ?? boundsOf(litBoxes(layout, viewRef.current));
-    void flow.fitBounds(box, { padding: 0.06, duration: 200 });
+    void flow.fitBounds(box, { padding: 0.06, duration });
   }, [camera, isVisible, canvasWidth, canvasHeight, layout, flow]);
 
   return (
