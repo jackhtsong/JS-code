@@ -21,22 +21,25 @@ import { useModuleApi, type PaneRenderProps } from '../../core';
 import { CliIcon } from '../../components/CliIcons';
 import { CLI_PRESETS, type CliKind, type GraphSession, type RepoGraph, type WorkspacePane } from '../../types';
 import { basename, dirname, formatShortPath } from '../../paths';
-import { GraphCanvas, type CameraTarget } from './GraphCanvas';
+import { GraphCanvas, type CameraTarget, type DragOffsets } from './GraphCanvas';
 import { GraphInspector } from './GraphInspector';
 import { groupId, type LayoutDirection } from './graphLayout';
 import type { GraphFlowNode, GraphNodeActions } from './graphNodes';
 import {
   INITIAL_VIEW,
   agentsOffCanvas,
+  carryCollapsed,
   collapseFolder,
   deriveBadges,
   deriveView,
   expandFolder,
+  isInFolder,
   folderNodeId,
   initialCollapsed,
   inspect,
   listFolders,
   parentFolder,
+  revealCycles,
   revealInView,
   searchGraph,
   topLevelFolders,
@@ -45,7 +48,7 @@ import {
   type GraphSelection,
   type GraphViewState,
 } from './graphViewModel';
-import { useRepoGraph } from './useRepoGraph';
+import { ALL_FILES, useRepoGraph } from './useRepoGraph';
 import './graph.css';
 
 interface GraphPaneProps extends PaneRenderProps<GraphSession> {
@@ -90,13 +93,42 @@ const GraphBody: React.FC<{
   const [selection, setSelection] = useState<GraphSelection | null>(null);
   const [hops, setHops] = useState<1 | 2>(1);
   const [direction, setDirection] = useState<LayoutDirection>('LR');
+  // Written by the canvas on each drag. They only make sense for the direction they were made in.
+  const drags = useMemo<DragOffsets>(() => new Map(), [direction]);
   const [camera, setCamera] = useState<CameraTarget>({ to: 'fit' });
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<NodeMenu | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
+  const [shownGraph, setShownGraph] = useState(graph);
+  if (shownGraph !== graph) {
+    setShownGraph(graph);
+    const collapsed = carryCollapsed(shownGraph, graph, settings.collapsed);
+    if (collapsed !== settings.collapsed) setSettings({ ...settings, collapsed });
+  }
+
   const patch = (next: Partial<typeof settings>) => setSettings((prev) => ({ ...prev, ...next }));
   const fit = () => setCamera({ to: 'fit' });
+  const setScope = (scope: FolderKey | null) => {
+    patch({ scope });
+    const file = selection && graph.files.find((f) => f.id === selection.fileId);
+    if (scope !== null && file && !isInFolder(file.dir || '.', scope)) setSelection(null);
+    fit();
+  };
+
+  // The first click opens the inspector, which can slide under the pointer before the second one.
+  const lastCardClickRef = useRef<string | null>(null);
+  const onCardClick = (fileId: string) => {
+    lastCardClickRef.current = fileId;
+    setSelection({ fileId });
+  };
+  const onStageClick = (e: React.MouseEvent) => {
+    const fileId = lastCardClickRef.current;
+    lastCardClickRef.current = null;
+    if (e.detail !== 2 || !fileId) return; // `detail` follows the system's double-click speed
+    e.stopPropagation();
+    openFileId(fileId);
+  };
 
   const inspection = useMemo(() => selection && inspect(graph, selection), [graph, selection]);
   // A refresh can remove the selected file.
@@ -229,8 +261,7 @@ const GraphBody: React.FC<{
           )}
         {target.kind === 'folder' &&
           menuItem('scope', <Crosshair size={13} />, 'Show only this folder', () => {
-            patch({ scope: target.folder });
-            fit();
+            setScope(target.folder);
           })}
         <div className="context-menu-sep" />
         {LAUNCHABLE.map((kind) =>
@@ -301,7 +332,11 @@ const GraphBody: React.FC<{
               disabled={lens.id === 'unused' && isPartial}
               className={settings.lens === lens.id ? 'active' : undefined}
               onClick={() => {
-                patch({ lens: lens.id });
+                patch({
+                  lens: lens.id,
+                  collapsed:
+                    lens.id === 'cycles' ? revealCycles(graph, settings.collapsed) : settings.collapsed,
+                });
                 setSelection(null);
                 fit();
               }}
@@ -333,8 +368,7 @@ const GraphBody: React.FC<{
           title="Show one folder"
           value={settings.scope ?? ''}
           onChange={(e) => {
-            patch({ scope: e.target.value || null });
-            fit();
+            setScope(e.target.value || null);
           }}
         >
           <option value="">All folders</option>
@@ -400,13 +434,19 @@ const GraphBody: React.FC<{
         </div>
       )}
 
+      {settings.lens === 'impact' && counts.impact === 0 && (
+        <div className="graph-notice">No changed files, so nothing is affected.</div>
+      )}
+      {settings.lens === 'unused' && counts.unused === 0 && (
+        <div className="graph-notice">No unused files found.</div>
+      )}
       {graph.stats.unreadable > 0 && (
         <div className="graph-notice">
           {graph.stats.unreadable} files could not be read, so their connections are missing.
         </div>
       )}
 
-      <div className="graph-stage">
+      <div className="graph-stage" onClickCapture={onStageClick}>
         <div className="graph-canvas">
           {view.nodes.length === 0 ? (
             <div className="graph-message">
@@ -424,10 +464,11 @@ const GraphBody: React.FC<{
                 badges={badges}
                 selection={focused}
                 camera={camera}
+                drags={drags}
                 isVisible={isVisible}
                 actions={actions}
                 onClearSelection={() => setSelection(null)}
-                onOpenFile={openFileId}
+                onCardClick={onCardClick}
                 onNodeMenu={openMenu}
               />
             </ReactFlowProvider>
@@ -469,7 +510,7 @@ export const GraphPane: React.FC<GraphPaneProps> = ({
   const { state, build, cancel, checkOnHover } = useRepoGraph(pane.rootDir);
   const { graph } = state;
   const isBuilding = state.phase === 'building';
-  const isStale = state.phase === 'ready' && state.stale;
+  const isStale = !isBuilding && state.stale;
 
   const headerButton = (title: string, icon: React.ReactNode, run: () => void) => (
     <button
@@ -556,7 +597,7 @@ export const GraphPane: React.FC<GraphPaneProps> = ({
           graph={graph}
           panes={panes}
           isVisible={isVisible}
-          onScanAll={() => void build(graph.stats.totalFiles)}
+          onScanAll={() => void build(ALL_FILES)}
         />
       ) : (
         <div className="graph-message">

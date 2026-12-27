@@ -38,10 +38,11 @@ interface GraphCanvasProps {
   badges: WorkspaceBadges;
   selection: GraphSelection | null;
   camera: CameraTarget;
+  drags: DragOffsets;
   isVisible: boolean;
   actions: GraphNodeActions;
   onClearSelection: () => void;
-  onOpenFile: (fileId: string) => void;
+  onCardClick: (fileId: string) => void;
   onNodeMenu: (event: React.MouseEvent, node: GraphFlowNode) => void;
 }
 
@@ -56,6 +57,27 @@ const MIN_FOCUS_ZOOM = 0.7;
 const MAX_FOCUS_ZOOM = 1.1;
 const MINIMAP_MIN_WIDTH = 560;
 const VIRTUALIZE_ABOVE = 150;
+
+/** How far the user dragged cards and folder boxes from where the layout puts them, by node id. */
+export type DragOffsets = Map<string, { dx: number; dy: number }>;
+
+function applyDrags(layout: GraphLayout, drags: DragOffsets): GraphLayout {
+  if (drags.size === 0) return layout;
+  const shift = (id: string, box: Box): Box => {
+    const { dx, dy } = drags.get(id) ?? { dx: 0, dy: 0 };
+    return { ...box, x: box.x + dx, y: box.y + dy };
+  };
+  return {
+    nodes: new Map([...layout.nodes].map(([id, box]) => [id, shift(id, box)])),
+    groups: new Map([...layout.groups].map(([folder, box]) => [folder, shift(groupId(folder), box)])),
+  };
+}
+
+/** What a card's size and connection points depend on. */
+function shapeOf(node: GraphFlowNode, direction: LayoutDirection): string {
+  const rows = node.type === 'file' ? node.data.view.symbols.map((s) => s.id).join() : '';
+  return `${direction}|${node.width}x${node.height}|${rows}`;
+}
 
 function absoluteBox(layout: GraphLayout, view: GraphView, id: string): Box | undefined {
   const group = [...layout.groups].find(([folder]) => groupId(folder) === id)?.[1];
@@ -174,10 +196,11 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   badges,
   selection,
   camera,
+  drags,
   isVisible,
   actions,
   onClearSelection,
-  onOpenFile,
+  onCardClick,
   onNodeMenu,
 }) => {
   const flow = useReactFlow<GraphFlowNode>();
@@ -193,17 +216,21 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   const layout = useMemo(() => layoutGraph(view, actions.direction), [shape, actions.direction]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<GraphFlowNode>([]);
-  const shownLayoutRef = useRef<GraphLayout | null>(null);
+  const shapesRef = useRef(new Map<string, string>());
   useEffect(() => {
-    const next = toFlowNodes(view, layout, graph, badges, selection);
-    const keepPositions = shownLayoutRef.current === layout;
-    shownLayoutRef.current = layout;
+    const next = toFlowNodes(view, applyDrags(layout, drags), graph, badges, selection);
+    const shapes = new Map(next.map((n) => [n.id, shapeOf(n, actions.direction)]));
+    const previousShapes = shapesRef.current;
+    shapesRef.current = shapes;
     setNodes((prev) => {
-      if (!keepPositions) return next;
-      const dragged = new Map(prev.map((n) => [n.id, n.position]));
-      return next.map((n) => ({ ...n, position: dragged.get(n.id) ?? n.position }));
+      // React Flow draws and measures every card that has no measured size, visible or not. So keep
+      // it, except where the connection points moved and must be measured again.
+      const measured = new Map(prev.map((n) => [n.id, n.measured]));
+      return next.map((n) =>
+        previousShapes.get(n.id) === shapes.get(n.id) ? { ...n, measured: measured.get(n.id) } : n
+      );
     });
-  }, [view, layout, graph, badges, selection, setNodes]);
+  }, [view, layout, drags, graph, badges, selection, actions.direction, setNodes]);
 
   const edges = useMemo(() => {
     const labels = edgeLabels(
@@ -231,13 +258,14 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     // known size, which is zero right after the pane was hidden.
     const duration = shownCameraRef.current === held ? 0 : 220;
     shownCameraRef.current = held;
-    const target = held.to === 'node' ? absoluteBox(layout, viewRef.current, held.id) : undefined;
+    const placed = applyDrags(layout, drags);
+    const target = held.to === 'node' ? absoluteBox(placed, viewRef.current, held.id) : undefined;
     const zoom = Math.min(MAX_FOCUS_ZOOM, Math.max(MIN_FOCUS_ZOOM, flow.getZoom()));
     if (target && target.width * zoom < canvasWidth && target.height * zoom < canvasHeight) {
       void flow.setCenter(target.x + target.width / 2, target.y + target.height / 2, { zoom, duration });
       return;
     }
-    const box = target ?? boundsOf(litBoxes(layout, viewRef.current));
+    const box = target ?? boundsOf(litBoxes(placed, viewRef.current));
     void flow.fitBounds(box, { padding: 0.06, duration });
   }, [camera, isVisible, canvasWidth, canvasHeight, layout, flow]);
 
@@ -249,11 +277,17 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onNodeClick={(_e, node) => {
-          if (node.type === 'file') actions.onSelect({ fileId: node.id });
+          heldCameraRef.current = null; // the user is looking at this card, so it must stay put
+          if (node.type === 'file') onCardClick(node.id);
+        }}
+        onNodeDragStop={(_e, _node, dragged) => {
+          for (const n of dragged) {
+            const box = n.type === 'folderBox' ? layout.groups.get(n.data.folder) : layout.nodes.get(n.id);
+            if (box) drags.set(n.id, { dx: n.position.x - box.x, dy: n.position.y - box.y });
+          }
         }}
         onNodeDoubleClick={(_e, node) => {
-          if (node.type === 'file') onOpenFile(node.id);
-          else if (node.type === 'folder') actions.onExpandFolder(node.data.view.folder);
+          if (node.type === 'folder') actions.onExpandFolder(node.data.view.folder);
         }}
         onNodeContextMenu={(e, node) => {
           e.preventDefault();

@@ -1,11 +1,5 @@
-import React, { createContext, useContext, useEffect } from 'react';
-import {
-  Handle,
-  Position,
-  useUpdateNodeInternals,
-  type Node,
-  type NodeProps,
-} from '@xyflow/react';
+import React, { createContext, useContext } from 'react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { ChevronDown, ChevronRight, CircleSlash, Folder, FolderOpen, LogIn, Pencil, RefreshCcw } from 'lucide-react';
 import { CliIcon } from '../../components/CliIcons';
 import type { CliKind, GitChangedFile, GraphLanguage, GraphSymbolKind } from '../../types';
@@ -93,14 +87,11 @@ const AgentBadges: React.FC<{ agents: CliKind[] }> = ({ agents }) => (
   </>
 );
 
-const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ id, data }) => {
+const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ data }) => {
   const { view, isOpen, selected } = data;
   const { file, symbols } = view;
   const actions = useActions();
-  const updateInternals = useUpdateNodeInternals();
   const isExpanded = symbols.length > 0;
-  // React Flow caches where handles are, and these move without the card changing size.
-  useEffect(() => updateInternals(id), [id, actions.direction, isExpanded, updateInternals]);
 
   const language = LANGUAGES[file.language];
   const classes = ['graph-card'];
@@ -191,12 +182,10 @@ const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ id, data }) => {
   );
 };
 
-const FolderNode: React.FC<NodeProps<FolderFlowNode>> = ({ id, data }) => {
+const FolderNode: React.FC<NodeProps<FolderFlowNode>> = ({ data }) => {
   const { view, rootName, agents } = data;
   const name = view.folder === ROOT_FOLDER ? `${rootName} (top level)` : view.folder;
   const actions = useActions();
-  const updateInternals = useUpdateNodeInternals();
-  useEffect(() => updateInternals(id), [id, actions.direction, updateInternals]);
   return (
     <div
       className={`graph-card graph-folder${view.dimmed ? ' dimmed' : ''}${view.inCycle ? ' in-cycle' : ''}`}

@@ -35,12 +35,121 @@ interface Item {
   height: number;
 }
 
-/** Ranks connected items with dagre and packs the rest in rows below, instead of in one endless line. */
-function arrange(
+/** Dagre adds a point wherever a link crosses a rank, and its time grows steeply with those.
+ *  One budget covers every folder, and another the links between folders. */
+const MAX_DAGRE_CROSSINGS = 1200;
+
+/** Puts every item after those that link to it. Links that close a loop are left out. */
+function rankItems(items: Item[], links: Array<[string, string]>): Map<string, number> {
+  const next = new Map<string, string[]>(items.map((i) => [i.id, []]));
+  for (const [from, to] of links) next.get(from)!.push(to);
+  const done: string[] = [];
+  const state = new Map<string, 'open' | 'done'>();
+  const forward = new Map<string, string[]>(items.map((i) => [i.id, []]));
+  for (const { id: start } of items) {
+    if (state.has(start)) continue;
+    state.set(start, 'open');
+    const stack = [{ id: start, i: 0 }];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const target = next.get(top.id)![top.i++];
+      if (target === undefined) {
+        state.set(top.id, 'done');
+        done.push(top.id);
+        stack.pop();
+      } else if (state.get(target) !== 'open') {
+        forward.get(top.id)!.push(target);
+        if (!state.has(target)) {
+          state.set(target, 'open');
+          stack.push({ id: target, i: 0 });
+        }
+      }
+    }
+  }
+  const ranks = new Map<string, number>(items.map((i) => [i.id, 0]));
+  for (const id of done.reverse()) {
+    for (const target of forward.get(id)!) ranks.set(target, Math.max(ranks.get(target)!, ranks.get(id)! + 1));
+  }
+  return ranks;
+}
+
+/** A plain layered layout for graphs too dense for dagre: one column or row per rank, wrapped when long. */
+function layerItems(
+  items: Item[],
+  links: Array<[string, string]>,
+  ranks: Map<string, number>,
+  direction: LayoutDirection,
+  gap: number
+): Map<string, Box> {
+  const sources = new Map<string, string[]>();
+  for (const [from, to] of links) {
+    if (ranks.get(from)! < ranks.get(to)!) sources.set(to, [...(sources.get(to) ?? []), from]);
+  }
+  const layers: Item[][] = [];
+  for (const item of items) (layers[ranks.get(item.id)!] ??= []).push(item);
+
+  const isLR = direction === 'LR';
+  const along = (i: Item) => (isLR ? i.height : i.width);
+  const across = (i: Item) => (isLR ? i.width : i.height);
+  const area = items.reduce((sum, i) => sum + (i.width + gap) * (i.height + gap), 0);
+  const longest = Math.max(Math.sqrt(area), ...items.map(along));
+  const boxes = new Map<string, Box>();
+  const middle = new Map<string, number>();
+  let offset = 0;
+  for (const layer of layers) {
+    const pull = new Map(
+      layer.map((item) => {
+        const from = (sources.get(item.id) ?? []).map((id) => middle.get(id)!);
+        return [item.id, from.length > 0 ? from.reduce((a, b) => a + b, 0) / from.length : 0];
+      })
+    );
+    let position = 0;
+    let thickness = 0;
+    for (const item of layer.sort((a, b) => pull.get(a.id)! - pull.get(b.id)!)) {
+      if (position > 0 && position + along(item) > longest) {
+        offset += thickness + gap;
+        position = 0;
+        thickness = 0;
+      }
+      const { width, height } = item;
+      boxes.set(item.id, isLR ? { x: offset, y: position, width, height } : { x: position, y: offset, width, height });
+      middle.set(item.id, position + along(item) / 2);
+      position += along(item) + gap;
+      thickness = Math.max(thickness, across(item));
+    }
+    offset += thickness + gap * 2.5;
+  }
+  return boxes;
+}
+
+function dagreItems(
   items: Item[],
   links: Array<[string, string]>,
   direction: LayoutDirection,
   gap: number
+): Map<string, Box> {
+  const g = new Graph();
+  // Dagre's default ranker can take minutes on a few hundred well-connected cards.
+  g.setGraph({ ranker: 'tight-tree', rankdir: direction, nodesep: gap, ranksep: gap * 2.5, marginx: 0, marginy: 0 });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const item of items) g.setNode(item.id, { width: item.width, height: item.height });
+  for (const [from, to] of links) g.setEdge(from, to);
+  layout(g);
+  return new Map(
+    items.map(({ id, width, height }) => {
+      const at = g.node(id) as { x: number; y: number };
+      return [id, { x: at.x - width / 2, y: at.y - height / 2, width, height }];
+    })
+  );
+}
+
+/** Ranks connected items and packs the rest in rows below, instead of in one endless line. */
+function arrange(
+  items: Item[],
+  links: Array<[string, string]>,
+  direction: LayoutDirection,
+  gap: number,
+  budget: { crossings: number }
 ): { boxes: Map<string, Box>; width: number; height: number } {
   const connected = new Set(links.flat());
   const boxes = new Map<string, Box>();
@@ -49,16 +158,15 @@ function arrange(
 
   const ranked = items.filter((i) => connected.has(i.id));
   if (ranked.length > 0) {
-    const g = new Graph();
-    g.setGraph({ rankdir: direction, nodesep: gap, ranksep: gap * 2.5, marginx: 0, marginy: 0 });
-    g.setDefaultEdgeLabel(() => ({}));
-    for (const item of ranked) g.setNode(item.id, { width: item.width, height: item.height });
-    for (const [from, to] of links) g.setEdge(from, to);
-    layout(g);
-    for (const item of ranked) {
-      const at = g.node(item.id) as { x: number; y: number };
-      const box = { x: at.x - item.width / 2, y: at.y - item.height / 2, width: item.width, height: item.height };
-      boxes.set(item.id, box);
+    const ranks = rankItems(ranked, links);
+    const crossings = links.reduce((sum, [a, b]) => sum + Math.abs(ranks.get(a)! - ranks.get(b)!), 0);
+    const isAffordable = crossings <= budget.crossings;
+    if (isAffordable) budget.crossings -= crossings;
+    const placed = isAffordable
+      ? dagreItems(ranked, links, direction, gap)
+      : layerItems(ranked, links, ranks, direction, gap);
+    for (const [id, box] of placed) {
+      boxes.set(id, box);
       width = Math.max(width, box.x + box.width);
       height = Math.max(height, box.y + box.height);
     }
@@ -117,9 +225,10 @@ export function layoutGraph(
   }
 
   const nodes = new Map<string, Box>();
+  const innerBudget = { crossings: MAX_DAGRE_CROSSINGS };
   for (const [folder, items] of members) {
     const id = groupId(folder);
-    const inner = arrange(items, innerLinks.get(id) ?? [], direction, 24);
+    const inner = arrange(items, innerLinks.get(id) ?? [], direction, 24, innerBudget);
     for (const [nodeId, box] of inner.boxes) {
       nodes.set(nodeId, { ...box, x: box.x + GROUP_PADDING, y: box.y + GROUP_HEADER });
     }
@@ -130,7 +239,9 @@ export function layoutGraph(
     });
   }
 
-  const { boxes } = arrange(outer, [...outerLinks.values()], direction, 44);
+  const { boxes } = arrange(outer, [...outerLinks.values()], direction, 44, {
+    crossings: MAX_DAGRE_CROSSINGS,
+  });
   const groups = new Map<FolderKey, Box>();
   for (const folder of members.keys()) groups.set(folder, boxes.get(groupId(folder))!);
   for (const node of view.nodes) {

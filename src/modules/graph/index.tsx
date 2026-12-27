@@ -12,7 +12,9 @@ export interface OpenGraphPayload {
 
 export function createGraphModule(ws: WorkspaceController<WorkspacePane>): FeatureModule {
   const openGraph = (payload: OpenGraphPayload) => {
-    const rootDir = trimTrailingSep(payload.rootDir) || payload.rootDir;
+    const trimmed = trimTrailingSep(payload.rootDir);
+    // '/' and 'C:\\' are only folders with their separator.
+    const rootDir = /^([A-Za-z]:)?$/.test(trimmed) ? payload.rootDir : trimmed;
     const existing = ws.panesRef.current.find((p) => p.kind === 'graph' && p.rootDir === rootDir);
     if (existing) {
       ws.focusExistingPane(existing.id);

@@ -4,10 +4,22 @@ import type { RepoGraph } from '../../types';
 import { trimTrailingSep } from '../../paths';
 
 /** `graph` stays on screen while a newer one is built, or after that build fails. */
-export type RepoGraphState =
-  | { phase: 'building'; graph: RepoGraph | null; message: string }
-  | { phase: 'ready'; graph: RepoGraph; stale: boolean }
-  | { phase: 'failed'; graph: RepoGraph | null; cancelled: boolean; error: string };
+interface KeptGraph {
+  graph: RepoGraph | null;
+  /** Files changed since `graph` was built. */
+  stale: boolean;
+}
+export type RepoGraphState = KeptGraph &
+  (
+    | { phase: 'building'; message: string }
+    | { phase: 'ready'; graph: RepoGraph }
+    | { phase: 'failed'; cancelled: boolean; error: string }
+  );
+
+/** Passed as `maxFiles` to scan everything. */
+export const ALL_FILES = Number.MAX_SAFE_INTEGER;
+/** The engine's own cap. A complete graph above it came from a full scan. */
+const DEFAULT_MAX_FILES = 2000;
 
 const HOVER_CHECK_MS = 5000;
 
@@ -17,25 +29,38 @@ function sameGitStatus(a: RepoGraph, b: RepoGraph): boolean {
 
 export function useRepoGraph(rootDir: string) {
   const { host, events } = useModuleApi();
-  const [state, setState] = useState<RepoGraphState>({ phase: 'building', graph: null, message: 'Opening...' });
-  // Only the newest build or check may update the state.
+  const [state, setState] = useState<RepoGraphState>({
+    phase: 'building',
+    graph: null,
+    stale: false,
+    message: 'Opening...',
+  });
+  // Only the newest build may update the state. A check may unless a newer one already has.
   const seqRef = useRef(0);
+  const checkSeqRef = useRef(0);
+  const appliedCheckRef = useRef(0);
   const maxFilesRef = useRef<number | undefined>(undefined);
   const lastCheckRef = useRef(0);
 
   const build = useCallback(
-    async (maxFiles?: number) => {
+    async (maxFiles: number | undefined = maxFilesRef.current) => {
       const seq = ++seqRef.current;
-      if (maxFiles !== undefined) maxFilesRef.current = maxFiles;
-      setState((prev) => ({ phase: 'building', graph: prev.graph, message: 'Starting...' }));
+      setState(({ graph, stale }) => ({ phase: 'building', graph, stale, message: 'Starting...' }));
       const result = await host.graph
-        .build({ rootDir, maxFiles: maxFilesRef.current })
+        .build({ rootDir, maxFiles })
         .catch((err: unknown) => ({ ok: false as const, cancelled: false, error: String(err) }));
       if (seq !== seqRef.current) return;
+      if (result.ok) maxFilesRef.current = maxFiles;
       setState((prev) =>
         result.ok
           ? { phase: 'ready', graph: result.graph, stale: false }
-          : { phase: 'failed', graph: prev.graph, cancelled: result.cancelled, error: result.error }
+          : {
+              phase: 'failed',
+              graph: prev.graph,
+              stale: prev.stale,
+              cancelled: result.cancelled,
+              error: result.error,
+            }
       );
     },
     [host, rootDir]
@@ -47,14 +72,16 @@ export function useRepoGraph(rootDir: string) {
   const check = useCallback(async () => {
     lastCheckRef.current = Date.now();
     const seq = seqRef.current;
+    const checkSeq = ++checkSeqRef.current;
     const cached = await host.graph.getCached(rootDir).catch(() => null);
-    if (!cached || seq !== seqRef.current) return;
+    if (!cached || seq !== seqRef.current || checkSeq < appliedCheckRef.current) return;
+    appliedCheckRef.current = checkSeq;
     setState((prev) => {
-      if (prev.phase !== 'ready' || prev.graph.builtAt !== cached.graph.builtAt) return prev;
+      if (prev.graph?.builtAt !== cached.graph.builtAt) return prev;
       const graph = sameGitStatus(prev.graph, cached.graph) ? prev.graph : cached.graph;
       return graph === prev.graph && prev.stale === cached.stale
         ? prev
-        : { phase: 'ready', graph, stale: cached.stale };
+        : { ...prev, graph, stale: cached.stale };
     });
   }, [host, rootDir]);
 
@@ -69,8 +96,13 @@ export function useRepoGraph(rootDir: string) {
       .catch(() => null)
       .then((cached) => {
         if (seq !== seqRef.current) return;
-        if (cached) setState({ phase: 'ready', ...cached });
-        else void build();
+        if (!cached) {
+          void build();
+          return;
+        }
+        const { graph } = cached;
+        if (!graph.truncated && graph.files.length > DEFAULT_MAX_FILES) maxFilesRef.current = ALL_FILES;
+        setState({ phase: 'ready', ...cached });
       });
     return () => {
       seqRef.current++;

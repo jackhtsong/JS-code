@@ -188,6 +188,34 @@ export function initialCollapsed(graph: RepoGraph): ReadonlySet<FolderKey> {
   }
 }
 
+/** Keeps folding across a refresh. Folders that arrive with many new files stay closed. */
+export function carryCollapsed(
+  previous: RepoGraph,
+  graph: RepoGraph,
+  collapsed: ReadonlySet<FolderKey>
+): ReadonlySet<FolderKey> {
+  if (previous.truncated && !graph.truncated) return initialCollapsed(graph);
+  const previousIds = new Set(previous.files.map((f) => f.id));
+  const added = graph.files.filter((f) => !previousIds.has(f.id));
+  if (added.length <= KEEP_CHILDREN_CLOSED_ABOVE) return collapsed;
+  const known = new Set(listFolders(previous));
+  const next = new Set(collapsed);
+  for (const file of added) {
+    const newFolder = lineage(folderOf(file)).find((f) => !known.has(f));
+    if (newFolder) next.add(newFolder);
+  }
+  return next;
+}
+
+const MAX_REVEALED_CYCLE_FILES = 150;
+
+/** Opens the folders that hide circular dependencies, unless that is too much to look at. */
+export function revealCycles(graph: RepoGraph, collapsed: ReadonlySet<FolderKey>): ReadonlySet<FolderKey> {
+  const cyclic = graph.cycles.flat();
+  if (cyclic.length > MAX_REVEALED_CYCLE_FILES) return collapsed;
+  return cyclic.reduce((next, fileId) => revealFile(graph, next, fileId), collapsed);
+}
+
 // ---------------------------------------------------------------------------
 // What to highlight
 
@@ -221,7 +249,9 @@ export function neighborhood(
         if (!frontier.some((s) => isEnd(s, near[0]!, near[1]))) continue;
         lit.add(e.id);
         files.add(far[0]!);
-        // Following a file leads to files. Following a function leads to functions.
+        // Following a function leads to functions. A call from outside any function ends there:
+        // going on from its whole file would light everything that file is used for.
+        if (start.symbolId && !far[1]) continue;
         const reached = { fileId: far[0]!, symbolId: start.symbolId && far[1] };
         next.set(reached.symbolId ?? reached.fileId, reached);
       }
@@ -262,13 +292,19 @@ function isShown(edge: GraphEdge, state: GraphViewState): boolean {
 }
 
 /** Null when everything is lit. */
-function highlight(graph: RepoGraph, edges: GraphEdge[], state: GraphViewState): Highlight | null {
-  if (state.focus) return neighborhood(edges, state.focus, state.focus.hops);
+function highlight(
+  graph: RepoGraph,
+  inScope: GraphEdge[],
+  shown: GraphEdge[],
+  state: GraphViewState
+): Highlight | null {
+  // Links that are not drawn count too, so the lit cards are the ones the inspector lists.
+  if (state.focus) return neighborhood(inScope, state.focus, state.focus.hops);
   let files: Set<string>;
   if (state.lens === 'impact') files = impactedFiles(graph);
   else if (state.lens === 'unused') files = new Set(graph.files.filter((f) => f.isUnused).map((f) => f.id));
   else return null;
-  const lit = edges.filter((e) => files.has(e.sourceFileId) && files.has(e.targetFileId));
+  const lit = shown.filter((e) => files.has(e.sourceFileId) && files.has(e.targetFileId));
   return { files, edges: new Set(lit.map((e) => e.id)) };
 }
 
@@ -296,7 +332,7 @@ export function deriveView(graph: RepoGraph, state: GraphViewState): GraphView {
   const present = new Set(files.map((f) => f.id));
   const edges = graph.edges.filter((e) => present.has(e.sourceFileId) && present.has(e.targetFileId));
   const shown = edges.filter((e) => isShown(e, state));
-  const lit = highlight(graph, shown, state);
+  const lit = highlight(graph, edges, shown, state);
 
   const nodeOf = new Map<string, string>();
   const fileNodes: FileViewNode[] = [];
