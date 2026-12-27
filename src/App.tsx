@@ -7,6 +7,7 @@ import {
   TerminalSession,
   WorkspacePane,
 } from './types';
+import { ConfirmModal } from './components/ConfirmModal';
 import { registerModules, useModuleApi } from './core';
 import {
   MinimizedTray,
@@ -508,7 +509,7 @@ export const App: React.FC = () => {
           onToggleSidebar={handleToggleSidebar}
           onSelectTab={ws.selectTab}
           onRenameTab={ws.renameTab}
-          onCloseTab={ws.handleCloseTab}
+          onCloseTab={ws.requestCloseTab}
           onCreateEmptyTab={ws.createEmptyTab}
           onMovePaneToTab={ws.movePaneToTab}
           onDropPaneOnNewTab={ws.handleDropPaneOnNewTab}
@@ -563,6 +564,16 @@ export const App: React.FC = () => {
           {activePanel?.render({ onClose: () => setRightPanel(null) })}
         </div>
       </main>
+
+      {ws.closeTabPrompt && (
+        <ConfirmModal
+          title={ws.closeTabPrompt.title}
+          message={ws.closeTabPrompt.message}
+          confirmLabel="Close tab"
+          onConfirm={ws.confirmCloseTab}
+          onCancel={ws.cancelCloseTab}
+        />
+      )}
 
       <NewFolderModal
         isOpen={newFolderModal.open}

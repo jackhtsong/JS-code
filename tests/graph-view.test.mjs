@@ -22,8 +22,13 @@ import {
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
+  PORT_INSET,
   SYMBOL_ROW_HEIGHT,
+  absoluteGroupBox,
+  absoluteNodeBox,
   layoutGraph,
+  measureLayoutCrossings,
+  pickNearestPorts,
 } from '../src/modules/graph/graphLayout.ts';
 import { createHostClient } from '../src/core/hostClient.ts';
 
@@ -824,29 +829,48 @@ test('agents whose folder has no box on the canvas are listed apart', () => {
 const overlaps = (a, b) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-/** Absolute boxes of every card, after checking that no two cards or folder boxes overlap. */
+/** Absolute boxes of every card, after checking nested containment and that no siblings or cards overlap. */
 function checkedLayout(view, direction) {
   const layout = layoutGraph(view, direction);
   const cards = new Map();
-  const outer = [...layout.groups].map(([folder, box]) => [`box ${folder}`, box]);
+  const siblingsByContainer = new Map([[null, []]]);
+  for (const folder of layout.groups.keys()) siblingsByContainer.set(folder, []);
+
+  for (const [folder, box] of layout.groups) {
+    assert.ok([box.x, box.y, box.width, box.height].every(Number.isFinite), `box ${folder}`);
+    const parent = layout.groupParents.get(folder) ?? null;
+    if (parent !== null) {
+      const parentBox = layout.groups.get(parent);
+      assert.ok(parentBox, `parent box ${parent} exists for ${folder}`);
+      assert.ok(
+        box.x >= 0 && box.y >= 0 && box.x + box.width <= parentBox.width && box.y + box.height <= parentBox.height,
+        `folder box ${folder} lies inside ${parent}`
+      );
+    }
+    siblingsByContainer.get(parent).push([`box ${folder}`, box]);
+  }
+
   for (const node of view.nodes) {
     const box = layout.nodes.get(node.id);
     assert.ok(box, `${node.id} has a place`);
     assert.ok([box.x, box.y, box.width, box.height].every(Number.isFinite), node.id);
-    if (node.type === 'folder') {
-      cards.set(node.id, box);
-      outer.push([node.id, box]);
-      continue;
+    const parent = layout.nodeParents.get(node.id) ?? null;
+    if (node.type === 'file') {
+      assert.equal(parent, node.folder, `${node.id} belongs to its folder box`);
     }
-    const group = layout.groups.get(node.folder);
-    assert.ok(group, `${node.folder} has a box`);
-    assert.ok(
-      box.x >= 0 && box.y >= 0 && box.x + box.width <= group.width && box.y + box.height <= group.height,
-      `${node.id} lies inside its folder box`
-    );
-    cards.set(node.id, { ...box, x: box.x + group.x, y: box.y + group.y });
+    if (parent !== null) {
+      const parentBox = layout.groups.get(parent);
+      assert.ok(parentBox, `${parent} has a box`);
+      assert.ok(
+        box.x >= 0 && box.y >= 0 && box.x + box.width <= parentBox.width && box.y + box.height <= parentBox.height,
+        `${node.id} lies inside its folder box ${parent}`
+      );
+    }
+    siblingsByContainer.get(parent).push([node.id, box]);
+    cards.set(node.id, absoluteNodeBox(layout, node.id));
   }
-  for (const boxes of [[...cards], outer]) {
+
+  for (const boxes of [[...cards], ...siblingsByContainer.values()]) {
     boxes.forEach(([idA, a], i) => {
       for (const [idB, b] of boxes.slice(i + 1)) assert.ok(!overlaps(a, b), `${idA} overlaps ${idB}`);
     });
@@ -921,6 +945,302 @@ test('edge filters, highlighting lenses, and focus never move a card', () => {
       assert.deepEqual(place(variant, direction), base, `${direction} ${JSON.stringify(variant)}`);
     }
   }
+});
+
+function cardPorts(x, y, width = CARD_WIDTH, height = CARD_HEIGHT) {
+  return [
+    { side: 'top', x: x + width / 2, y },
+    { side: 'right', x: x + width, y: y + height / 2 },
+    { side: 'bottom', x: x + width / 2, y: y + height },
+    { side: 'left', x, y: y + height / 2 },
+  ];
+}
+
+function symbolPorts(x, y, width = CARD_WIDTH) {
+  return [
+    { side: 'left', x, y },
+    { side: 'right', x: x + width, y },
+  ];
+}
+
+test('pickNearestPorts: connects out of the nearest facing side in all four cardinal directions', () => {
+  const origin = cardPorts(0, 0);
+  const cases = [
+    ['right', cardPorts(272, 0), 'right', 'left'],
+    ['left', cardPorts(-272, 0), 'left', 'right'],
+    ['below', cardPorts(0, 82), 'bottom', 'top'],
+    ['above', cardPorts(0, -82), 'top', 'bottom'],
+  ];
+  for (const [label, target, expectedSource, expectedTarget] of cases) {
+    const picked = pickNearestPorts(origin, target, 'LR');
+    assert.equal(picked.source.side, expectedSource, `${label} source`);
+    assert.equal(picked.target.side, expectedTarget, `${label} target`);
+  }
+});
+
+test('pickNearestPorts: stacked staggered cards use bottom->top rather than looping backward', () => {
+  const picked = pickNearestPorts(cardPorts(0, 0), cardPorts(100, 82), 'LR');
+  assert.equal(picked.source.side, 'bottom');
+  assert.equal(picked.target.side, 'top');
+});
+
+test('pickNearestPorts: diagonal ties follow the layout direction', () => {
+  const a = cardPorts(0, 0);
+  const b = cardPorts(180, 120);
+  const lr = pickNearestPorts(a, b, 'LR');
+  assert.equal(lr.source.side, 'right');
+  assert.equal(lr.target.side, 'top');
+  const tb = pickNearestPorts(a, b, 'TB');
+  assert.equal(tb.source.side, 'bottom');
+  assert.equal(tb.target.side, 'left');
+});
+
+test('pickNearestPorts: symbol rows exit left or right toward the target component', () => {
+  const sym = symbolPorts(272, 120);
+  const toLeft = pickNearestPorts(sym, cardPorts(0, 90), 'LR');
+  assert.equal(toLeft.source.side, 'left');
+  assert.equal(toLeft.target.side, 'right');
+
+  const toRight = pickNearestPorts(sym, cardPorts(544, 90), 'LR');
+  assert.equal(toRight.source.side, 'right');
+  assert.equal(toRight.target.side, 'left');
+
+  const toDirectlyBelow = pickNearestPorts(symbolPorts(0, 200), cardPorts(0, 340), 'LR');
+  assert.equal(toDirectlyBelow.source.side, toDirectlyBelow.target.side);
+  assert.ok(toDirectlyBelow.source.side === 'left' || toDirectlyBelow.source.side === 'right');
+});
+
+test('pickNearestPorts: overlapping cards still resolve cleanly', () => {
+  const picked = pickNearestPorts(cardPorts(0, 0), cardPorts(50, 20), 'LR');
+  assert.ok(['top', 'right', 'bottom', 'left'].includes(picked.source.side));
+  assert.ok(['top', 'right', 'bottom', 'left'].includes(picked.target.side));
+});
+
+test('layoutGraph: untangles cross-folder connectors to zero crossings and zero card overlaps', () => {
+  const graph = repo(
+    [
+      file('a/f1.ts'),
+      file('a/f2.ts'),
+      file('a/f3.ts'),
+      file('a/f4.ts'),
+      file('b/g1.ts'),
+      file('b/g2.ts'),
+      file('b/g3.ts'),
+      file('b/g4.ts'),
+    ],
+    [
+      edge('a/f1.ts', 'b/g3.ts'),
+      edge('a/f2.ts', 'b/g1.ts'),
+      edge('a/f3.ts', 'b/g4.ts'),
+      edge('a/f4.ts', 'b/g2.ts'),
+    ]
+  );
+  const view = deriveView(graph, INITIAL_VIEW);
+  for (const direction of ['LR', 'TB']) {
+    checkedLayout(view, direction);
+    const metrics = measureLayoutCrossings(view, layoutGraph(view, direction), direction);
+    assert.equal(metrics.crossings, 0, `${direction} crossings`);
+    assert.equal(metrics.cardOverlaps, 0, `${direction} cardOverlaps`);
+  }
+});
+
+test('layoutGraph: aligns outer folders and inner cards to eliminate crossings across three ranks', () => {
+  const graph = repo(
+    [
+      file('entry/a.ts'),
+      file('entry/b.ts'),
+      file('entry/c.ts'),
+      file('m1/x.ts'),
+      file('m2/x.ts'),
+      file('m3/x.ts'),
+      file('sink/s1.ts'),
+      file('sink/s2.ts'),
+      file('sink/s3.ts'),
+    ],
+    [
+      edge('entry/a.ts', 'm3/x.ts'),
+      edge('entry/b.ts', 'm1/x.ts'),
+      edge('entry/c.ts', 'm2/x.ts'),
+      edge('m3/x.ts', 'sink/s2.ts'),
+      edge('m1/x.ts', 'sink/s3.ts'),
+      edge('m2/x.ts', 'sink/s1.ts'),
+    ]
+  );
+  const view = deriveView(graph, INITIAL_VIEW);
+  for (const direction of ['LR', 'TB']) {
+    checkedLayout(view, direction);
+    const metrics = measureLayoutCrossings(view, layoutGraph(view, direction), direction);
+    assert.equal(metrics.crossings, 0, `${direction} crossings`);
+    assert.equal(metrics.cardOverlaps, 0, `${direction} cardOverlaps`);
+  }
+});
+
+test('layoutGraph: orders intra-folder fan-out to align with external targets', () => {
+  const graph = repo(
+    [
+      file('app/root.ts'),
+      file('app/a.ts'),
+      file('app/b.ts'),
+      file('app/c.ts'),
+      file('ext1/t.ts'),
+      file('ext2/t.ts'),
+      file('ext3/t.ts'),
+    ],
+    [
+      edge('app/root.ts', 'app/a.ts'),
+      edge('app/root.ts', 'app/b.ts'),
+      edge('app/root.ts', 'app/c.ts'),
+      edge('app/a.ts', 'ext3/t.ts'),
+      edge('app/b.ts', 'ext1/t.ts'),
+      edge('app/c.ts', 'ext2/t.ts'),
+    ]
+  );
+  const view = deriveView(graph, INITIAL_VIEW);
+  for (const direction of ['LR', 'TB']) {
+    checkedLayout(view, direction);
+    const metrics = measureLayoutCrossings(view, layoutGraph(view, direction), direction);
+    assert.equal(metrics.crossings, 0, `${direction} crossings`);
+    assert.equal(metrics.cardOverlaps, 0, `${direction} cardOverlaps`);
+  }
+});
+
+test('layoutGraph: opening a folder keeps both open and collapsed subfolders inside its border', () => {
+  const graph = appGraph();
+  const view = deriveView(graph, state({ collapsed: new Set(['src/lib']) }));
+  for (const direction of ['LR', 'TB']) {
+    checkedLayout(view, direction);
+    const layout = layoutGraph(view, direction);
+    assert.ok(layout.groups.has('src'), `${direction}: src has a parent folder border`);
+    assert.equal(layout.groupParents.get('src/ui'), 'src');
+    assert.equal(layout.groupParents.get('src/old'), 'src');
+    assert.equal(layout.nodeParents.get(folderNodeId('src/lib')), 'src');
+
+    const srcAbs = absoluteGroupBox(layout, 'src');
+    for (const childAbs of [
+      absoluteGroupBox(layout, 'src/ui'),
+      absoluteGroupBox(layout, 'src/old'),
+      absoluteNodeBox(layout, folderNodeId('src/lib')),
+    ]) {
+      assert.ok(
+        childAbs.x >= srcAbs.x &&
+          childAbs.y >= srcAbs.y &&
+          childAbs.x + childAbs.width <= srcAbs.x + srcAbs.width &&
+          childAbs.y + childAbs.height <= srcAbs.y + srcAbs.height,
+        `${direction}: subfolder lies within src border`
+      );
+    }
+  }
+});
+
+test('layoutGraph: opening a large parent folder wraps all collapsed child folders inside its border', () => {
+  const graph = largeGraph(12, 5);
+  const opened = expandFolder(graph, new Set(['packages']), 'packages');
+  const view = deriveView(graph, state({ collapsed: opened }));
+  for (const direction of ['LR', 'TB']) {
+    checkedLayout(view, direction);
+    const layout = layoutGraph(view, direction);
+    assert.ok(layout.groups.has('packages'));
+    for (let i = 0; i < 12; i++) {
+      assert.equal(layout.nodeParents.get(folderNodeId(`packages/p${i}`)), 'packages');
+    }
+  }
+});
+
+test('layoutGraph: scoping to a subfolder does not create borders for folders above the scope', () => {
+  const graph = repo([file('src/modules/graph/a.ts'), file('src/modules/terminal/b.ts')]);
+  const view = deriveView(graph, state({ scope: 'src/modules' }));
+  checkedLayout(view, 'LR');
+  const layout = layoutGraph(view, 'LR');
+  assert.ok(!layout.groups.has('src'));
+  assert.ok(layout.groups.has('src/modules'));
+  assert.equal(layout.groupParents.get('src/modules'), undefined);
+  assert.equal(layout.groupParents.get('src/modules/graph'), 'src/modules');
+  assert.equal(layout.groupParents.get('src/modules/terminal'), 'src/modules');
+});
+
+test('pickNearestPorts: attaches straight along a stretched card border span', () => {
+  const source = cardPorts(0, 0);
+  const stretchedWide = [
+    { side: 'top', x: 350, y: 120, min: PORT_INSET, max: 700 - PORT_INSET },
+    { side: 'right', x: 700, y: 149 },
+    { side: 'bottom', x: 350, y: 178, min: PORT_INSET, max: 700 - PORT_INSET },
+    { side: 'left', x: 0, y: 149 },
+  ];
+  const tb = pickNearestPorts(source, stretchedWide, 'TB');
+  assert.equal(tb.source.side, 'bottom');
+  assert.equal(tb.target.side, 'top');
+  assert.equal(tb.source.x, CARD_WIDTH / 2);
+  assert.equal(tb.target.x, CARD_WIDTH / 2);
+
+  const stretchedTall = [
+    { side: 'top', x: 378, y: 0 },
+    { side: 'right', x: 484, y: 150, min: PORT_INSET, max: 300 - PORT_INSET },
+    { side: 'bottom', x: 378, y: 300 },
+    { side: 'left', x: 272, y: 150, min: PORT_INSET, max: 300 - PORT_INSET },
+  ];
+  const lr = pickNearestPorts(source, stretchedTall, 'LR');
+  assert.equal(lr.source.side, 'right');
+  assert.equal(lr.target.side, 'left');
+  assert.equal(lr.source.y, CARD_HEIGHT / 2);
+  assert.equal(lr.target.y, CARD_HEIGHT / 2);
+});
+
+test('layoutGraph: stretches hub cards along the cross-axis to untangle multi-caller fans', () => {
+  const graph = repo(
+    [
+      file('src/mod/a.ts'),
+      file('src/mod/b.ts'),
+      file('src/mod/c.ts'),
+      file('src/mod/d.ts'),
+      file('src/core/hub.ts'),
+    ],
+    [
+      edge('src/mod/a.ts', 'src/core/hub.ts'),
+      edge('src/mod/b.ts', 'src/core/hub.ts'),
+      edge('src/mod/c.ts', 'src/core/hub.ts'),
+      edge('src/mod/d.ts', 'src/core/hub.ts'),
+    ]
+  );
+  const view = deriveView(graph, INITIAL_VIEW);
+
+  checkedLayout(view, 'TB');
+  const tbLayout = layoutGraph(view, 'TB');
+  const tbHub = absoluteNodeBox(tbLayout, 'src/core/hub.ts');
+  assert.ok(tbHub.stretchedX);
+  assert.ok(tbHub.width > CARD_WIDTH + 200);
+  const tbMetrics = measureLayoutCrossings(view, tbLayout, 'TB');
+  assert.equal(tbMetrics.crossings, 0);
+  assert.equal(tbMetrics.cardOverlaps, 0);
+
+  checkedLayout(view, 'LR');
+  const lrLayout = layoutGraph(view, 'LR');
+  const lrHub = absoluteNodeBox(lrLayout, 'src/core/hub.ts');
+  assert.ok(lrHub.stretchedY);
+  assert.ok(lrHub.height > CARD_HEIGHT + 100);
+  const lrMetrics = measureLayoutCrossings(view, lrLayout, 'LR');
+  assert.equal(lrMetrics.crossings, 0);
+  assert.equal(lrMetrics.cardOverlaps, 0);
+});
+
+test('layoutGraph: leaves simple trees unstretched and caps huge hubs', () => {
+  const tree = deriveView(
+    repo([file('src/p.ts'), file('src/l.ts'), file('src/r.ts')], [edge('src/p.ts', 'src/l.ts'), edge('src/p.ts', 'src/r.ts')]),
+    INITIAL_VIEW
+  );
+  assert.equal(checkedLayout(tree, 'TB').get('src/p.ts').width, CARD_WIDTH);
+  assert.equal(checkedLayout(tree, 'LR').get('src/p.ts').height, CARD_HEIGHT);
+
+  const callers = Array.from({ length: 10 }, (_, i) => file(`src/f${i}.ts`));
+  const hugeHub = deriveView(
+    repo([...callers, file('src/hub.ts')], callers.map((f) => edge(f.id, 'src/hub.ts'))),
+    INITIAL_VIEW
+  );
+  const tbHub = checkedLayout(hugeHub, 'TB').get('src/hub.ts');
+  assert.ok(tbHub.stretchedX);
+  assert.ok(tbHub.width <= 920);
+  const lrHub = checkedLayout(hugeHub, 'LR').get('src/hub.ts');
+  assert.ok(lrHub.stretchedY);
+  assert.ok(lrHub.height <= 480);
 });
 
 // ---------------------------------------------------------------------------

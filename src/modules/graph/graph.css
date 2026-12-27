@@ -275,6 +275,10 @@
   background: rgba(255, 255, 255, 0.28);
 }
 
+.graph-canvas .react-flow__handle.graph-handle-hidden {
+  opacity: 0;
+}
+
 .graph-edge path {
   transition: opacity 0.15s ease;
 }
@@ -316,6 +320,12 @@
   color: var(--text-primary);
   cursor: pointer;
   transition: opacity 0.15s ease;
+}
+
+.graph-card.stretched-y:not(.has-symbols) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .graph-card:hover {

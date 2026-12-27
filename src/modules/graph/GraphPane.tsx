@@ -92,7 +92,7 @@ const GraphBody: React.FC<{
   }));
   const [selection, setSelection] = useState<GraphSelection | null>(null);
   const [hops, setHops] = useState<1 | 2>(1);
-  const [direction, setDirection] = useState<LayoutDirection>('LR');
+  const [direction, setDirection] = useState<LayoutDirection>('TB');
   // Written by the canvas on each drag. They only make sense for the direction they were made in.
   const drags = useMemo<DragOffsets>(() => new Map(), [direction]);
   const [camera, setCamera] = useState<CameraTarget>({ to: 'fit' });
@@ -262,6 +262,11 @@ const GraphBody: React.FC<{
         {target.kind === 'folder' &&
           menuItem('scope', <Crosshair size={13} />, 'Show only this folder', () => {
             setScope(target.folder);
+          })}
+        {target.kind === 'folder' &&
+          target.folder !== '.' &&
+          menuItem('open-graph', <Workflow size={13} />, 'Open graph from this directory', () => {
+            api.commands.execute('graph:open', { rootDir: cwd });
           })}
         <div className="context-menu-sep" />
         {LAUNCHABLE.map((kind) =>

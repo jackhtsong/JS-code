@@ -86,6 +86,8 @@ export interface GraphView {
   edges: ViewEdge[];
   /** Every connection between visible nodes, whatever `show` hides, so filters never move a card. */
   links: Array<[string, string]>;
+  /** Active folder scope, or null for the whole graph. */
+  scope?: FolderKey | null;
 }
 
 export const folderNodeId = (folder: FolderKey): string => `folder:${folder}`;
@@ -420,6 +422,7 @@ export function deriveView(graph: RepoGraph, state: GraphViewState): GraphView {
     nodes: [...folderNodes.values(), ...fileNodes],
     edges: [...merged.values()],
     links: [...links.values()],
+    scope: state.scope,
   };
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
+  ConnectionMode,
   Controls,
   MarkerType,
   MiniMap,
@@ -8,12 +9,19 @@ import {
   useNodesState,
   useReactFlow,
   useStore,
-  type Edge,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { RepoGraph } from '../../types';
 import { basename } from '../../paths';
-import { groupId, layoutGraph, type Box, type GraphLayout, type LayoutDirection } from './graphLayout';
+import { edgeTypes, type GraphFlowEdge } from './graphEdges';
+import {
+  absoluteGroupBox,
+  absoluteNodeBox,
+  groupId,
+  layoutGraph,
+  type Box,
+  type GraphLayout,
+} from './graphLayout';
 import {
   GraphNodeActionsContext,
   gitColor,
@@ -68,25 +76,22 @@ function applyDrags(layout: GraphLayout, drags: DragOffsets): GraphLayout {
     return { ...box, x: box.x + dx, y: box.y + dy };
   };
   return {
+    ...layout,
     nodes: new Map([...layout.nodes].map(([id, box]) => [id, shift(id, box)])),
     groups: new Map([...layout.groups].map(([folder, box]) => [folder, shift(groupId(folder), box)])),
   };
 }
 
 /** What a card's size and connection points depend on. */
-function shapeOf(node: GraphFlowNode, direction: LayoutDirection): string {
+function shapeOf(node: GraphFlowNode): string {
   const rows = node.type === 'file' ? node.data.view.symbols.map((s) => s.id).join() : '';
-  return `${direction}|${node.width}x${node.height}|${rows}`;
+  return `${node.parentId ?? ''}|${node.width}x${node.height}|${rows}`;
 }
 
-function absoluteBox(layout: GraphLayout, view: GraphView, id: string): Box | undefined {
-  const group = [...layout.groups].find(([folder]) => groupId(folder) === id)?.[1];
-  if (group) return group;
-  const box = layout.nodes.get(id);
-  const node = view.nodes.find((n) => n.id === id);
-  if (!box || node?.type !== 'file') return box;
-  const parent = layout.groups.get(node.folder)!;
-  return { ...box, x: box.x + parent.x, y: box.y + parent.y };
+function absoluteBox(layout: GraphLayout, id: string): Box | undefined {
+  const groupFolder = [...layout.groups.keys()].find((folder) => groupId(folder) === id);
+  if (groupFolder !== undefined) return absoluteGroupBox(layout, groupFolder);
+  return absoluteNodeBox(layout, id);
 }
 
 function boundsOf(boxes: Box[]): Box {
@@ -104,8 +109,10 @@ function boundsOf(boxes: Box[]): Box {
 function litBoxes(layout: GraphLayout, view: GraphView): Box[] {
   const lit = view.nodes.filter((n) => !n.dimmed);
   const isPartial = lit.length > 0 && lit.length < view.nodes.length;
-  const boxes = (isPartial ? lit : view.nodes).map((n) => absoluteBox(layout, view, n.id)!);
-  return isPartial ? boxes : [...boxes, ...layout.groups.values()];
+  const boxes = (isPartial ? lit : view.nodes).map((n) => absoluteBox(layout, n.id)!);
+  if (isPartial) return boxes;
+  const groupBoxes = [...layout.groups.keys()].map((folder) => absoluteGroupBox(layout, folder)!);
+  return [...boxes, ...groupBoxes];
 }
 
 function toFlowNodes(
@@ -117,16 +124,30 @@ function toFlowNodes(
 ): GraphFlowNode[] {
   const rootName = basename(graph.rootDir);
   const nodes: GraphFlowNode[] = [];
-  for (const [folder, box] of layout.groups) {
+  const depthOf = (folder: string) => {
+    let depth = 0;
+    let cur = layout.groupParents.get(folder);
+    while (cur !== undefined) {
+      depth++;
+      cur = layout.groupParents.get(cur);
+    }
+    return depth;
+  };
+  // Parents must come before their children in the React Flow nodes array.
+  const orderedGroups = [...layout.groups].sort(([a], [b]) => depthOf(a) - depthOf(b));
+  for (const [folder, box] of orderedGroups) {
+    const parent = layout.groupParents.get(folder);
     nodes.push({
       id: groupId(folder),
       type: 'folderBox',
+      parentId: parent !== undefined ? groupId(parent) : undefined,
       position: { x: box.x, y: box.y },
       width: box.width,
       height: box.height,
-      zIndex: -1,
+      zIndex: -100 + depthOf(folder),
       data: {
         folder,
+        parentFolder: parent ?? null,
         rootName,
         agents: agentsAt(badges.agents, folder, false),
       },
@@ -134,18 +155,37 @@ function toFlowNodes(
   }
   for (const node of view.nodes) {
     const box = layout.nodes.get(node.id)!;
-    const shared = { id: node.id, position: { x: box.x, y: box.y }, width: box.width, height: box.height };
+    const parent = layout.nodeParents.get(node.id);
+    const shared = {
+      id: node.id,
+      parentId: parent !== undefined ? groupId(parent) : undefined,
+      position: { x: box.x, y: box.y },
+      width: box.width,
+      height: box.height,
+    };
     if (node.type === 'folder') {
-      nodes.push({ ...shared, type: 'folder', data: { view: node, rootName, agents: agentsAt(badges.agents, node.folder, true) } });
+      nodes.push({
+        ...shared,
+        type: 'folder',
+        data: {
+          view: node,
+          parentFolder: parent ?? null,
+          rootName,
+          agents: agentsAt(badges.agents, node.folder, true),
+          stretchedX: box.stretchedX,
+          stretchedY: box.stretchedY,
+        },
+      });
     } else {
       nodes.push({
         ...shared,
         type: 'file',
-        parentId: groupId(node.folder),
         data: {
           view: node,
           isOpen: badges.openFiles.has(node.file.id),
           selected: selection?.fileId === node.file.id ? selection : null,
+          stretchedX: box.stretchedX,
+          stretchedY: box.stretchedY,
         },
       });
     }
@@ -168,15 +208,18 @@ function edgeLabels(edges: ViewEdge[]): Map<string, string> {
   return new Map([...byEnds.values()].map((group) => [group[0].id, group.map(countLabel).join(', ')]));
 }
 
-function toFlowEdge(edge: ViewEdge, label: string | undefined): Edge {
+function toFlowEdge(edge: ViewEdge, label: string | undefined): GraphFlowEdge {
   const color = edge.isCycle ? CYCLE_COLOR : EDGE_COLORS[edge.kind];
   const isBoundary = edge.kind === 'ipc' || edge.kind === 'http';
   return {
     id: edge.id,
+    type: 'nearest',
     source: edge.source,
     target: edge.target,
-    sourceHandle: edge.sourceSymbolId,
-    targetHandle: edge.targetSymbolId,
+    data: {
+      sourceSymbolId: edge.sourceSymbolId,
+      targetSymbolId: edge.targetSymbolId,
+    },
     label,
     className: edge.dimmed ? 'graph-edge dimmed' : 'graph-edge',
     interactionWidth: 14,
@@ -203,13 +246,13 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   onCardClick,
   onNodeMenu,
 }) => {
-  const flow = useReactFlow<GraphFlowNode>();
+  const flow = useReactFlow<GraphFlowNode, GraphFlowEdge>();
   const canvasWidth = useStore((s) => s.width);
   const canvasHeight = useStore((s) => s.height);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
 
   // Dimming, badges, and filters change the view all the time. Only its shape changes the layout.
-  const shape = `${view.nodes
+  const shape = `${view.scope ?? ''}\n${view.nodes
     .map((n) => (n.type === 'file' ? `${n.id}:${n.symbols.length}` : n.id))
     .join('\n')}\n\n${view.links.map((l) => l.join('>')).join('\n')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -219,7 +262,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
   const shapesRef = useRef(new Map<string, string>());
   useEffect(() => {
     const next = toFlowNodes(view, applyDrags(layout, drags), graph, badges, selection);
-    const shapes = new Map(next.map((n) => [n.id, shapeOf(n, actions.direction)]));
+    const shapes = new Map(next.map((n) => [n.id, shapeOf(n)]));
     const previousShapes = shapesRef.current;
     shapesRef.current = shapes;
     setNodes((prev) => {
@@ -230,7 +273,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         previousShapes.get(n.id) === shapes.get(n.id) ? { ...n, measured: measured.get(n.id) } : n
       );
     });
-  }, [view, layout, drags, graph, badges, selection, actions.direction, setNodes]);
+  }, [view, layout, drags, graph, badges, selection, setNodes]);
 
   const edges = useMemo(() => {
     const labels = edgeLabels(
@@ -259,7 +302,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     const duration = shownCameraRef.current === held ? 0 : 220;
     shownCameraRef.current = held;
     const placed = applyDrags(layout, drags);
-    const target = held.to === 'node' ? absoluteBox(placed, viewRef.current, held.id) : undefined;
+    const target = held.to === 'node' ? absoluteBox(placed, held.id) : undefined;
     const zoom = Math.min(MAX_FOCUS_ZOOM, Math.max(MIN_FOCUS_ZOOM, flow.getZoom()));
     if (target && target.width * zoom < canvasWidth && target.height * zoom < canvasHeight) {
       void flow.setCenter(target.x + target.width / 2, target.y + target.height / 2, { zoom, duration });
@@ -271,10 +314,12 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
 
   return (
     <GraphNodeActionsContext.Provider value={actions}>
-      <ReactFlow<GraphFlowNode>
+      <ReactFlow<GraphFlowNode, GraphFlowEdge>
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        connectionMode={ConnectionMode.Loose}
         onNodesChange={onNodesChange}
         onNodeClick={(_e, node) => {
           heldCameraRef.current = null; // the user is looking at this card, so it must stay put

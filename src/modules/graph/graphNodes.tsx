@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, CircleSlash, Folder, FolderOpen, LogIn, Penc
 import { CliIcon } from '../../components/CliIcons';
 import type { CliKind, GitChangedFile, GraphLanguage, GraphSymbolKind } from '../../types';
 import { basename } from '../../paths';
-import type { LayoutDirection } from './graphLayout';
+import { cardHandleId, symbolHandleId, type LayoutDirection } from './graphLayout';
 import {
   ROOT_FOLDER,
   type FileViewNode,
@@ -13,9 +13,31 @@ import {
   type GraphSelection,
 } from './graphViewModel';
 
-export type FileFlowNode = Node<{ view: FileViewNode; isOpen: boolean; selected: GraphSelection | null }, 'file'>;
-export type FolderFlowNode = Node<{ view: FolderViewNode; rootName: string; agents: CliKind[] }, 'folder'>;
-export type GroupFlowNode = Node<{ folder: FolderKey; rootName: string; agents: CliKind[] }, 'folderBox'>;
+export type FileFlowNode = Node<
+  {
+    view: FileViewNode;
+    isOpen: boolean;
+    selected: GraphSelection | null;
+    stretchedX?: boolean;
+    stretchedY?: boolean;
+  },
+  'file'
+>;
+export type FolderFlowNode = Node<
+  {
+    view: FolderViewNode;
+    parentFolder: FolderKey | null;
+    rootName: string;
+    agents: CliKind[];
+    stretchedX?: boolean;
+    stretchedY?: boolean;
+  },
+  'folder'
+>;
+export type GroupFlowNode = Node<
+  { folder: FolderKey; parentFolder: FolderKey | null; rootName: string; agents: CliKind[] },
+  'folderBox'
+>;
 export type GraphFlowNode = FileFlowNode | FolderFlowNode | GroupFlowNode;
 
 export interface GraphNodeActions {
@@ -70,10 +92,36 @@ function useActions(): GraphNodeActions {
   return useContext(GraphNodeActionsContext)!;
 }
 
-const Ends: React.FC<{ direction: LayoutDirection }> = ({ direction }) => (
+const Ends: React.FC<{ stretchedX?: boolean; stretchedY?: boolean }> = ({ stretchedX, stretchedY }) => (
   <>
-    <Handle type="target" position={direction === 'LR' ? Position.Left : Position.Top} isConnectable={false} />
-    <Handle type="source" position={direction === 'LR' ? Position.Right : Position.Bottom} isConnectable={false} />
+    <Handle
+      type="source"
+      id={cardHandleId('top')}
+      position={Position.Top}
+      className={stretchedX ? 'graph-handle-hidden' : undefined}
+      isConnectable={false}
+    />
+    <Handle
+      type="source"
+      id={cardHandleId('right')}
+      position={Position.Right}
+      className={stretchedY ? 'graph-handle-hidden' : undefined}
+      isConnectable={false}
+    />
+    <Handle
+      type="source"
+      id={cardHandleId('bottom')}
+      position={Position.Bottom}
+      className={stretchedX ? 'graph-handle-hidden' : undefined}
+      isConnectable={false}
+    />
+    <Handle
+      type="source"
+      id={cardHandleId('left')}
+      position={Position.Left}
+      className={stretchedY ? 'graph-handle-hidden' : undefined}
+      isConnectable={false}
+    />
   </>
 );
 
@@ -88,7 +136,7 @@ const AgentBadges: React.FC<{ agents: CliKind[] }> = ({ agents }) => (
 );
 
 const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ data }) => {
-  const { view, isOpen, selected } = data;
+  const { view, isOpen, selected, stretchedX, stretchedY } = data;
   const { file, symbols } = view;
   const actions = useActions();
   const isExpanded = symbols.length > 0;
@@ -99,9 +147,12 @@ const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ data }) => {
   if (selected) classes.push('selected');
   if (view.inCycle) classes.push('in-cycle');
   if (isOpen) classes.push('open-in-editor');
+  if (isExpanded) classes.push('has-symbols');
+  if (stretchedX) classes.push('stretched-x');
+  if (stretchedY) classes.push('stretched-y');
   return (
     <div className={classes.join(' ')} title={file.relPath}>
-      <Ends direction={actions.direction} />
+      <Ends stretchedX={stretchedX} stretchedY={stretchedY} />
       <div className="graph-card-head">
         <span className="graph-language" style={{ color: language.color }}>
           {language.label}
@@ -167,10 +218,20 @@ const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ data }) => {
               }}
               onDoubleClick={(e) => e.stopPropagation()}
             >
-              <Handle type="target" id={symbol.id} position={Position.Left} isConnectable={false} />
+              <Handle
+                type="source"
+                id={symbolHandleId(symbol.id, 'left')}
+                position={Position.Left}
+                isConnectable={false}
+              />
               <SymbolMark kind={symbol.kind} />
               <span className={`graph-symbol-name${symbol.exported ? '' : ' private'}`}>{symbol.name}</span>
-              <Handle type="source" id={symbol.id} position={Position.Right} isConnectable={false} />
+              <Handle
+                type="source"
+                id={symbolHandleId(symbol.id, 'right')}
+                position={Position.Right}
+                isConnectable={false}
+              />
             </button>
           ))}
           {view.hiddenSymbolCount > 0 && (
@@ -183,15 +244,18 @@ const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ data }) => {
 };
 
 const FolderNode: React.FC<NodeProps<FolderFlowNode>> = ({ data }) => {
-  const { view, rootName, agents } = data;
-  const name = view.folder === ROOT_FOLDER ? `${rootName} (top level)` : view.folder;
+  const { view, parentFolder, rootName, agents, stretchedX, stretchedY } = data;
+  const fullName = view.folder === ROOT_FOLDER ? `${rootName} (top level)` : view.folder;
+  const name = parentFolder !== null ? basename(view.folder) : fullName;
   const actions = useActions();
+  const classes = ['graph-card', 'graph-folder'];
+  if (view.dimmed) classes.push('dimmed');
+  if (view.inCycle) classes.push('in-cycle');
+  if (stretchedX) classes.push('stretched-x');
+  if (stretchedY) classes.push('stretched-y');
   return (
-    <div
-      className={`graph-card graph-folder${view.dimmed ? ' dimmed' : ''}${view.inCycle ? ' in-cycle' : ''}`}
-      title={`${name}, double-click to open`}
-    >
-      <Ends direction={actions.direction} />
+    <div className={classes.join(' ')} title={`${fullName}, double-click to open`}>
+      <Ends stretchedX={stretchedX} stretchedY={stretchedY} />
       <div className="graph-card-head">
         <Folder size={13} color="#9a9aa8" />
         <span className="graph-card-name">{name}</span>
@@ -225,13 +289,14 @@ const FolderNode: React.FC<NodeProps<FolderFlowNode>> = ({ data }) => {
 };
 
 const GroupNode: React.FC<NodeProps<GroupFlowNode>> = ({ data }) => {
-  const { folder, rootName, agents } = data;
+  const { folder, parentFolder, rootName, agents } = data;
   const actions = useActions();
+  const label = folder === ROOT_FOLDER ? rootName : parentFolder !== null ? basename(folder) : folder;
   return (
     <div className="graph-group">
       <div className="graph-group-head">
         <FolderOpen size={12} />
-        <span title={folder}>{folder === ROOT_FOLDER ? rootName : folder}</span>
+        <span title={folder}>{label}</span>
         <AgentBadges agents={agents} />
         <button
           className="graph-chevron nodrag"
