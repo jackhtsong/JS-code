@@ -248,7 +248,7 @@ const GraphBody: React.FC<{
 
   const counts: Partial<Record<GraphLens, number>> = {
     cycles: graph.cycles.length,
-    unused: graph.files.filter((f) => f.isUnused).length,
+    unused: graph.truncated ? undefined : graph.files.filter((f) => f.isUnused).length,
     impact: graph.files.filter((f) => f.gitStatus).length,
   };
 
@@ -292,7 +292,12 @@ const GraphBody: React.FC<{
           {LENSES.map((lens) => (
             <button
               key={lens.id}
-              title={lens.title}
+              title={
+                lens.id === 'unused' && graph.truncated
+                  ? 'Scan all files first: a file left out may use one of these'
+                  : lens.title
+              }
+              disabled={lens.id === 'unused' && graph.truncated}
               className={settings.lens === lens.id ? 'active' : undefined}
               onClick={() => {
                 patch({ lens: lens.id });

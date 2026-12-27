@@ -121,6 +121,9 @@ function collapsedAncestor(folder: FolderKey, collapsed: ReadonlySet<FolderKey>)
 /** About as many cards as stay readable in one pane. */
 const MAX_INITIAL_NODES = 24;
 const KEEP_CHILDREN_CLOSED_ABOVE = 20;
+/** Fewer cards than this say nothing about a repo, so a crowded start is better, up to a limit. */
+const MIN_INITIAL_NODES = 4;
+const MAX_CROWDED_NODES = 150;
 
 export function topLevelFolders(graph: RepoGraph): Set<FolderKey> {
   return new Set(graph.files.map((f) => lineage(folderOf(f))[0]));
@@ -176,9 +179,10 @@ export function initialCollapsed(graph: RepoGraph): ReadonlySet<FolderKey> {
   let collapsed: ReadonlySet<FolderKey> = topLevelFolders(graph);
   for (;;) {
     const candidates = [...collapsed].sort((a, b) => sizeOf(b) - sizeOf(a) || (a < b ? -1 : 1));
+    const limit = nodeCount(collapsed) < MIN_INITIAL_NODES ? MAX_CROWDED_NODES : MAX_INITIAL_NODES;
     const opened = candidates
       .map((folder) => expandFolder(graph, collapsed, folder))
-      .find((next) => nodeCount(next) <= MAX_INITIAL_NODES);
+      .find((next) => nodeCount(next) <= limit);
     if (!opened) return collapsed;
     collapsed = opened;
   }

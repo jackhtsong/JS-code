@@ -649,3 +649,8 @@ button.graph-inspector-path:hover {
   gap: 4px;
   margin-right: 6px;
 }
+
+.graph-segments button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

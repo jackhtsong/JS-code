@@ -262,6 +262,11 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         onMoveStart={(event) => {
           if (event) heldCameraRef.current = null;
         }}
+        onPointerDownCapture={(event) => {
+          // The zoom buttons and the minimap move the view without an onMoveStart event.
+          const target = event.target as Element;
+          if (target.closest('.react-flow__controls, .react-flow__minimap')) heldCameraRef.current = null;
+        }}
         onPaneClick={onClearSelection}
         onPaneContextMenu={(e) => e.preventDefault()}
         onEdgeMouseEnter={(_e, edge) => setHoveredEdge(edge.id)}
