@@ -93,6 +93,7 @@ function toFlowNodes(
   badges: WorkspaceBadges,
   selection: GraphSelection | null
 ): GraphFlowNode[] {
+  const rootName = basename(graph.rootDir);
   const nodes: GraphFlowNode[] = [];
   for (const [folder, box] of layout.groups) {
     nodes.push({
@@ -104,7 +105,7 @@ function toFlowNodes(
       zIndex: -1,
       data: {
         folder,
-        rootName: basename(graph.rootDir),
+        rootName,
         agents: agentsAt(badges.agents, folder, false),
       },
     });
@@ -113,7 +114,7 @@ function toFlowNodes(
     const box = layout.nodes.get(node.id)!;
     const shared = { id: node.id, position: { x: box.x, y: box.y }, width: box.width, height: box.height };
     if (node.type === 'folder') {
-      nodes.push({ ...shared, type: 'folder', data: { view: node, agents: agentsAt(badges.agents, node.folder, true) } });
+      nodes.push({ ...shared, type: 'folder', data: { view: node, rootName, agents: agentsAt(badges.agents, node.folder, true) } });
     } else {
       nodes.push({
         ...shared,

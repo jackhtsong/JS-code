@@ -123,7 +123,7 @@ const MAX_INITIAL_NODES = 24;
 const KEEP_CHILDREN_CLOSED_ABOVE = 20;
 
 export function topLevelFolders(graph: RepoGraph): Set<FolderKey> {
-  return new Set(graph.files.map((f) => lineage(folderOf(f))[0]).filter((f) => f !== ROOT_FOLDER));
+  return new Set(graph.files.map((f) => lineage(folderOf(f))[0]));
 }
 
 /** Opens one folder. When it holds many files, the folders inside stay closed. */
@@ -273,11 +273,12 @@ function highlight(graph: RepoGraph, edges: GraphEdge[], state: GraphViewState):
 
 const MAX_LISTED_SYMBOLS = 14;
 
-/** The rows of an open card, in file order. Exported symbols win when there are too many. */
-function listedSymbols(file: GraphFileNode): GraphSymbol[] {
+/** The rows of an open card, in file order. When there are too many, the focused and exported ones win. */
+function listedSymbols(file: GraphFileNode, focusedId: string | undefined): GraphSymbol[] {
   if (file.symbols.length <= MAX_LISTED_SYMBOLS) return file.symbols;
-  const exportedFirst = [...file.symbols].sort((a, b) => Number(b.exported) - Number(a.exported));
-  const kept = new Set(exportedFirst.slice(0, MAX_LISTED_SYMBOLS));
+  const rank = (s: GraphSymbol) => (s.id === focusedId ? 0 : s.exported ? 1 : 2);
+  const ranked = [...file.symbols].sort((a, b) => rank(a) - rank(b));
+  const kept = new Set(ranked.slice(0, MAX_LISTED_SYMBOLS));
   return file.symbols.filter((s) => kept.has(s));
 }
 
@@ -302,7 +303,7 @@ export function deriveView(graph: RepoGraph, state: GraphViewState): GraphView {
     const closed = collapsedAncestor(folder, state.collapsed);
     if (closed === null) {
       nodeOf.set(file.id, file.id);
-      const symbols = state.expandedCards.has(file.id) ? listedSymbols(file) : [];
+      const symbols = state.expandedCards.has(file.id) ? listedSymbols(file, state.focus?.symbolId) : [];
       fileNodes.push({
         type: 'file',
         id: file.id,
@@ -516,11 +517,11 @@ export interface WorkspaceBadges {
 }
 
 function relativeTo(rootDir: string, absPath: string): string | null {
-  const root = rootDir.replace(/[\\/]+$/, '');
-  const target = absPath.replace(/[\\/]+$/, '');
+  const normalize = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const root = normalize(rootDir);
+  const target = normalize(absPath);
   if (target === root) return '';
-  if (!target.startsWith(root) || !/[\\/]/.test(target[root.length])) return null;
-  return target.slice(root.length + 1).replace(/\\/g, '/');
+  return target.startsWith(`${root}/`) ? target.slice(root.length + 1) : null;
 }
 
 export function deriveBadges(rootDir: string, panes: WorkspacePane[]): WorkspaceBadges {

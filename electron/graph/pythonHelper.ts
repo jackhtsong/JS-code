@@ -4,7 +4,7 @@
  * Reads one JSON list of paths on stdin and writes one JSON object of facts per line.
  */
 export const PYTHON_HELPER = String.raw`
-import ast, json, os, sys
+import ast, json, re, sys
 
 HOLE = "\u0001"
 HTTP = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -41,7 +41,19 @@ def keyword(call, name):
 def annotation(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.BinOp):  # Repo | None
+        sides = [s for s in (annotation(node.left), annotation(node.right)) if s]
+        return sides[0] if len(sides) == 1 else None
+    if isinstance(node, ast.Subscript) and (dotted(node.value) or "").split(".")[-1] in ("Optional", "Annotated"):
+        inner = node.slice
+        inner = getattr(inner, "value", inner) if type(inner).__name__ == "Index" else inner
+        return annotation(inner.elts[0] if isinstance(inner, ast.Tuple) else inner)
     return dotted(node) if node is not None else None
+
+def from_regex(route):
+    """A regex route in the notation of path()."""
+    route = re.sub(r"\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)", r"<\1>", route.lstrip("^").rstrip("$"))
+    return re.sub(r"\((?:[^()]|\([^()]*\))*\)", "<x>", route)
 
 class Reader(ast.NodeVisitor):
     def __init__(self, source):
@@ -61,11 +73,11 @@ class Reader(ast.NodeVisitor):
 
     def visit_Import(self, node):
         for a in node.names:
-            self.out["imports"].append(dict(self.at(node), module=a.name, level=0, name=None, alias=a.asname, typeOnly=self.type_only))
+            self.out["imports"].append(dict(self.at(node), module=a.name, level=0, name=None, alias=a.asname, deferred=self.type_only or bool(self.scope)))
 
     def visit_ImportFrom(self, node):
         for a in node.names:
-            self.out["imports"].append(dict(self.at(node), module=node.module or "", level=node.level, name=a.name, alias=a.asname, typeOnly=self.type_only))
+            self.out["imports"].append(dict(self.at(node), module=node.module or "", level=node.level, name=a.name, alias=a.asname, deferred=self.type_only or bool(self.scope)))
 
     def visit_If(self, node):
         test = ast.dump(node.test)
@@ -106,6 +118,8 @@ class Reader(ast.NodeVisitor):
             self.scope = qual.split(".")
         if kind == "class" and record:
             self.classes = self.classes + [node.name]
+        elif kind == "class":
+            self.classes = self.classes + [None]  # its methods are not the outer class's
         for p in params or []:
             a = annotation(p.annotation)
             if a:
@@ -142,6 +156,8 @@ class Reader(ast.NodeVisitor):
         scope = self.where()
         if name.startswith("self.") and self.classes:
             scope, name = self.classes[-1], name[5:]
+            if scope is None:
+                return
         entry = {"scope": scope, "name": name, "expr": expr}
         if isinstance(value, ast.Call):
             prefix = keyword(value, "prefix") or keyword(value, "url_prefix")
@@ -168,17 +184,25 @@ class Reader(ast.NodeVisitor):
         self.generic_visit(node)
 
     def django(self, value):
+        if isinstance(value, ast.BinOp):  # [...] + static(...)
+            self.django(value.left)
+            self.django(value.right)
         for call in getattr(value, "elts", []):
-            if not isinstance(call, ast.Call) or dotted(call.func) not in ("path", "urls.path") or len(call.args) < 2:
+            if not isinstance(call, ast.Call) or len(call.args) < 2:
+                continue
+            func = (dotted(call.func) or "").split(".")[-1]
+            if func not in ("path", "re_path", "url"):
                 continue
             route, view = text(call.args[0]), call.args[1]
             if route is None:
                 continue
+            if func != "path":
+                route = from_regex(route)
             if isinstance(view, ast.Call) and (dotted(view.func) or "").endswith("include"):
                 included = view.args[0] if view.args else None
                 child = text(included) or dotted(included) if included is not None else None
                 if child:
-                    self.out["mounts"].append({"parent": "urlpatterns", "child": child, "prefix": route, "urls": True})
+                    self.out["mounts"].append(dict(self.at(call), parent="urlpatterns", child=child, prefix=route, urls=True))
             else:
                 handler = dotted(view)
                 self.out["routes"].append(dict(self.at(call), router="urlpatterns", method="ANY", route=route, handler=None, view=handler.replace(".as_view()", "") if handler else None))
@@ -193,7 +217,7 @@ class Reader(ast.NodeVisitor):
             if attr in ("include_router", "register_blueprint", "mount") and node.args:
                 child = node.args[1] if attr == "mount" and len(node.args) > 1 else node.args[0]
                 prefix = node.args[0] if attr == "mount" else keyword(node, "prefix") or keyword(node, "url_prefix")
-                self.out["mounts"].append({"parent": receiver, "child": dotted(child), "prefix": (text(prefix) if prefix is not None else None) or ""})
+                self.out["mounts"].append({"parent": receiver, "child": dotted(child), "prefix": (text(prefix) if prefix is not None else None) or "", "replaces": attr == "register_blueprint" and prefix is not None})
             low = receiver.lower()
             if (attr in HTTP or attr == "request") and any(w in low for w in ("request", "http", "client", "session", "api")):
                 args = list(node.args)

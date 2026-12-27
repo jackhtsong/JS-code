@@ -100,11 +100,26 @@ async function gitListFiles(dir: string): Promise<string[] | null> {
   }
 }
 
+/** False for a symlink: it can lead back into this repo, or out to another one. */
+async function isRepoFolder(dir: string): Promise<boolean> {
+  try {
+    return (await fs.lstat(dir)).isDirectory() && Boolean(await fs.stat(path.join(dir, '.git')));
+  } catch {
+    return false;
+  }
+}
+
 /** Every candidate file under `dir`. Repos nested in a plain folder, or in another repo, use their own ignore rules. */
 async function listFiles(dir: string, prefix: string, tryGit: boolean): Promise<string[]> {
   if (tryGit) {
     const listed = await gitListFiles(dir);
-    if (listed) {
+    // Nothing listed: an empty repo, or a pinned folder that its parent repo ignores.
+    if (listed && listed.length > 0) {
+      // A submodule's name can look like a source file: libs/three.js
+      const gitmodules = listed.includes('.gitmodules')
+        ? await fs.readFile(path.join(dir, '.gitmodules'), 'utf-8').catch(() => '')
+        : '';
+      const submodules = new Set([...gitmodules.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1]));
       const files: string[] = [];
       for (const rel of new Set(listed)) {
         const segments = rel.split('/').filter(Boolean);
@@ -112,8 +127,8 @@ async function listFiles(dir: string, prefix: string, tryGit: boolean): Promise<
         // git lists an embedded repo as one entry, "name/", and a submodule as a bare "name".
         const isNestedRepo =
           rel.endsWith('/') ||
-          (!path.extname(rel) &&
-            (await fs.stat(path.join(dir, rel, '.git')).then(() => true, () => false)));
+          ((!path.extname(rel) || submodules.has(rel)) &&
+            (await isRepoFolder(path.join(dir, rel))));
         if (isNestedRepo) {
           const nested = segments.join('/');
           files.push(...(await listFiles(path.join(dir, nested), `${prefix}${nested}/`, true)));
@@ -136,8 +151,7 @@ async function listFiles(dir: string, prefix: string, tryGit: boolean): Promise<
       !LIKELY_GENERATED_DIRS.has(entry.name)
     ) {
       const child = path.join(dir, entry.name);
-      const isRepo = await fs.stat(path.join(child, '.git')).then(() => true, () => false);
-      files.push(...(await listFiles(child, `${prefix}${entry.name}/`, isRepo)));
+      files.push(...(await listFiles(child, `${prefix}${entry.name}/`, await isRepoFolder(child))));
     }
   }
   return files;

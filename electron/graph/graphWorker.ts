@@ -21,6 +21,19 @@ export type WorkerMessage =
 
 const CODE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
+/** Loaded by Next.js by name or place, without an import. */
+const NEXT_FILE =
+  /^(src\/)?(pages\/.+|app\/(.+\/)?(page|layout|route|loading|error|global-error|not-found|template|default|icon|sitemap|robots|manifest|opengraph-image)|middleware|instrumentation)\.[jt]sx?$/;
+
+/** Null for a file that can't be read: deleted since it was listed, or not permitted. */
+function readText(absPath: string): string | null {
+  try {
+    return fs.readFileSync(absPath, 'utf-8').replace(/^\uFEFF/, '');
+  } catch {
+    return null;
+  }
+}
+
 /** Files named by package.json (main, bin, exports, scripts) or loaded by an index.html. */
 function manifestEntryFiles(rootDir: string, manifests: string[], known: Set<string>): Set<string> {
   const entries = new Set<string>();
@@ -40,7 +53,7 @@ function manifestEntryFiles(rootDir: string, manifests: string[], known: Set<str
 
   for (const manifest of manifests) {
     const dir = path.posix.dirname(manifest);
-    const text = fs.readFileSync(path.join(rootDir, manifest), 'utf-8');
+    const text = readText(path.join(rootDir, manifest)) ?? '';
     if (manifest.endsWith('index.html')) {
       for (const m of text.matchAll(/<script[^>]+src=["']([^"']+)/g)) add(dir, m[1]);
     } else if (manifest.endsWith('package.json')) {
@@ -49,6 +62,12 @@ function manifestEntryFiles(rootDir: string, manifests: string[], known: Set<str
         [pkg.main, pkg.module, pkg.browser, pkg.bin, pkg.exports].flatMap(strings).forEach((s) => add(dir, s));
         for (const script of strings(pkg.scripts)) {
           for (const m of script.matchAll(/[\w./-]+\.[cm]?[jt]sx?\b/g)) add(dir, m[0]);
+        }
+        if ('next' in { ...(pkg.dependencies as object), ...(pkg.devDependencies as object) }) {
+          const prefix = dir === '.' ? '' : `${dir}/`;
+          for (const file of known) {
+            if (file.startsWith(prefix) && NEXT_FILE.test(file.slice(prefix.length))) entries.add(file);
+          }
         }
       } catch {
         // A broken package.json names no entry points.
@@ -71,14 +90,20 @@ async function build(
   const startedAt = Date.now();
   progress('discover', 'Finding source files...');
   const { sources, manifests, fingerprint } = await discoverFiles(rootDir);
-  const selected = sources.slice(0, maxFiles);
   // The compiler resolves symlinks, so work on the real path and report the caller's.
   const realRoot = fs.realpathSync(rootDir);
 
+  const truncated = sources.length > maxFiles;
+  const texts = new Map<string, string>();
+  const selected = sources.slice(0, maxFiles).filter(({ relPath }) => {
+    const text = readText(path.join(realRoot, relPath));
+    if (text !== null) texts.set(relPath, text);
+    return text !== null;
+  });
   const files: AnalyzedFile[] = selected.map((f) => ({
     ...f,
     absPath: path.join(rootDir, f.relPath),
-    loc: countLines(fs.readFileSync(path.join(realRoot, f.relPath), 'utf-8')),
+    loc: countLines(texts.get(f.relPath)!),
   }));
   const pathsOf = (...languages: string[]) =>
     selected.filter((f) => languages.includes(f.language)).map((f) => f.relPath);
@@ -86,18 +111,18 @@ async function build(
   const analysis = new Analysis();
   const scripts = pathsOf('typescript', 'javascript');
   if (scripts.length > 0) {
-    analyzeTypeScript(realRoot, scripts, manifests, analysis, (m) => progress('typescript', m));
+    analyzeTypeScript(realRoot, scripts, texts, manifests, analysis, (m) => progress('typescript', m));
   }
   const python = pathsOf('python');
   let pythonParser: 'ast' | 'fallback' | undefined;
   if (python.length > 0) {
     progress('python', `Parsing ${python.length} Python files...`);
-    pythonParser = await analyzePython(realRoot, python, analysis, pythonCommand);
+    pythonParser = await analyzePython(realRoot, python, texts, analysis, pythonCommand);
   }
   const others = selected.filter((f) => !['typescript', 'javascript', 'python'].includes(f.language));
   if (others.length > 0) {
     progress('other', `Scanning ${others.length} other files...`);
-    analyzeLightly(realRoot, others, analysis);
+    analyzeLightly(others, texts, analysis);
   }
 
   progress('assemble', 'Building the graph...');
@@ -105,7 +130,8 @@ async function build(
   const { files: nodes, edges, cycles } = assembleGraph(
     files,
     analysis,
-    manifestEntryFiles(realRoot, manifests, known)
+    manifestEntryFiles(realRoot, manifests, known),
+    truncated
   );
   return {
     type: 'done',
@@ -114,7 +140,7 @@ async function build(
       rootDir,
       builtAt: Date.now(),
       durationMs: Date.now() - startedAt,
-      truncated: sources.length > selected.length,
+      truncated,
       files: nodes,
       edges,
       cycles,

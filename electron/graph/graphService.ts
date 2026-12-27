@@ -49,10 +49,16 @@ export class GraphService {
     this.cancel(rootDir);
 
     const input: WorkerInput = { rootDir, maxFiles, pythonCommand: this.pythonCommand };
-    const worker = new Worker(path.join(__dirname, 'graphWorker.js'), { workerData: input });
+    const worker = new Worker(path.join(__dirname, 'graphWorker.js'), {
+      workerData: input,
+      // Generated code can nest deeper than the default 4 MB stack lets the compiler follow.
+      resourceLimits: { stackSizeMb: 32 },
+    });
     const result = new Promise<GraphBuildResult>((resolve) => {
       let finished = false;
       worker.on('message', (message: WorkerMessage) => {
+        // Sent just before the build was cancelled.
+        if (this.active.get(rootDir)?.worker !== worker) return;
         if (message.type === 'progress') {
           this.onProgress({ rootDir, stage: message.stage, message: message.message });
           return;

@@ -170,7 +170,7 @@ export function findCycles(fileIds: string[], edges: Array<[string, string]>): s
 const APP_ENTRY = /^(main|app|server|cli|manage|wsgi|asgi|__main__|preload|program)$/i;
 /** Loaded by a tool or a framework by file name, so nothing in the repo refers to them. */
 const RUN_BY_TOOL =
-  /(\.(test|spec|config|stories|setup|d)\.[^.]+$)|(^|\/)(tests?|__tests__|spec|e2e|migrations|scripts?|bin)\/|(^|\/)(conftest|setup|test_[^/]*|[^/]*_test|build|page|layout|middleware|lib)\.[^./]+$|worker\.[^./]+$/i;
+  /(\.(test|spec|config|stories|setup|d)\.[^.]+$)|(^|\/)(tests?|__tests__|spec|e2e|migrations|scripts?|bin)\/|(^|\/)(conftest|setup|test_[^/]*|[^/]*_test|build|page|layout|middleware|lib|gulpfile|gruntfile)\.[^./]+$|worker\.[^./]+$|(^|\/)\.[^/]+$/i;
 
 function isEntryPoint(file: SourceFile, manifestEntries: Set<string>, imported: boolean): boolean {
   const { relPath } = file;
@@ -184,13 +184,15 @@ function isEntryPoint(file: SourceFile, manifestEntries: Set<string>, imported: 
 export function assembleGraph(
   files: AnalyzedFile[],
   analysis: Analysis,
-  manifestEntries: Set<string>
+  manifestEntries: Set<string>,
+  /** Files left out by the cap could be the ones that use a file, so nothing is called unused. */
+  truncated: boolean
 ): { files: GraphFileNode[]; edges: GraphEdge[]; cycles: string[][] } {
   const references = [...analysis.references, ...connectEndpoints(analysis.endpoints)];
   const edges = mergeReferences(references);
 
   const runtimeImports = references
-    .filter((r) => r.kind === 'import' && !r.typeOnly)
+    .filter((r) => r.kind === 'import' && !r.deferred)
     .map((r): [string, string] => [r.sourceFileId, r.targetFileId]);
   const cycles = findCycles(files.map((f) => f.relPath), runtimeImports);
   const cycleOf = new Map<string, number>();
@@ -234,7 +236,7 @@ export function assembleGraph(
       language: file.language,
       loc: file.loc,
       isEntryPoint: isEntry,
-      isUnused: !isEntry && !referenced.has(relPath),
+      isUnused: !truncated && !isEntry && !referenced.has(relPath),
       symbols: (symbolsByFile.get(relPath) ?? []).sort((a, b) => a.line - b.line),
     };
   });

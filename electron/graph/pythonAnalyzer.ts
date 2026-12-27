@@ -1,12 +1,13 @@
 import { spawn } from 'child_process';
-import * as fs from 'fs';
 import * as path from 'path';
 import { buildEnv } from '../gitService';
 import {
   Analysis,
   URL_HOLE,
+  addRoute,
   clientUrlSegments,
-  routeLabel,
+  dropLongLines,
+  mountedPrefixes,
   routeSegments,
   snippetOf,
   symbolId,
@@ -20,7 +21,7 @@ interface At {
 /** What both parsers report about one file. Names stay as written; the resolver works out what they mean. */
 interface PythonFacts {
   imports: Array<
-    At & { module: string; level: number; name: string | null; alias: string | null; typeOnly: boolean }
+    At & { module: string; level: number; name: string | null; alias: string | null; deferred: boolean }
   >;
   symbols: Array<
     At & { qual: string; kind: 'function' | 'class' | 'method'; bases: string[]; signature: string | null }
@@ -33,7 +34,16 @@ interface PythonFacts {
   >;
   http: Array<At & { method: string; url: string; scope: string | null }>;
   /** `urls`: the child is a Django urls module, not a router object. */
-  mounts: Array<{ parent: string; child: string | null; prefix: string; urls?: boolean }>;
+  mounts: Array<
+    Partial<At> & {
+      parent: string;
+      child: string | null;
+      prefix: string;
+      urls?: boolean;
+      /** Flask: the prefix given here is used in place of the blueprint's own. */
+      replaces?: boolean;
+    }
+  >;
   main: boolean;
 }
 
@@ -87,7 +97,7 @@ export function parsePythonLightly(source: string): PythonFacts {
     main: false,
   };
   // Blank out docstrings, but keep their newlines so line numbers hold.
-  const text = source.replace(/("""|''')[\s\S]*?\1/g, (s) => s.replace(/[^\n]/g, ' '));
+  const text = dropLongLines(source).replace(/("""|''')[\s\S]*?\1/g, (s) => s.replace(/[^\n]/g, ' '));
   // Join `from x import (\n a,\n b\n)` onto its first line.
   const joined = text.replace(
     /^([ \t]*from[^\n(]*import[ \t]*)\(([^)]*)\)/gm,
@@ -110,14 +120,14 @@ export function parsePythonLightly(source: string): PythonFacts {
       for (const part of m[3].split(',')) {
         const [name, alias] = part.trim().split(/\s+as\s+/);
         if (!name) continue;
-        facts.imports.push({ ...at, module: m[2], level: m[1].length, name, alias: alias ?? null, typeOnly: false });
+        facts.imports.push({ ...at, module: m[2], level: m[1].length, name, alias: alias ?? null, deferred: Boolean(scope) });
       }
       return;
     }
     if ((m = /^\s*import\s+(.+)$/.exec(code))) {
       for (const part of m[1].split(',')) {
         const [module, alias] = part.trim().split(/\s+as\s+/);
-        facts.imports.push({ ...at, module, level: 0, name: null, alias: alias ?? null, typeOnly: false });
+        facts.imports.push({ ...at, module, level: 0, name: null, alias: alias ?? null, deferred: Boolean(scope) });
       }
       return;
     }
@@ -161,24 +171,25 @@ export function parsePythonLightly(source: string): PythonFacts {
         prefix,
       });
     }
-    if ((m = /([\w.]+)\.(?:include_router|register_blueprint)\(\s*([\w.]+)(.*)$/.exec(code))) {
-      const prefix = /prefix\s*=\s*["']([^"']*)/.exec(m[3])?.[1] ?? '';
-      facts.mounts.push({ parent: m[1], child: m[2], prefix });
+    if ((m = /(?<![\w.])([\w.]+)\.(include_router|register_blueprint)\(\s*([\w.]+)(.*)$/.exec(code))) {
+      const prefix = /prefix\s*=\s*["']([^"']*)/.exec(m[4])?.[1];
+      const replaces = m[2] === 'register_blueprint' && prefix !== undefined;
+      facts.mounts.push({ parent: m[1], child: m[3], prefix: prefix ?? '', replaces });
     }
     if ((m = /\bpath\(\s*r?["']([^"']*)["']\s*,\s*(include\(\s*["']?)?([\w.]+)/.exec(code))) {
-      if (m[2]) facts.mounts.push({ parent: 'urlpatterns', child: m[3], prefix: m[1], urls: true });
+      if (m[2]) facts.mounts.push({ ...at, parent: 'urlpatterns', child: m[3], prefix: m[1], urls: true });
       else {
         const view = m[3].replace(/\.as_view$/, '');
         facts.routes.push({ ...at, router: 'urlpatterns', method: 'ANY', route: m[1], handler: null, view });
       }
     }
-    const http = /([\w.]*(?:request|http|client|session|api)\w*)\.(get|post|put|patch|delete)\(\s*(f?)["']([^"']+)/gi;
+    const http = /(?<![\w.])([\w.]*(?:request|http|client|session|api)\w*)\.(get|post|put|patch|delete)\(\s*(f?)["']([^"']+)/gi;
     while ((m = http.exec(code))) {
       const url = m[3] ? m[4].replace(/\{[^}]*\}/g, URL_HOLE) : m[4];
       facts.http.push({ line: i + 1, column: m.index + 1, method: m[2].toUpperCase(), url, scope: where });
     }
     const withoutStrings = code.replace(/"[^"\n]*"|'[^'\n]*'/g, (s) => '"'.padEnd(s.length, ' '));
-    const call = /([A-Za-z_][\w.]*)\s*\(/g;
+    const call = /(?<![\w.])([A-Za-z_][\w.]*)\s*\(/g;
     while ((m = call.exec(withoutStrings))) {
       facts.calls.push({ line: i + 1, column: m.index + 1, expr: m[1], scope: where });
     }
@@ -192,6 +203,34 @@ type Target =
   | { kind: 'class' | 'function' | 'variable'; fileId: string; qual: string };
 
 const MAX_HOPS = 12;
+
+/** Top-level modules of Python itself. A file of the repo with the same name is not what an import means. */
+const STANDARD_MODULES = new Set(
+  (
+    'abc antigravity argparse array ast asyncio atexit base64 bdb ' +
+    'binascii bisect builtins bz2 cProfile calendar cmath cmd code ' +
+    'codecs codeop collections colorsys compileall concurrent configparser contextlib contextvars ' +
+    'copy copyreg csv ctypes curses dataclasses datetime dbm decimal ' +
+    'difflib dis doctest email encodings ensurepip enum errno faulthandler ' +
+    'fcntl filecmp fileinput fnmatch fractions ftplib functools gc genericpath ' +
+    'getopt getpass gettext glob graphlib grp gzip hashlib heapq ' +
+    'hmac html http idlelib imaplib importlib inspect io ipaddress ' +
+    'itertools json keyword linecache locale logging lzma mailbox marshal ' +
+    'math mimetypes mmap modulefinder msvcrt multiprocessing netrc nt ntpath ' +
+    'nturl2path numbers opcode operator optparse os pathlib pdb pickle ' +
+    'pickletools pkgutil platform plistlib poplib posix posixpath pprint profile ' +
+    'pstats pty pwd py_compile pyclbr pydoc pydoc_data pyexpat queue ' +
+    'quopri random re readline reprlib resource rlcompleter runpy sched ' +
+    'secrets select selectors shelve shlex shutil signal site smtplib ' +
+    'socket socketserver sqlite3 sre_compile sre_constants sre_parse ssl stat statistics ' +
+    'string stringprep struct subprocess symtable sys sysconfig syslog tabnanny ' +
+    'tarfile tempfile termios textwrap this threading time timeit tkinter ' +
+    'token tokenize tomllib trace traceback tracemalloc tty turtle turtledemo ' +
+    'types typing unicodedata unittest urllib uuid venv warnings wave ' +
+    'weakref webbrowser winreg winsound wsgiref xml xmlrpc zipapp zipfile ' +
+    'zipimport zlib zoneinfo'
+  ).split(' ')
+);
 
 class PythonResolver {
   private readonly symbols = new Map<string, Map<string, PythonFacts['symbols'][number]>>();
@@ -223,13 +262,17 @@ class PythonResolver {
       const joined = asPath ? path.posix.join(base, asPath) : base;
       return joined === '.' ? this.fileAt('__init__') : this.fileAt(joined);
     }
-    if (!asPath) return null;
+    if (!asPath || STANDARD_MODULES.has(name.split('.')[0])) return null;
     // The folder on sys.path may be the repo root or any folder above the importing file.
     for (let base = dir; ; base = path.posix.dirname(base)) {
-      const found = this.fileAt(base === '.' ? asPath : `${base}/${asPath}`);
+      const prefix = base === '.' ? '' : `${base}/`;
+      // A package's own folder is not searched: a plain `import redis` never means a sibling redis.py.
+      const isPackage = this.facts.has(`${prefix}__init__.py`);
+      const found = isPackage ? null : this.fileAt(prefix + asPath);
       if (found && found !== fromFile) return found;
       if (base === '.') break;
     }
+    if (!asPath.includes('/')) return null; // one word is more likely an installed package
     const matches = (this.bySuffix.get(asPath) ?? []).filter((f) => f !== fromFile);
     return matches.length === 1 ? matches[0] : null;
   }
@@ -349,18 +392,22 @@ class PythonResolver {
   }
 }
 
+/** Loaded by Django by name. */
+const DJANGO_FILE =
+  /(^|\/)(settings|urls|admin|apps)\.py$|(^|\/)(settings|management\/commands|templatetags)\/[^/]+\.py$/;
+
 export async function analyzePython(
   rootDir: string,
   files: string[],
+  texts: Map<string, string>,
   analysis: Analysis,
   pythonCommand: string
 ): Promise<'ast' | 'fallback'> {
-  const read = (fileId: string) => fs.readFileSync(path.join(rootDir, fileId), 'utf-8');
   const parsed = await runAstHelper(rootDir, files, pythonCommand).catch(() => null);
   const facts = new Map<string, PythonFacts>();
   const sources = new Map<string, string[]>();
   for (const fileId of files) {
-    const text = read(fileId);
+    const text = texts.get(fileId)!;
     sources.set(fileId, text.split(/\r?\n/));
     facts.set(fileId, parsed?.get(fileId) ?? parsePythonLightly(text));
   }
@@ -386,7 +433,11 @@ export async function analyzePython(
     const target = resolver.resolve(fileId, expr, null);
     return target?.kind === 'variable' ? `${target.fileId}:${target.qual}` : `${fileId}:${expr}`;
   };
-  const mounts = new Map<string, { parent: string; prefix: string }>();
+  const mounts = new Map<string, Array<{ parent: string; prefix: string; replaces?: boolean }>>();
+
+  if (files.some((f) => path.posix.basename(f) === 'manage.py')) {
+    for (const file of files) if (DJANGO_FILE.test(file)) analysis.entryFiles.add(file);
+  }
 
   for (const [fileId, f] of facts) {
     const lines = sources.get(fileId)!;
@@ -397,7 +448,7 @@ export async function analyzePython(
         kind: 'import',
         sourceFileId: fileId,
         targetFileId: target,
-        typeOnly: imp.typeOnly,
+        deferred: imp.deferred,
         line: imp.line,
         column: imp.column,
         snippet: snippetOf(lines, imp.line),
@@ -436,43 +487,51 @@ export async function analyzePython(
       if (!m.child) continue;
       const urls = m.urls ? resolver.module(fileId, m.child, 0) : null;
       const child = urls ? `${urls}:urlpatterns` : routerKey(fileId, m.child);
-      mounts.set(child, { parent: routerKey(fileId, m.parent), prefix: m.prefix });
+      const mount = { parent: routerKey(fileId, m.parent), prefix: m.prefix, replaces: m.replaces };
+      mounts.set(child, [...(mounts.get(child) ?? []), mount]);
+      if (urls && m.line && m.column) {
+        const { line, column } = m;
+        // Django loads it once the app runs, not while this file is being imported.
+        analysis.addReference({
+          kind: 'import',
+          sourceFileId: fileId,
+          targetFileId: urls,
+          deferred: true,
+          line,
+          column,
+          snippet: snippetOf(lines, line),
+        });
+      }
     }
   }
 
+  const ownPrefix = (key: string): string => {
+    const split = key.lastIndexOf(':');
+    const router = facts
+      .get(key.slice(0, split))
+      ?.vars.find((v) => v.scope === null && v.name === key.slice(split + 1));
+    return router?.prefix ?? '';
+  };
+  /** Every path a router is served under: one per place it is mounted. */
+  const prefixesOf = (key: string): string[] =>
+    mountedPrefixes(
+      key,
+      (k) => mounts.get(k) ?? [],
+      (k, mount) => `${mount?.prefix ?? ''}/${mount?.replaces ? '' : ownPrefix(k)}`
+    );
+
   for (const [fileId, f] of facts) {
     for (const r of f.routes) {
-      let full = r.route;
-      const seen = new Set<string>();
-      for (let key: string | undefined = routerKey(fileId, r.router); key && !seen.has(key); ) {
-        seen.add(key);
-        const split: number = key.lastIndexOf(':');
-        const own = facts
-          .get(key.slice(0, split))
-          ?.vars.find((v) => v.scope === null && v.name === key!.slice(split + 1))?.prefix;
-        const mount = mounts.get(key);
-        full = `${mount?.prefix ?? ''}/${own ?? ''}/${full}`;
-        key = mount?.parent;
-      }
       // A Django route is declared in urls.py, but the code that runs is the view.
       const view = r.view ? resolver.resolve(fileId, r.view, null) : null;
       const served = view && view.kind !== 'module' ? view.fileId : fileId;
-      const segments = routeSegments(full);
       const declared = view
         ? facts.get(served)?.symbols.find((s) => 'qual' in view && s.qual === view.qual)
         : undefined;
       const { line, column } = declared ?? r;
-      const id = analysis.addSymbol(served, routeLabel(r.method, segments), 'route', { line, column, exported: true });
-      analysis.endpoints.push({
-        protocol: 'http',
-        role: 'handler',
-        method: r.method,
-        segments,
-        fileId: served,
-        symbolId: id,
-        line,
-        column,
-      });
+      for (const prefix of prefixesOf(routerKey(fileId, r.router))) {
+        addRoute(analysis, served, r.method, routeSegments(`${prefix}/${r.route}`), { line, column });
+      }
     }
   }
   return parsed ? 'ast' : 'fallback';

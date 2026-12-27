@@ -3,10 +3,12 @@ import ts from 'typescript';
 import {
   Analysis,
   URL_HOLE,
+  addRoute,
   clientUrlSegments,
-  routeLabel,
+  mountedPrefixes,
   routeSegments,
   snippetOf,
+  symbolId,
 } from './analysis';
 import type { GraphSymbolKind } from './types';
 
@@ -14,7 +16,9 @@ const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', '
 const NEXT_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const SERVER_FACTORY = /\b(express|Router|fastify|Fastify|Hono|KoaRouter|restify|polka)\b[\w.]*\s*\(/;
 const SERVER_NAME = /(^|\.)(app|router|server|fastify|routes?)$|(Router|App|Server)$/;
-const CLIENT_NAME = /axios|http|client|api|request|fetch|^\$?ky$|^got$|superagent/i;
+const CLIENT_NAME = /axios|http|client|api|request|fetch|^\$?ky$|^got$|superagent|^\$$|^jQuery$/i;
+/** Never a server, even when its last argument is a callback: `$.get('/users', render)`. */
+const ONLY_CLIENT_NAME = /^\$$|jquery|axios|client|request|superagent/i;
 
 const DEFAULT_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext,
@@ -55,10 +59,78 @@ function readConfig(rootDir: string, relPath: string): ts.ParsedCommandLine | nu
 }
 
 /**
+ * Without a `moduleResolution`, an ES module config gets the `classic` lookup, which finds no
+ * `./lib/index.ts`. Repos configured like that are built by a bundler.
+ */
+function withBundlerLookup(options: ts.CompilerOptions): ts.CompilerOptions {
+  const { ESNext, ES2015, CommonJS } = ts.ModuleKind;
+  const target = options.target ?? ts.ScriptTarget.ES5;
+  const module = options.module ?? (target >= ts.ScriptTarget.ES2015 ? ES2015 : CommonJS);
+  const isClassic =
+    options.moduleResolution === ts.ModuleResolutionKind.Classic ||
+    (options.moduleResolution === undefined && module !== CommonJS && module <= ESNext);
+  return isClassic
+    ? { ...options, module: ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler }
+    : options;
+}
+
+/** Points the packages of a monorepo at their source: their `main` is build output, or not installed. */
+function workspacePaths(rootDir: string, files: Set<string>, manifests: string[]): ts.MapLike<string[]> {
+  const paths: ts.MapLike<string[]> = {};
+  for (const manifest of manifests) {
+    const dir = path.posix.dirname(manifest);
+    if (dir === '.' || !manifest.endsWith('package.json')) continue;
+    let name: unknown;
+    try {
+      name = JSON.parse((ts.sys.readFile(path.join(rootDir, manifest)) ?? '').replace(/^\uFEFF/, '')).name;
+    } catch {
+      continue;
+    }
+    if (typeof name !== 'string' || !name) continue;
+    const entry = ['src/index', 'index', 'src/main', 'lib/index']
+      .flatMap((stem) => ['.ts', '.tsx', '.js', '.jsx', '.mjs'].map((ext) => `${dir}/${stem}${ext}`))
+      .find((f) => files.has(f));
+    if (entry) paths[name] = [path.join(rootDir, entry)];
+    paths[`${name}/*`] = [path.join(rootDir, dir, '*'), path.join(rootDir, dir, 'src/*')];
+  }
+  return paths;
+}
+
+/** Options that change where output goes, and nothing about what the code means. */
+const OUTPUT_OPTIONS = [
+  'configFilePath',
+  'outDir',
+  'outFile',
+  'rootDir',
+  'declaration',
+  'declarationDir',
+  'declarationMap',
+  'emitDeclarationOnly',
+  'sourceMap',
+  'tsBuildInfoFile',
+];
+
+/**
  * Gives every file the options of the tsconfig that includes it, else of the closest one above it
  * (tests often sit outside `include` but use the same path aliases), else defaults.
  */
 function groupByConfig(rootDir: string, files: string[], manifests: string[]): ProgramGroup[] {
+  const packages = workspacePaths(rootDir, new Set(files), manifests);
+  const prepare = (raw: ts.CompilerOptions): ts.CompilerOptions => {
+    const options: ts.CompilerOptions = {
+      ...withBundlerLookup(raw),
+      paths: { ...packages, ...raw.paths },
+      allowJs: true,
+      checkJs: false,
+      noEmit: true,
+      composite: false,
+      incremental: false,
+      skipLibCheck: true,
+      types: [],
+    };
+    for (const name of OUTPUT_OPTIONS) delete options[name];
+    return options;
+  };
   const configs = manifests
     .filter((m) => /(^|\/)(tsconfig[^/]*|jsconfig)\.json$/.test(m))
     .sort(
@@ -74,13 +146,13 @@ function groupByConfig(rootDir: string, files: string[], manifests: string[]): P
       return [
         {
           prefix: dir === '.' ? '' : `${dir}/`,
-          options: parsed.options,
+          options: prepare(parsed.options),
           includes: new Set(parsed.fileNames.map((f) => toPosix(path.relative(rootDir, f)))),
           files: [] as string[],
         },
       ];
     });
-  const rest: ProgramGroup = { options: DEFAULT_OPTIONS, files: [] };
+  const rest: ProgramGroup = { options: prepare(DEFAULT_OPTIONS), files: [] };
   for (const file of files) {
     const group =
       configs.find((c) => c.includes.has(file)) ??
@@ -88,7 +160,16 @@ function groupByConfig(rootDir: string, files: string[], manifests: string[]): P
       rest;
     group.files.push(file);
   }
-  return [...configs, rest].filter((g) => g.files.length > 0);
+  // A program costs a fifth of a second before it reads any code, so equal configs share one.
+  const merged = new Map<string, ProgramGroup>();
+  for (const { options, files: members } of [...configs, rest]) {
+    if (members.length === 0) continue;
+    const key = JSON.stringify(options);
+    const group = merged.get(key);
+    if (group) group.files.push(...members);
+    else merged.set(key, { options, files: members });
+  }
+  return [...merged.values()];
 }
 
 function isFunctionLike(node: ts.Expression | undefined): boolean {
@@ -109,6 +190,7 @@ function functionKind(name: string, fileId: string): GraphSymbolKind {
 function signatureOf(node: ts.Node, source: ts.SourceFile): string | undefined {
   let fn: ts.Node | undefined = node;
   if (ts.isVariableDeclaration(node)) fn = node.initializer;
+  else if (ts.isBinaryExpression(node)) fn = node.right;
   if (fn && ts.isCallExpression(fn)) fn = fn.arguments[0];
   if (!fn || !ts.isFunctionLike(fn)) return undefined;
   const params = fn.parameters.map((p) => p.name.getText(source).replace(/\s+/g, ' ')).join(', ');
@@ -117,6 +199,15 @@ function signatureOf(node: ts.Node, source: ts.SourceFile): string | undefined {
 
 /** Finds declarations by position, so a symbol from one program can be named in another. */
 const declKey = (fileId: string, node: ts.Node) => `${fileId}:${node.pos}:${node.kind}`;
+
+/** `module.exports = value` gives '', and `exports.name = value` gives the name. Null for anything else. */
+function commonJsExport(node: ts.Node): { name: string; value: ts.Expression; assignment: ts.BinaryExpression } | null {
+  if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return null;
+  const { left, right, operatorToken } = node.expression;
+  if (operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isPropertyAccessExpression(left)) return null;
+  const match = /^(?:module\.exports|(?:module\.)?exports\.(\w+))$/.exec(left.getText());
+  return match && { name: match[1] ?? '', value: right, assignment: node.expression };
+}
 
 /** Records a file's top-level symbols and returns which declaration each one is. */
 function collectSymbols(
@@ -138,6 +229,16 @@ function collectSymbols(
       }
     } else if (ts.isExportAssignment(statement) && ts.isIdentifier(statement.expression)) {
       exportedNames.add(statement.expression.text);
+    }
+    const cjs = commonJsExport(statement);
+    if (cjs && ts.isIdentifier(cjs.value)) exportedNames.add(cjs.value.text);
+    if (cjs && !cjs.name && ts.isObjectLiteralExpression(cjs.value)) {
+      for (const p of cjs.value.properties) {
+        if (ts.isShorthandPropertyAssignment(p)) exportedNames.add(p.name.text);
+        else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer)) {
+          exportedNames.add(p.initializer.text);
+        }
+      }
     }
   }
 
@@ -202,29 +303,55 @@ function collectSymbols(
       if (isExported(statement, name)) add(statement, statement.name, name, 'type', true);
     } else if (ts.isExportAssignment(statement) && isFunctionLike(statement.expression)) {
       add(statement, statement, 'default', 'function', true);
+    } else {
+      const cjs = commonJsExport(statement);
+      if (cjs && isFunctionLike(cjs.value)) {
+        const name = cjs.name || 'default';
+        add(cjs.assignment, cjs.assignment.left, name, functionKind(name, fileId), true);
+      }
     }
   }
 }
 
+const MAX_TEXT_HOPS = 8;
+
+/** What a name stands for: the value of a `const`, or of a property in an object literal. */
+function constantValue(node: ts.Expression, checker: ts.TypeChecker): ts.Expression | undefined {
+  let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const decl = symbol?.valueDeclaration;
+  if (!decl) return undefined;
+  if (ts.isPropertyAssignment(decl)) return decl.initializer;
+  const isConst = ts.isVariableDeclaration(decl) && ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const;
+  return isConst || ts.isPropertyDeclaration(decl)
+    ? (decl as ts.VariableDeclaration | ts.PropertyDeclaration).initializer
+    : undefined;
+}
+
 /** Text of a string-valued expression. Unknown parts become URL_HOLE. Null when nothing is known. */
-function textOf(node: ts.Expression, checker: ts.TypeChecker): string | null {
+function textOf(node: ts.Expression, checker: ts.TypeChecker, hops = 0): string | null {
   if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
+    return textOf(node.expression, checker, hops);
+  }
   if (ts.isTemplateExpression(node)) {
     return (
       node.head.text +
       node.templateSpans
-        .map((span) => (textOf(span.expression, checker) ?? URL_HOLE) + span.literal.text)
+        .map((span) => (textOf(span.expression, checker, hops) ?? URL_HOLE) + span.literal.text)
         .join('')
     );
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = textOf(node.left, checker);
-    const right = textOf(node.right, checker);
+    const left = textOf(node.left, checker, hops);
+    const right = textOf(node.right, checker, hops);
     return left === null && right === null ? null : (left ?? URL_HOLE) + (right ?? URL_HOLE);
   }
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     const type = checker.getTypeAtLocation(node);
     if (type.isStringLiteral()) return type.value;
+    const value = hops < MAX_TEXT_HOPS ? constantValue(node, checker) : undefined;
+    return value ? textOf(value, checker, hops + 1) : null;
   }
   return null;
 }
@@ -251,6 +378,7 @@ function nextRoute(fileId: string): { route: string; style: 'app' | 'pages' } | 
 export function analyzeTypeScript(
   rootDir: string,
   files: string[],
+  texts: Map<string, string>,
   manifests: string[],
   analysis: Analysis,
   onProgress: (message: string) => void
@@ -266,11 +394,22 @@ export function analyzeTypeScript(
 
   // Symbols first, for every file, because a call can target a file in another program.
   onProgress(`Reading ${files.length} TypeScript and JavaScript files...`);
-  for (const fileId of files) {
-    const text = ts.sys.readFile(path.join(rootDir, fileId)) ?? '';
-    const source = ts.createSourceFile(fileId, text, ts.ScriptTarget.Latest, true);
-    collectSymbols(source, fileId, analysis, declared);
-  }
+  const parseable = files.filter((fileId) => {
+    try {
+      const source = ts.createSourceFile(fileId, texts.get(fileId)!, ts.ScriptTarget.Latest, true);
+      collectSymbols(source, fileId, analysis, declared);
+      return true;
+    } catch {
+      return false; // Generated code nested too deep for the parser. It keeps its card, without details.
+    }
+  });
+
+  /** The JavaScript file that a hand-written `foo.d.ts` next to it describes. */
+  const implementationOf = (fileId: string): string => {
+    if (!/\.d\.[cm]?ts$/.test(fileId)) return fileId;
+    const stem = fileId.replace(/\.d\.[cm]?ts$/, '');
+    return ['.js', '.mjs', '.cjs', '.jsx'].map((ext) => stem + ext).find((f) => known.has(f)) ?? fileId;
+  };
 
   /** The recorded symbol a node is in, or is. */
   const symbolAround = (fileId: string, node: ts.Node): string | undefined => {
@@ -285,6 +424,8 @@ export function analyzeTypeScript(
     fileId: string,
     source: ts.SourceFile,
     checker: ts.TypeChecker,
+    getSource: (fileId: string) => ts.SourceFile | undefined,
+    options: ts.CompilerOptions,
     resolveModule: (specifier: string, source: ts.SourceFile) => string | null
   ) => {
     const lines = source.text.split(/\r?\n/);
@@ -298,7 +439,49 @@ export function analyzeTypeScript(
       return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
     };
 
-    const addImport = (specifier: ts.Expression, typeOnly: boolean) => {
+    // JavaScript runs every import. TypeScript drops those it only needs for types, unless told not to.
+    const dropsUnusedImports =
+      !/\.[cm]?jsx?$/.test(fileId) &&
+      !options.verbatimModuleSyntax &&
+      !options.preserveValueImports &&
+      options.importsNotUsedAsValues === undefined;
+    const usedAsValue = new Set<string>();
+    const isType = (name: ts.Identifier): boolean => {
+      let symbol = checker.getSymbolAtLocation(name);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      // A package that isn't installed has no declarations, so nothing is known about it.
+      return Boolean(symbol?.declarations?.length) && !(symbol!.flags & ts.SymbolFlags.Value);
+    };
+    /** Whether an import is gone at runtime. Call it once the rest of the file was visited. */
+    const isErased = (node: ts.ImportDeclaration): boolean => {
+      const clause = node.importClause;
+      if (!clause) return false;
+      if (clause.isTypeOnly) return true;
+      const named = clause.namedBindings;
+      const elements = named && ts.isNamedImports(named) ? named.elements : [];
+      if (named && ts.isNamedImports(named) && elements.length === 0 && !clause.name) return false;
+      if (!clause.name && elements.length > 0 && elements.every((e) => e.isTypeOnly)) return true;
+      if (!dropsUnusedImports) return false;
+      const names = [
+        ...(clause.name ? [clause.name] : []),
+        ...(named && ts.isNamespaceImport(named) ? [named.name] : []),
+        ...elements.filter((e) => !e.isTypeOnly).map((e) => e.name),
+      ];
+      return names.every((name) => !usedAsValue.has(name.text) || isType(name));
+    };
+    const isErasedExport = (node: ts.ExportDeclaration): boolean => {
+      if (node.isTypeOnly) return true;
+      if (!node.exportClause || !ts.isNamedExports(node.exportClause)) return false;
+      const { elements } = node.exportClause;
+      return (
+        elements.length > 0 &&
+        elements.every(
+          (e) => e.isTypeOnly || (dropsUnusedImports && ts.isIdentifier(e.name) && isType(e.name))
+        )
+      );
+    };
+
+    const addImport = (specifier: ts.Expression, deferred: boolean) => {
       if (!ts.isStringLiteralLike(specifier)) return;
       const target = resolveModule(specifier.text, source);
       if (!target) return;
@@ -306,7 +489,7 @@ export function analyzeTypeScript(
         kind: 'import',
         sourceFileId: fileId,
         targetFileId: target,
-        typeOnly,
+        deferred,
         ...siteOf(specifier),
       });
     };
@@ -317,16 +500,31 @@ export function analyzeTypeScript(
       const decl = declarationOf(nameNode);
       // A method of an interface or an inline type is a shape. The code it runs is somewhere else.
       if (!decl || ts.isInterfaceDeclaration(decl.parent) || ts.isTypeLiteralNode(decl.parent)) return;
-      const target = toFileId(decl.getSourceFile().fileName);
-      if (!target || decl.getSourceFile().isDeclarationFile) return;
+      const declaredIn = toFileId(decl.getSourceFile().fileName);
+      if (!declaredIn) return;
+      const target = implementationOf(declaredIn);
+      if (target === declaredIn && decl.getSourceFile().isDeclarationFile) return;
+      const described = symbolId(target, nameNode.text);
       analysis.addReference({
         kind: 'call',
         sourceFileId: fileId,
         targetFileId: target,
         sourceSymbolId: symbolAround(fileId, callee),
-        targetSymbolId: symbolAround(target, decl),
+        targetSymbolId:
+          target === declaredIn
+            ? symbolAround(target, decl)
+            : analysis.symbols.has(described)
+              ? described
+              : undefined,
         ...siteOf(nameNode),
       });
+    };
+
+    /** Keys a function by the declaration that names it, which is what an import of it leads to. */
+    const functionKey = (file: string, fn: ts.Node): string => {
+      const named =
+        ts.isVariableDeclaration(fn.parent) || ts.isExportAssignment(fn.parent) || ts.isBinaryExpression(fn.parent);
+      return declKey(file, named ? fn.parent : fn);
     };
 
     /** Identifies the router object behind an expression, across files. */
@@ -334,6 +532,14 @@ export function analyzeTypeScript(
       const decl = declarationOf(ts.isPropertyAccessExpression(node) ? node.name : node);
       if (!decl) return { key: `${fileId}:${node.getText(source)}`, init: '' };
       const file = toFileId(decl.getSourceFile().fileName) ?? '';
+      // `export default function users(fastify)`: its first parameter is the router it is mounted on.
+      if (ts.isParameter(decl) && decl.parent.parameters[0] === decl) {
+        return { key: functionKey(file, decl.parent), init: '' };
+      }
+      if (ts.isBinaryExpression(decl) && ts.isIdentifier(decl.right)) {
+        const local = declarationOf(decl.right); // module.exports = router
+        if (local) return { key: declKey(file, local), init: '' };
+      }
       // `export default router` declares the export, not the router.
       if (ts.isExportAssignment(decl) && ts.isIdentifier(decl.expression)) {
         const local = declarationOf(decl.expression);
@@ -344,6 +550,21 @@ export function analyzeTypeScript(
           ? decl.initializer.getText()
           : '';
       return { key: declKey(file, decl), init };
+    };
+
+    /** The router in one argument of `app.use(...)`. Null for middleware options and the like. */
+    const mountedRouter = (node: ts.Expression): string | null => {
+      if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) return routerKey(node).key;
+      if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return functionKey(fileId, node);
+      // app.use('/posts', require('./posts'))
+      const [specifier] = ts.isCallExpression(node) ? node.arguments : [];
+      if (!specifier || (node as ts.CallExpression).expression.getText(source) !== 'require') return null;
+      const target = ts.isStringLiteralLike(specifier) ? resolveModule(specifier.text, source) : null;
+      const module = target && getSource(target);
+      const exported = module && module.statements.map(commonJsExport).find((e) => e?.name === '');
+      if (!exported) return null;
+      const local = ts.isIdentifier(exported.value) ? declarationOf(exported.value) : undefined;
+      return declKey(target, local ?? exported.assignment);
     };
 
     const addIpc = (
@@ -399,7 +620,12 @@ export function analyzeTypeScript(
           return addIpc('handler', 'toRenderer', textOf(first, checker), node);
         }
       }
-      if (/(webContents|sender)$/.test(receiverText) && method === 'send' && first) {
+      if (/^(window|globalThis|self)$/.test(receiverText) && method === 'fetch') {
+        addHttpCall(methodIn(second, 'GET'), first, node);
+        return;
+      }
+      const isReply = method === 'reply' && /^_?(e|evt|event)$/.test(receiverText);
+      if (first && (isReply || (/(webContents|sender)$/.test(receiverText) && method === 'send'))) {
         return addIpc('caller', 'toRenderer', textOf(first, checker), node);
       }
       if (method === 'exposeInMainWorld' && first) {
@@ -408,13 +634,15 @@ export function analyzeTypeScript(
 
       if (method === 'use' || method === 'register' || method === 'route') {
         // app.use('/api', usersRouter), fastify.register(users, { prefix: '/api' }), hono.route('/api', users)
-        const routed = node.arguments.find(
-          (a, i) => (i > 0 || method === 'register') && (ts.isIdentifier(a) || ts.isPropertyAccessExpression(a))
-        );
         const prefixNode = method === 'register' ? propertyOf(second, 'prefix') : first;
         const prefix = prefixNode ? textOf(prefixNode, checker) : null;
-        if (routed && prefix?.startsWith('/')) {
-          mounts.push({ parent: routerKey(receiver).key, child: routerKey(routed).key, prefix });
+        const hasPrefix = Boolean(prefix?.startsWith('/'));
+        // Middleware between the prefix and the router serves no routes, so mounting it does no harm.
+        const routers = method === 'register' ? [first] : node.arguments.slice(hasPrefix ? 1 : 0);
+        const children = routers.flatMap((a) => (a ? [mountedRouter(a)] : [])).filter((key) => key !== null);
+        if (children.length > 0 && (hasPrefix || method !== 'route')) {
+          const parent = routerKey(receiver).key;
+          for (const child of children) mounts.push({ parent, child, prefix: hasPrefix ? prefix! : '' });
           return;
         }
       }
@@ -454,7 +682,9 @@ export function analyzeTypeScript(
         const hasHandler = isChain || node.arguments.length > 1;
         const isServer =
           hasHandler &&
-          (SERVER_FACTORY.test(init) || SERVER_NAME.test(routerNode.getText(source)) || isFunctionLike(last));
+          (SERVER_FACTORY.test(init) ||
+            SERVER_NAME.test(routerNode.getText(source)) ||
+            (isFunctionLike(last) && !ONLY_CLIENT_NAME.test(routerNode.getText(source))));
         if (isServer) {
           const { line, column } = siteOf(callee.name);
           const name = method === 'all' ? 'ANY' : method.toUpperCase();
@@ -465,29 +695,29 @@ export function analyzeTypeScript(
       if (CLIENT_NAME.test(receiverText)) addHttpCall(method, first, node);
     };
 
+    /** Types run nothing, but `import('./types').Options` still refers to a file. */
+    const visitType = (node: ts.Node): void => {
+      if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+        addImport(node.argument.literal as ts.Expression, true);
+      }
+      ts.forEachChild(node, visitType);
+    };
     const visit = (node: ts.Node): void => {
-      if (ts.isImportDeclaration(node)) {
-        const clause = node.importClause;
-        const named = clause?.namedBindings;
-        const typeOnly = Boolean(
-          clause &&
-            (clause.isTypeOnly ||
-              (!clause.name &&
-                named &&
-                ts.isNamedImports(named) &&
-                named.elements.length > 0 &&
-                named.elements.every((e) => e.isTypeOnly)))
-        );
-        addImport(node.moduleSpecifier, typeOnly);
-      } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-        addImport(node.moduleSpecifier, node.isTypeOnly);
+      if (ts.isIdentifier(node)) {
+        usedAsValue.add(node.text);
+        return;
+      }
+      if (ts.isImportDeclaration(node)) return; // handled last, when it is known what the file uses
+      if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+        addImport(node.moduleSpecifier, isErasedExport(node));
+        return;
       } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
         addImport(node.moduleReference.expression, node.isTypeOnly);
       } else if (ts.isCallExpression(node)) {
         const callee = node.expression;
         const [first, second] = node.arguments;
         if (callee.kind === ts.SyntaxKind.ImportKeyword && first) {
-          addImport(first, false);
+          addImport(first, true);
         } else if (ts.isIdentifier(callee)) {
           if (callee.text === 'require' && first) addImport(first, false);
           else if (callee.text === 'fetch') addHttpCall(methodIn(second, 'GET'), first, node);
@@ -520,25 +750,44 @@ export function analyzeTypeScript(
       ) {
         addIpc('caller', 'bridge', node.name.text, node);
       }
-      if (!ts.isTypeNode(node)) ts.forEachChild(node, visit);
+      if (ts.isExpressionWithTypeArguments(node)) {
+        // `extends mix(Base)` runs. `implements Shape` is erased.
+        const isExtended =
+          ts.isHeritageClause(node.parent) &&
+          node.parent.token === ts.SyntaxKind.ExtendsKeyword &&
+          ts.isClassLike(node.parent.parent);
+        if (isExtended) visit(node.expression);
+        node.typeArguments?.forEach(visitType);
+      } else if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+        visitType(node);
+      } else {
+        ts.forEachChild(node, visit);
+      }
     };
     visit(source);
+    for (const statement of source.statements) {
+      if (ts.isImportDeclaration(statement)) addImport(statement.moduleSpecifier, isErased(statement));
+    }
 
     const next = nextRoute(fileId);
     if (next) {
-      const handlers = source.statements.flatMap((s) =>
-        ts.isFunctionDeclaration(s) && s.name
-          ? [s.name]
-          : ts.isVariableStatement(s)
-            ? s.declarationList.declarations.map((d) => d.name)
-            : []
-      );
+      const handlers = source.statements.flatMap((s): ts.Node[] => {
+        if (ts.isFunctionDeclaration(s)) return s.name ? [s.name] : [];
+        if (ts.isExportDeclaration(s) && s.exportClause && ts.isNamedExports(s.exportClause)) {
+          return s.exportClause.elements.map((e) => e.name);
+        }
+        if (!ts.isVariableStatement(s)) return [];
+        // export const { GET, POST } = handlers
+        return s.declarationList.declarations.flatMap((d) =>
+          ts.isObjectBindingPattern(d.name) ? d.name.elements.map((e) => e.name) : [d.name]
+        );
+      });
       const methods =
         next.style === 'pages'
           ? [{ method: 'ANY', node: source.statements[0] as ts.Node | undefined }]
           : handlers
               .filter((h) => NEXT_METHODS.has(h.getText(source)))
-              .map((h) => ({ method: h.getText(source), node: h as ts.Node }));
+              .map((h) => ({ method: h.getText(source), node: h }));
       for (const { method, node } of methods) {
         const { line, column } = node ? siteOf(node) : { line: 1, column: 1 };
         routes.push({ fileId, router: '', method, route: next.route, line, column });
@@ -546,22 +795,22 @@ export function analyzeTypeScript(
     }
   };
 
+  // The compiler's own declarations, parsed once and shared by every program.
+  const libraries = new Map<string, ts.SourceFile | undefined>();
   let done = 0;
-  for (const group of groupByConfig(rootDir, files, manifests)) {
-    const options: ts.CompilerOptions = {
-      ...group.options,
-      allowJs: true,
-      checkJs: false,
-      noEmit: true,
-      composite: false,
-      incremental: false,
-      skipLibCheck: true,
-      types: [],
-    };
+  const analyzeGroup = ({ options, files: members }: ProgramGroup) => {
     const host = ts.createCompilerHost(options, true);
+    const readSource = host.getSourceFile.bind(host);
+    const libraryDir = host.getDefaultLibLocation?.() ?? '';
+    host.getSourceFile = (fileName, target, ...rest) => {
+      if (!libraryDir || !fileName.startsWith(libraryDir)) return readSource(fileName, target, ...rest);
+      const key = `${fileName}|${typeof target === 'object' ? target.languageVersion : target}`;
+      if (!libraries.has(key)) libraries.set(key, readSource(fileName, target, ...rest));
+      return libraries.get(key);
+    };
     onProgress(`Resolving types (${done} of ${files.length} files done)...`);
     const program = ts.createProgram(
-      group.files.map((f) => path.join(rootDir, f)),
+      members.map((f) => path.join(rootDir, f)),
       options,
       host
     );
@@ -577,25 +826,38 @@ export function analyzeTypeScript(
         undefined,
         source.impliedNodeFormat
       );
-      return resolvedModule ? toFileId(resolvedModule.resolvedFileName) : null;
+      const target = resolvedModule && toFileId(resolvedModule.resolvedFileName);
+      return target ? implementationOf(target) : null;
     };
-    for (const fileId of group.files) {
-      const source = program.getSourceFile(path.join(rootDir, fileId));
-      if (source) analyzeFile(fileId, source, checker, resolveModule);
+    const getSource = (fileId: string) => program.getSourceFile(path.join(rootDir, fileId));
+    for (const fileId of members) {
+      const source = getSource(fileId);
+      try {
+        if (source) analyzeFile(fileId, source, checker, getSource, options, resolveModule);
+      } catch {
+        // Too deep to follow, or a bug in the compiler. What was found so far stays.
+      }
       if (++done % 100 === 0) onProgress(`Tracing calls (${done} of ${files.length} files)...`);
+    }
+  };
+  for (const group of groupByConfig(rootDir, parseable, manifests)) {
+    try {
+      analyzeGroup(group);
+    } catch {
+      // The checker can't load this group. Its files keep their symbols, without connections.
     }
   }
 
-  const mountOf = new Map(mounts.map((m) => [m.child, m]));
+  const mountsOf = new Map<string, Mount[]>();
+  for (const m of mounts) mountsOf.set(m.child, [...(mountsOf.get(m.child) ?? []), m]);
   for (const { fileId, router, method, route, line, column } of routes) {
-    let full = route;
-    const seen = new Set<string>();
-    for (let m = mountOf.get(router); m && !seen.has(m.child); m = mountOf.get(m.parent)) {
-      seen.add(m.child);
-      full = `${m.prefix}/${full}`;
+    const prefixes = mountedPrefixes(
+      router,
+      (key) => mountsOf.get(key) ?? [],
+      (_key, mount) => mount?.prefix ?? ''
+    );
+    for (const prefix of prefixes) {
+      addRoute(analysis, fileId, method, routeSegments(`${prefix}/${route}`), { line, column });
     }
-    const segments = routeSegments(full);
-    const id = analysis.addSymbol(fileId, routeLabel(method, segments), 'route', { line, column, exported: true });
-    analysis.endpoints.push({ protocol: 'http', role: 'handler', method, segments, fileId, symbolId: id, line, column });
   }
 }

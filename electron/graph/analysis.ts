@@ -8,8 +8,8 @@ export interface Reference extends GraphCallSite {
   sourceSymbolId?: string;
   targetSymbolId?: string;
   label?: string;
-  /** Erased before runtime (`import type`), so it can't be part of a circular dependency. */
-  typeOnly?: boolean;
+  /** Erased by the compiler, or loaded inside a function, so it can't make modules load in a circle. */
+  deferred?: boolean;
 }
 
 /** One side of a boundary that no import crosses. Handlers and callers meet by channel or by route. */
@@ -62,6 +62,17 @@ export class Analysis {
   }
 }
 
+/** Lines longer than this are data or minified code, and make regex scans quadratic. */
+const MAX_SCANNED_LINE = 2000;
+
+/** Empties overlong lines, keeping line numbers. */
+export function dropLongLines(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => (l.length > MAX_SCANNED_LINE ? '' : l))
+    .join('\n');
+}
+
 const SNIPPET_LENGTH = 120;
 
 export function snippetOf(lines: string[], line: number): string {
@@ -107,4 +118,34 @@ export function routeSegments(route: string): string[] {
 
 export function routeLabel(method: string, segments: string[]): string {
   return `${method} /${segments.join('/')}`;
+}
+
+export function addRoute(
+  analysis: Analysis,
+  fileId: string,
+  method: string,
+  segments: string[],
+  at: { line: number; column: number }
+): void {
+  const symbolId = analysis.addSymbol(fileId, routeLabel(method, segments), 'route', { ...at, exported: true });
+  analysis.endpoints.push({ protocol: 'http', role: 'handler', method, segments, fileId, symbolId, ...at });
+}
+
+const MAX_PREFIXES = 12;
+
+/** Paths a router ends up under, following each place it is mounted up to the app. */
+export function mountedPrefixes<M extends { parent: string }>(
+  router: string,
+  mountsOf: (router: string) => M[],
+  prefixAt: (router: string, mount: M | undefined) => string,
+  seen: string[] = []
+): string[] {
+  const mounts = seen.includes(router) ? [] : mountsOf(router);
+  if (mounts.length === 0) return [prefixAt(router, undefined)];
+  const prefixes = mounts.flatMap((mount) =>
+    mountedPrefixes(mount.parent, mountsOf, prefixAt, [...seen, router]).map(
+      (above) => `${above}/${prefixAt(router, mount)}`
+    )
+  );
+  return [...new Set(prefixes)].slice(0, MAX_PREFIXES);
 }

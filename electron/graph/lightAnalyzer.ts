@@ -1,6 +1,5 @@
-import * as fs from 'fs';
 import * as path from 'path';
-import { Analysis, snippetOf } from './analysis';
+import { Analysis, dropLongLines, snippetOf } from './analysis';
 import type { SourceFile } from './discover';
 import type { GraphLanguage, GraphSymbolKind } from './types';
 
@@ -95,6 +94,17 @@ const KEYWORDS = new Set(
   'if for while switch return catch sizeof match fn func function def new throw else elif when super this assert defer go select unless until foreach using lock typeof print println printf'.split(' ')
 );
 
+/** Strings and line comments are matched too, so a `/*` inside one starts nothing. */
+const STRING_OR_COMMENT =
+  /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`[^`]*`|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
+
+interface Definition {
+  fileId: string;
+  id: string;
+  /** The type a method belongs to. */
+  owner?: string;
+}
+
 interface Parsed {
   fileId: string;
   language: GraphLanguage;
@@ -104,24 +114,35 @@ interface Parsed {
   definitions: Array<{ line: number; name: string; id: string }>;
 }
 
+const stemPath = (file: string) => file.replace(/\/mod\.rs$/, '').replace(/\.[^./]+$/, '');
+
+/** One language's files, and the same files by the last part of their path without its extension. */
+interface FileIndex {
+  all: string[];
+  byStem: Map<string, string[]>;
+}
+
 /** Files an import could mean: those whose path ends with the imported path. */
-function resolveImport(spec: string, from: Parsed, byLanguage: Map<GraphLanguage, string[]>): string[] {
-  const files = (byLanguage.get(from.language) ?? []).filter((f) => f !== from.fileId);
+function resolveImport(spec: string, from: Parsed, index: FileIndex): string[] {
+  const files = index.all;
   const dir = path.posix.dirname(from.fileId);
   if (from.language === 'go') {
     // An import names a folder: "example.com/app/internal/store". Its first folders are the module name.
     const segments = spec.split('/');
     for (let i = 0; i < segments.length; i++) {
       const folder = segments.slice(i).join('/');
-      const found = files.filter((f) => path.posix.dirname(f) === folder && !f.endsWith('_test.go'));
+      const found = files.filter((f) => path.posix.dirname(f) === folder && !f.endsWith('_test.go') && f !== from.fileId);
       if (found.length > 0) return found;
     }
     return [];
   }
   if (/[/.]/.test(spec) && (from.language === 'c' || from.language === 'ruby' || from.language === 'php')) {
     const relative = path.posix.join(dir, spec);
-    const direct = files.filter((f) => f === relative || f === `${relative}.rb`);
+    const direct = files.filter((f) => f !== from.fileId && (f === relative || f === `${relative}.rb`));
     if (direct.length > 0) return direct;
+    // #include "util.h", found through an include path
+    const named = files.filter((f) => f !== from.fileId && f.endsWith(`/${spec}`));
+    if (named.length === 1) return named;
   }
   const parts = spec
     .replace(/\.(h|hpp|php|rb)$/, '')
@@ -130,9 +151,9 @@ function resolveImport(spec: string, from: Parsed, byLanguage: Map<GraphLanguage
   // The last parts can be an item inside the file (`use crate::store::Store`).
   for (let length = parts.length; length > 0; length--) {
     const suffix = parts.slice(0, length).join('/');
-    const found = files.filter((f) => {
-      const stem = f.replace(/\/mod\.rs$/, '').replace(/\.[^./]+$/, '');
-      return stem === suffix || stem.endsWith(`/${suffix}`);
+    const found = (index.byStem.get(parts[length - 1]) ?? []).filter((f) => {
+      const stem = stemPath(f);
+      return f !== from.fileId && (stem === suffix || stem.endsWith(`/${suffix}`));
     });
     if (found.length === 1) return found;
     const near = found.filter((f) => path.posix.dirname(f).startsWith(dir === '.' ? '' : dir));
@@ -143,22 +164,31 @@ function resolveImport(spec: string, from: Parsed, byLanguage: Map<GraphLanguage
 }
 
 /** Regex scan for languages without a real parser here. It prefers a missing edge to a wrong one. */
-export function analyzeLightly(rootDir: string, files: SourceFile[], analysis: Analysis): void {
+export function analyzeLightly(
+  files: SourceFile[],
+  texts: Map<string, string>,
+  analysis: Analysis
+): void {
   const parsed: Parsed[] = [];
-  const byLanguage = new Map<GraphLanguage, string[]>();
-  const definers = new Map<string, Array<{ fileId: string; id: string }>>();
+  const indexes = new Map<GraphLanguage, FileIndex>();
+  const definers = new Map<string, Definition[]>();
 
   for (const { relPath: fileId, language } of files) {
     const rules = RULES[language];
     if (!rules) continue;
-    byLanguage.set(language, [...(byLanguage.get(language) ?? []), fileId]);
-    const text = fs.readFileSync(path.join(rootDir, fileId), 'utf-8');
+    const index = indexes.get(language) ?? { all: [], byStem: new Map<string, string[]>() };
+    indexes.set(language, index);
+    index.all.push(fileId);
+    const stem = path.posix.basename(stemPath(fileId));
+    index.byStem.set(stem, [...(index.byStem.get(stem) ?? []), fileId]);
+    const text = texts.get(fileId)!;
     const lines = text.split(/\r?\n/);
-    const code = text
-      .replace(/\/\*[\s\S]*?\*\//g, (s) => s.replace(/[^\n]/g, ' '))
+    const code = dropLongLines(text)
+      .replace(STRING_OR_COMMENT, (s) => (s.startsWith('/*') ? s.replace(/[^\n]/g, ' ') : s))
       .split(/\r?\n/)
       .map((l) => (/["'][^"']*(\/\/|#)/.test(l) ? l : l.replace(rules.lineComment, '')));
     const file: Parsed = { fileId, language, lines, code, definitions: [] };
+    let lastType: string | undefined;
     code.forEach((line, i) => {
       for (const [pattern, kind] of rules.definitions) {
         const name = pattern.exec(line)?.[1];
@@ -171,7 +201,10 @@ export function analyzeLightly(rootDir: string, files: SourceFile[], analysis: A
         });
         file.definitions.push({ line: i + 1, name, id });
         const key = `${language}:${name}`;
-        definers.set(key, [...(definers.get(key) ?? []), { fileId, id }]);
+        const goReceiver = /^func\s+\([^)]*?(\w+)(?:\[[^\]]*\])?\)/.exec(line)?.[1];
+        const owner = kind === 'class' ? undefined : language === 'go' ? goReceiver : lastType;
+        if (kind === 'class') lastType = name;
+        definers.set(key, [...(definers.get(key) ?? []), { fileId, id, owner }]);
         break;
       }
     });
@@ -185,35 +218,55 @@ export function analyzeLightly(rootDir: string, files: SourceFile[], analysis: A
     const { fileId, language, lines, code, definitions } = file;
     const dir = path.posix.dirname(fileId);
     const rules = RULES[language]!;
+    const text = code.join('\n');
     const imported = new Set<string>();
     const pending: Array<{ targets: string[]; line: number }> = [];
     code.forEach((line, i) => {
       for (const pattern of rules.imports) {
         const spec = pattern.exec(line)?.[1];
         if (!spec) continue;
-        const targets = resolveImport(spec, file, byLanguage);
+        const targets = resolveImport(spec, file, indexes.get(language)!);
         targets.forEach((t) => imported.add(t));
         if (targets.length > 0) pending.push({ targets, line: i + 1 });
         break;
       }
     });
 
+    /** Whether the code says anything about the type a method belongs to. */
+    const mentions = new Map<string, boolean>();
+    const mentionsOwner = ({ owner, fileId: target }: Definition): boolean => {
+      if (!owner) return true;
+      const key = `${owner}|${target}`;
+      let known = mentions.get(key);
+      if (known === undefined) {
+        known = new RegExp(`\\b(${owner}|${path.posix.basename(stemPath(target)).replace(/\W/g, '.')})\\b`, 'i').test(text);
+        mentions.set(key, known);
+      }
+      return known;
+    };
+    // The body of what a C header declares is in the source file of the same name.
+    const headers = new Set(
+      language === 'c' ? [...imported].map((f) => path.posix.basename(stemPath(f))) : []
+    );
+    const isReachable = (c: Definition) =>
+      imported.has(c.fileId) ||
+      path.posix.dirname(c.fileId) === dir ||
+      headers.has(path.posix.basename(stemPath(c.fileId)));
+
     const called = new Set<string>();
     let scope = 0;
     code.forEach((line, i) => {
       while (scope < definitions.length && definitions[scope].line <= i + 1) scope++;
       const current = definitions[scope - 1];
-      const text = line.replace(/"(?:[^"\\]|\\.)*"/g, (s) => '"'.padEnd(s.length, ' '));
-      const pattern = /(?:(\w+)(\.|::|->))?\b(\w+)\s*(?:::<[^>]*>)?[({]/g;
-      for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+      const withoutStrings = line.replace(/"(?:[^"\\]|\\.)*"/g, (s) => '"'.padEnd(s.length, ' '));
+      const pattern = /(?<!\w)(?:(\w+)(\.|::|->))?(?<!\w)(\w+)\s*(?:::<[^>]*>)?[({]/g;
+      for (let m = pattern.exec(withoutStrings); m; m = pattern.exec(withoutStrings)) {
         const name = m[3];
-        const isCall = text[m.index + m[0].length - 1] === '(';
+        const isCall = withoutStrings[m.index + m[0].length - 1] === '(';
         if (KEYWORDS.has(name) || !isCall || (current?.line === i + 1 && current.name === name)) continue;
         const candidates = definers.get(`${language}:${name}`) ?? [];
         if (candidates.some((c) => c.fileId === fileId)) continue;
-        const reachable = candidates.filter(
-          (c) => imported.has(c.fileId) || path.posix.dirname(c.fileId) === dir
-        );
+        const reachable = candidates.filter((c) => isReachable(c) && (!m[1] || mentionsOwner(c)));
         const targets = new Set(reachable.map((c) => c.fileId));
         if (targets.size !== 1) continue;
         const [target] = reachable;

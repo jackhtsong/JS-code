@@ -20,7 +20,7 @@ import {
 } from './graphViewModel';
 
 export type FileFlowNode = Node<{ view: FileViewNode; isOpen: boolean; selected: GraphSelection | null }, 'file'>;
-export type FolderFlowNode = Node<{ view: FolderViewNode; agents: CliKind[] }, 'folder'>;
+export type FolderFlowNode = Node<{ view: FolderViewNode; rootName: string; agents: CliKind[] }, 'folder'>;
 export type GroupFlowNode = Node<{ folder: FolderKey; rootName: string; agents: CliKind[] }, 'folderBox'>;
 export type GraphFlowNode = FileFlowNode | FolderFlowNode | GroupFlowNode;
 
@@ -192,19 +192,20 @@ const FileNode: React.FC<NodeProps<FileFlowNode>> = ({ id, data }) => {
 };
 
 const FolderNode: React.FC<NodeProps<FolderFlowNode>> = ({ id, data }) => {
-  const { view, agents } = data;
+  const { view, rootName, agents } = data;
+  const name = view.folder === ROOT_FOLDER ? `${rootName} (top level)` : view.folder;
   const actions = useActions();
   const updateInternals = useUpdateNodeInternals();
   useEffect(() => updateInternals(id), [id, actions.direction, updateInternals]);
   return (
     <div
       className={`graph-card graph-folder${view.dimmed ? ' dimmed' : ''}${view.inCycle ? ' in-cycle' : ''}`}
-      title={`${view.folder}, double-click to open`}
+      title={`${name}, double-click to open`}
     >
       <Ends direction={actions.direction} />
       <div className="graph-card-head">
         <Folder size={13} color="#9a9aa8" />
-        <span className="graph-card-name">{view.folder}</span>
+        <span className="graph-card-name">{name}</span>
         <AgentBadges agents={agents} />
         {view.changedCount > 0 && (
           <span
