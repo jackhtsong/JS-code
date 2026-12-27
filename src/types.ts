@@ -165,7 +165,17 @@ export interface DiffSession {
   createdAt: number;
 }
 
-export type WorkspacePane = TerminalSession | EditorSession | DiffSession;
+export interface GraphSession {
+  kind: 'graph';
+  id: string;
+  tabId: string;
+  label: string;
+  rootDir: string;
+  minimized: boolean;
+  createdAt: number;
+}
+
+export type WorkspacePane = TerminalSession | EditorSession | DiffSession | GraphSession;
 
 export interface GitChangedFile {
   relPath: string;
@@ -413,6 +423,119 @@ export interface AuditProgressEvent {
   message: string;
 }
 
+export type GraphLanguage =
+  | 'typescript'
+  | 'javascript'
+  | 'python'
+  | 'go'
+  | 'rust'
+  | 'java'
+  | 'kotlin'
+  | 'ruby'
+  | 'php'
+  | 'csharp'
+  | 'swift'
+  | 'c';
+
+export type GraphSymbolKind =
+  | 'function'
+  | 'class'
+  | 'method'
+  | 'component'
+  | 'hook'
+  | 'variable'
+  | 'type'
+  | 'route'
+  | 'ipc';
+
+export type GraphEdgeKind = 'call' | 'ipc' | 'http' | 'import';
+
+export interface GraphSymbol {
+  id: string;
+  fileId: string;
+  name: string;
+  kind: GraphSymbolKind;
+  exported: boolean;
+  line: number;
+  column: number;
+  signature?: string;
+}
+
+export interface GraphFileNode {
+  /** Path relative to the graph's root, always with '/'. */
+  id: string;
+  absPath: string;
+  relPath: string;
+  dir: string;
+  name: string;
+  ext: string;
+  language: GraphLanguage;
+  loc: number;
+  gitStatus?: GitChangedFile['status'];
+  isEntryPoint: boolean;
+  isUnused: boolean;
+  symbols: GraphSymbol[];
+}
+
+export interface GraphCallSite {
+  line: number;
+  column: number;
+  snippet?: string;
+}
+
+export interface GraphEdge {
+  id: string;
+  sourceFileId: string;
+  targetFileId: string;
+  sourceSymbolId?: string;
+  targetSymbolId?: string;
+  kind: GraphEdgeKind;
+  label?: string;
+  isCycle: boolean;
+  weight: number;
+  /** Places in the source file. */
+  callSites: GraphCallSite[];
+}
+
+export interface GraphStats {
+  /** Source files found, including any past the cap. */
+  totalFiles: number;
+  symbols: number;
+  edges: number;
+  pythonParser?: 'ast' | 'fallback';
+}
+
+export interface RepoGraph {
+  rootDir: string;
+  builtAt: number;
+  durationMs: number;
+  truncated: boolean;
+  files: GraphFileNode[];
+  edges: GraphEdge[];
+  cycles: string[][];
+  stats: GraphStats;
+}
+
+export interface GraphBuildOptions {
+  rootDir: string;
+  maxFiles?: number;
+}
+
+export type GraphBuildResult =
+  | { ok: true; graph: RepoGraph }
+  | { ok: false; cancelled: boolean; error: string };
+
+export interface CachedGraph {
+  graph: RepoGraph;
+  stale: boolean;
+}
+
+export interface GraphProgressEvent {
+  rootDir: string;
+  stage: 'discover' | 'typescript' | 'python' | 'other' | 'assemble';
+  message: string;
+}
+
 export interface JsCodeApi {
   platform: string;
   backdrop: 'vibrancy' | 'acrylic' | 'solid';
@@ -497,6 +620,10 @@ export interface JsCodeApi {
   cancelAudit?: (repoRoot: string) => Promise<void>;
   getCachedAudit?: (cwd: string) => Promise<AuditReport | null>;
   onAuditProgress?: (callback: (payload: AuditProgressEvent) => void) => () => void;
+  buildGraph?: (opts: GraphBuildOptions) => Promise<GraphBuildResult>;
+  cancelGraph?: (rootDir: string) => Promise<void>;
+  getCachedGraph?: (rootDir: string) => Promise<CachedGraph | null>;
+  onGraphProgress?: (callback: (payload: GraphProgressEvent) => void) => () => void;
 }
 
 declare global {

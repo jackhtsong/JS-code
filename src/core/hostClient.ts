@@ -3,6 +3,10 @@ import type {
   AuditReport,
   AuditRunOptions,
   AuditToolDetection,
+  CachedGraph,
+  GraphBuildOptions,
+  GraphBuildResult,
+  GraphProgressEvent,
   JsCodeApi,
 } from '../types';
 
@@ -93,6 +97,12 @@ export interface HostClient {
     cancel: (repoRoot: string) => Promise<void>;
     getCached: (cwd: string) => Promise<AuditReport | null>;
     onProgress: (cb: (event: AuditProgressEvent) => void) => () => void;
+  };
+  readonly graph: {
+    build: (opts: GraphBuildOptions) => Promise<GraphBuildResult>;
+    cancel: (rootDir: string) => Promise<void>;
+    getCached: (rootDir: string) => Promise<CachedGraph | null>;
+    onProgress: (cb: (event: GraphProgressEvent) => void) => () => void;
   };
 }
 
@@ -220,6 +230,16 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       getCached: (cwd) =>
         bridge.getCachedAudit ? bridge.getCachedAudit(cwd) : Promise.resolve(null),
       onProgress: (cb) => (bridge.onAuditProgress ? bridge.onAuditProgress(cb) : () => {}),
+    },
+    graph: {
+      build: (opts) =>
+        bridge.buildGraph
+          ? bridge.buildGraph(opts)
+          : Promise.resolve({ ok: false, cancelled: false, error: 'Graph engine unavailable.' }),
+      cancel: (rootDir) => (bridge.cancelGraph ? bridge.cancelGraph(rootDir) : Promise.resolve()),
+      getCached: (rootDir) =>
+        bridge.getCachedGraph ? bridge.getCachedGraph(rootDir) : Promise.resolve(null),
+      onProgress: (cb) => (bridge.onGraphProgress ? bridge.onGraphProgress(cb) : () => {}),
     },
   };
 }
