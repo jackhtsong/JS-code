@@ -489,6 +489,20 @@ describe('graph regressions', { concurrency: 4 }, () => {
     assert.equal(unused(await buildDir(t, dir)).length, 8);
   });
 
+  test('unused: a scan of a folder inside a repo reports none, because the rest may use its files', async (t) => {
+    const dir = await createRepo(t, {
+      'src/app.ts': ["import { helper } from './lib/helper';", 'helper();'],
+      'src/lib/helper.ts': ['export const helper = () => 1;'],
+      'src/lib/dead.ts': ['export const dead = 1;'],
+    });
+    const inside = await buildDir(t, path.join(dir, 'src', 'lib'));
+    assert.equal(inside.isInsideRepo, true);
+    assert.deepEqual(unused(inside), []);
+    const whole = await buildDir(t, dir);
+    assert.equal(whole.isInsideRepo, false);
+    assert.deepEqual(unused(whole), ['src/lib/dead.ts']);
+  });
+
   // -------------------------------------------------------------------------
   // Module resolution
   // -------------------------------------------------------------------------

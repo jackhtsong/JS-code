@@ -822,6 +822,16 @@ test('agents whose folder has no box on the canvas are listed apart', () => {
   assert.deepEqual(sorted(off), ['.: claude', 'docs: codex']);
 });
 
+test('agents in a folder that only holds other folders show on its box, not apart as well', () => {
+  const graph = repo([file('src/ui/a.ts'), file('src/lib/b.ts')]);
+  const agents = new Map([['src', ['claude']]]);
+  const apart = (overrides) =>
+    agentsOffCanvas(agents, deriveView(graph, state(overrides))).map((a) => a.folder);
+  assert.deepEqual(apart({}), []);
+  assert.deepEqual(apart({ collapsed: new Set(['src/ui', 'src/lib']) }), []);
+  assert.deepEqual(apart({ scope: 'src/ui' }), ['src'], 'a folder above the scope has no box');
+});
+
 // ---------------------------------------------------------------------------
 // 8. Layout
 // ---------------------------------------------------------------------------
@@ -1008,6 +1018,21 @@ test('pickNearestPorts: symbol rows exit left or right toward the target compone
   const toDirectlyBelow = pickNearestPorts(symbolPorts(0, 200), cardPorts(0, 340), 'LR');
   assert.equal(toDirectlyBelow.source.side, toDirectlyBelow.target.side);
   assert.ok(toDirectlyBelow.source.side === 'left' || toDirectlyBelow.source.side === 'right');
+});
+
+test('pickNearestPorts: the two directions of a two-way connection meet the cards at different points', () => {
+  const a = cardPorts(0, 0);
+  const placements = { right: [272, 0], left: [-272, 0], below: [0, 120], above: [0, -120], diagonal: [300, 200] };
+  for (const [label, [x, y]] of Object.entries(placements)) {
+    const b = cardPorts(x, y);
+    for (const direction of ['LR', 'TB']) {
+      const there = pickNearestPorts(a, b, direction, true);
+      const back = pickNearestPorts(b, a, direction, true);
+      for (const [p, q] of [[there.source, back.target], [there.target, back.source]]) {
+        assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= 8, `${label} ${direction}`);
+      }
+    }
+  }
 });
 
 test('pickNearestPorts: overlapping cards still resolve cleanly', () => {
@@ -1220,6 +1245,23 @@ test('layoutGraph: stretches hub cards along the cross-axis to untangle multi-ca
   const lrMetrics = measureLayoutCrossings(view, lrLayout, 'LR');
   assert.equal(lrMetrics.crossings, 0);
   assert.equal(lrMetrics.cardOverlaps, 0);
+});
+
+test('layoutGraph: stretched cards keep the usual gap to every other card in their folder', () => {
+  const at = (n) => `src/f${n}.ts`;
+  const links = [[9, 6], [5, 0], [3, 0], [5, 1], [6, 0], [3, 4], [3, 2], [3, 1], [1, 4]];
+  const graph = repo(
+    Array.from({ length: 10 }, (_, i) => file(at(i))),
+    links.map(([from, to]) => edge(at(from), at(to)))
+  );
+  const cards = [...checkedLayout(deriveView(graph, INITIAL_VIEW), 'LR')];
+  assert.ok(cards.some(([, box]) => box.stretchedX || box.stretchedY));
+  cards.forEach(([idA, a], i) => {
+    for (const [idB, b] of cards.slice(i + 1)) {
+      const gap = Math.max(a.x - b.x - b.width, b.x - a.x - a.width, a.y - b.y - b.height, b.y - a.y - a.height);
+      assert.ok(gap >= 23.5, `${idA} is ${gap}px from ${idB}`);
+    }
+  });
 });
 
 test('layoutGraph: leaves simple trees unstretched and caps huge hubs', () => {
