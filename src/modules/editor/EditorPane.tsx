@@ -184,7 +184,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   onDragStartPane,
   onDragEndPane,
 }) => {
-  const { host } = useModuleApi();
+  const { host, events } = useModuleApi();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const savedContentRef = useRef<string>('');
@@ -252,12 +252,13 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       savedContentRef.current = text;
       // The user may have kept typing while the write was in flight.
       onDirtyChange(session.id, view.state.doc.toString() !== text);
+      events.emit('fs:saved', { path: session.filePath });
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 1200);
     } else {
       setSaveError(res.error || 'Failed to save file');
     }
-  }, [host, session.filePath, session.id, onDirtyChange]);
+  }, [host, events, session.filePath, session.id, onDirtyChange]);
 
   useEffect(() => {
     saveFnRef.current = handleSave;

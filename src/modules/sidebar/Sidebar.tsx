@@ -16,6 +16,7 @@ import {
   FileDiff,
   Pencil,
   PanelLeftClose,
+  Workflow,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
 import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
@@ -983,6 +984,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           ) : contextMenu.isDirectory ? (
             <>
+              {contextMenu.isRoot && (
+                <>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      api.commands.execute('graph:open', { rootDir: contextMenu.path });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Workflow size={13} style={{ color: '#a1a1aa' }} />
+                    Open graph from this directory
+                  </button>
+                  <div className="context-menu-sep" />
+                </>
+              )}
               <button
                 className="context-menu-item"
                 onClick={() => {

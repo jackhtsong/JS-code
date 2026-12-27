@@ -25,6 +25,7 @@ import {
   removeContextBlocker,
 } from './modules/terminal';
 import { createAuditModule } from './modules/audit';
+import { createGraphModule } from './modules/graph';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { createOverlordModule } from './modules/overlord';
@@ -109,6 +110,7 @@ export const App: React.FC = () => {
     const cleanup = registerModules(api, [
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
+      createGraphModule(ws.controller),
       createTerminalModule(ws.controller, {
         onLastCliKindChange: setLastCliKind,
         getDefaultViewMode: () => cliViewModeRef.current,
