@@ -10,7 +10,7 @@ A small desktop app for launching coding agents and terminals in specific folder
 - **File editor and diffs**: Edit code files with syntax highlighting and view Git diffs inside the app.
 - **GitHub panel**: View pull requests, issues, and workflow runs for the current repo (uses the `gh` CLI).
 - **Skills panel**: Keep shared skills in `~/.js-code/skills` and link them to `agy`, `claude`, and `codex`.
-- **Usage bar**: Shows local usage estimates for `agy`, `claude`, and `codex`.
+- **Usage bar**: Shows 5-hour and weekly usage for `agy`, `claude`, and `codex`.
 - **Custom shortcuts**: Rebind keyboard shortcuts in Settings.
 
 ## Requirements

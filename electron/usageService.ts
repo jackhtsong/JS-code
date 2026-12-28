@@ -5,8 +5,9 @@ import { execFile } from 'child_process';
 
 export interface CliUsageSummary {
   kind: 'agy' | 'claude' | 'codex';
-  pct5h: number;
-  pctWk: number;
+  /** Null when the CLI's usage could not be looked up. */
+  pct5h: number | null;
+  pctWk: number | null;
   primaryText: string;
   detailTooltip: string;
   active: boolean;
@@ -18,8 +19,6 @@ export interface UsagePayload {
 }
 
 // Calibrated 5h / 7d reference budgets for local log percentage estimates
-const CLAUDE_5H_WEIGHTED_LIMIT = 450_000;
-const CLAUDE_WK_WEIGHTED_LIMIT = 4_500_000;
 const CODEX_5H_TOKEN_LIMIT = 2_000_000;
 const CODEX_WK_TOKEN_LIMIT = 20_000_000;
 
@@ -148,55 +147,6 @@ function pruneCache<R>(cache: Map<string, FileCache<R>>, liveFiles: string[]): v
   const live = new Set(liveFiles);
   for (const key of cache.keys()) {
     if (!live.has(key)) cache.delete(key);
-  }
-}
-
-interface ClaudeRecord {
-  ts: number;
-  weighted: number;
-  total: number;
-  /** message.id + requestId; Claude Code repeats the same usage on one line per content block. */
-  dedupKey: string | null;
-}
-
-const claudeCache = new Map<string, FileCache<ClaudeRecord>>();
-
-function parseClaudeLine(line: string): ClaudeRecord | null {
-  if (!line.includes('"usage"')) return null;
-  try {
-    const parsed = JSON.parse(line) as {
-      timestamp?: string;
-      requestId?: string;
-      message?: {
-        id?: string;
-        usage?: {
-          input_tokens?: number;
-          output_tokens?: number;
-          cache_creation_input_tokens?: number;
-          cache_read_input_tokens?: number;
-        };
-      };
-    };
-    const u = parsed.message?.usage;
-    if (!u) return null;
-    const ts = parsed.timestamp ? Date.parse(parsed.timestamp) : NaN;
-    if (Number.isNaN(ts)) return null;
-
-    const input = u.input_tokens || 0;
-    const output = u.output_tokens || 0;
-    const cacheCreate = u.cache_creation_input_tokens || 0;
-    const cacheRead = u.cache_read_input_tokens || 0;
-
-    const msgId = parsed.message?.id;
-    return {
-      ts,
-      // Weight output higher and discount cache reads to approximate quota burn
-      weighted: input + output * 5 + cacheCreate * 1.25 + cacheRead * 0.1,
-      total: input + output + cacheCreate + cacheRead,
-      dedupKey: msgId ? `${msgId}:${parsed.requestId ?? ''}` : null,
-    };
-  } catch {
-    return null; // Ignore partial line
   }
 }
 
@@ -371,57 +321,13 @@ async function getClaudeUsage(now: number, force = false): Promise<CliUsageSumma
       active: true,
     };
   }
-  const est = await getClaudeUsageEstimate(now);
-  if (st.lastError) est.detailTooltip += ` — live usage unavailable: ${st.lastError}`;
-  return est;
-}
-
-async function getClaudeUsageEstimate(now: number): Promise<CliUsageSummary> {
-  const projectsDir = path.join(os.homedir(), '.claude', 'projects');
-  const fiveHoursAgo = now - 5 * 60 * 60 * 1000;
-  const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
-
-  // Depth 4 also covers subagent transcripts: projects/<project>/<session>/subagents/*.jsonl
-  const files = await walkRecentJsonl(projectsDir, weekAgo, 4);
-  pruneCache(claudeCache, files);
-
-  let weighted5h = 0;
-  let weightedWk = 0;
-  let total5h = 0;
-  let totalWk = 0;
-  let turns5h = 0;
-  let turnsWk = 0;
-  const seen = new Set<string>();
-
-  for (const file of files) {
-    const records = await readJsonlRecords(claudeCache, file, parseClaudeLine);
-    for (const r of records) {
-      if (r.ts < weekAgo) continue;
-      if (r.dedupKey) {
-        if (seen.has(r.dedupKey)) continue;
-        seen.add(r.dedupKey);
-      }
-      weightedWk += r.weighted;
-      totalWk += r.total;
-      turnsWk += 1;
-      if (r.ts >= fiveHoursAgo) {
-        weighted5h += r.weighted;
-        total5h += r.total;
-        turns5h += 1;
-      }
-    }
-  }
-
-  const pct5h = toPct(weighted5h, CLAUDE_5H_WEIGHTED_LIMIT);
-  const pctWk = toPct(weightedWk, CLAUDE_WK_WEIGHTED_LIMIT);
-
   return {
     kind: 'claude',
-    pct5h,
-    pctWk,
-    primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
-    detailTooltip: `Claude Code (estimate from local logs) — 5h: ${pct5h}% (${formatTokens(total5h)} tok, ${turns5h} turns) | 7d: ${pctWk}% (${formatTokens(totalWk)} tok, ${turnsWk} turns)`,
-    active: turns5h > 0 || turnsWk > 0,
+    pct5h: null,
+    pctWk: null,
+    primaryText: '—',
+    detailTooltip: `Claude Code — usage unavailable${st.lastError ? `: ${st.lastError}` : ''}`,
+    active: false,
   };
 }
 
@@ -619,8 +525,8 @@ async function getAgyUsage(now: number, force = false): Promise<CliUsageSummary>
   if (!buckets) {
     return {
       kind: 'agy',
-      pct5h: 0,
-      pctWk: 0,
+      pct5h: null,
+      pctWk: null,
       primaryText: '—',
       detailTooltip: 'Antigravity — usage unavailable (is agy installed and signed in?)',
       active: false,

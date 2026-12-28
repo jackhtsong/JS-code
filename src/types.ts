@@ -335,8 +335,9 @@ export interface PluginsPayload {
 
 export interface CliUsageSummary {
   kind: 'agy' | 'claude' | 'codex';
-  pct5h: number;
-  pctWk: number;
+  /** Null when the CLI's usage could not be looked up. */
+  pct5h: number | null;
+  pctWk: number | null;
   primaryText: string;
   detailTooltip: string;
   active: boolean;

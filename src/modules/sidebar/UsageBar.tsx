@@ -131,18 +131,24 @@ export const UsageBar: React.FC = () => {
               </span>
             </div>
             <div className="usage-meters">
-              <UsageRing
-                label="5h"
-                pct={item.pct5h ?? 0}
-                strokeColor={strokeColor}
-                ariaLabel={`${item.kind} 5 hour usage`}
-              />
-              <UsageRing
-                label="week"
-                pct={item.pctWk ?? 0}
-                strokeColor={strokeColor}
-                ariaLabel={`${item.kind} weekly usage`}
-              />
+              {item.pct5h === null || item.pctWk === null ? (
+                <span className="usage-ring-label">unavailable</span>
+              ) : (
+                <>
+                  <UsageRing
+                    label="5h"
+                    pct={item.pct5h}
+                    strokeColor={strokeColor}
+                    ariaLabel={`${item.kind} 5 hour usage`}
+                  />
+                  <UsageRing
+                    label="week"
+                    pct={item.pctWk}
+                    strokeColor={strokeColor}
+                    ariaLabel={`${item.kind} weekly usage`}
+                  />
+                </>
+              )}
             </div>
           </div>
         );
