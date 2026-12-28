@@ -216,12 +216,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     termRef.current = term;
     fitRef.current = fitAddon;
 
+    const viewport = container.querySelector<HTMLElement>('.xterm-viewport');
+
     const restoreScroll = () => {
       const { atBottom, line } = scrollStateRef.current;
-      if (atBottom) {
-        term.scrollToBottom();
-      } else {
-        term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+      isFittingRef.current = true;
+      try {
+        if (atBottom) {
+          term.scrollToBottom();
+        } else {
+          term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+        }
+      } finally {
+        isFittingRef.current = false;
       }
     };
 
@@ -250,14 +257,24 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     let resizing = false;
     let resizeSettleTimer: number | undefined;
 
-    const scrollDisposable = term.onScroll(() => {
+    // xterm's Viewport._handleScroll calls scrollLines(..., suppressScrollEvent: true), so user
+    // wheel/trackpad/scrollbar scrolls never emit term.onScroll. Listen to both so scrollStateRef
+    // stays current for programmatic output and user scrolling alike.
+    const recordScroll = () => {
       if (resizing || isFittingRef.current || !isVisibleRef.current || !container.offsetHeight) return;
       const buf = term.buffer.active;
+      const domAtBottom =
+        viewport !== null &&
+        viewport.scrollHeight > 0 &&
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2;
       scrollStateRef.current = {
-        atBottom: buf.viewportY >= buf.baseY,
+        atBottom: buf.viewportY >= buf.baseY || domAtBottom,
         line: buf.viewportY,
       };
-    });
+    };
+
+    const scrollDisposable = term.onScroll(recordScroll);
+    viewport?.addEventListener('scroll', recordScroll, { passive: true });
 
     const dataDisposable = term.onData((data) => {
       host.pty.write(session.id, data);
@@ -420,8 +437,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       requestAnimationFrame(safeFit);
       window.clearTimeout(resizeSettleTimer);
       resizeSettleTimer = window.setTimeout(() => {
-        resizing = false;
         restoreScroll();
+        resizing = false;
       }, 150);
     });
     resizeObserver.observe(container);
@@ -432,6 +449,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       resizeObserver.disconnect();
       window.clearTimeout(resizeSettleTimer);
       unsubData();
+      viewport?.removeEventListener('scroll', recordScroll);
       scrollDisposable.dispose();
       dataDisposable.dispose();
       term.dispose();
@@ -522,21 +540,21 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const fitAddon = fitRef.current;
       if (fitAddon && term && mountRef.current?.offsetWidth) {
         try {
-          const proposed = fitAddon.proposeDimensions();
-          if (proposed && (proposed.cols !== term.cols || proposed.rows !== term.rows)) {
-            isFittingRef.current = true;
-            try {
+          isFittingRef.current = true;
+          try {
+            const proposed = fitAddon.proposeDimensions();
+            if (proposed && (proposed.cols !== term.cols || proposed.rows !== term.rows)) {
               fitAddon.fit();
               host.pty.resize(session.id, term.cols, term.rows);
-            } finally {
-              isFittingRef.current = false;
             }
-          }
-          const { atBottom, line } = scrollStateRef.current;
-          if (atBottom) {
-            term.scrollToBottom();
-          } else {
-            term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+            const { atBottom, line } = scrollStateRef.current;
+            if (atBottom) {
+              term.scrollToBottom();
+            } else {
+              term.scrollToLine(Math.min(line, term.buffer.active.baseY));
+            }
+          } finally {
+            isFittingRef.current = false;
           }
           const activeTag = document.activeElement?.tagName;
           if (isFocused && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
