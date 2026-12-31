@@ -1,4 +1,3 @@
-import React from 'react';
 import type { FeatureModule } from '../../core';
 import { GitHubPanel } from './GitHubPanel';
 

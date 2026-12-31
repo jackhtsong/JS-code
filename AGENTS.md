@@ -24,7 +24,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `graphCrossing.ts` (fewer crossings, card stretching, connection points), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
-  - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
+  - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `ConfirmModal.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
   - `electron/main.ts`: Window and app lifecycle; calls `registerAllIpc(...)`.
   - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `overlord.ts`, `graph.ts`, `index.ts`).

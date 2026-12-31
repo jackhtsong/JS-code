@@ -1,4 +1,3 @@
-import React from 'react';
 import { Crown, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import {
@@ -393,7 +392,6 @@ export function createTerminalModule(
             return (
               <ChatPane
                 session={props.pane}
-                homeDir={props.homeDir}
                 isVisible={props.isVisible}
                 isMaximized={props.isMaximized}
                 isFocused={props.isFocused}
@@ -522,8 +520,7 @@ export function createTerminalModule(
         );
       });
 
-      const unsubPtyExit = api.host.pty.onExit(({ id, exitCode, signal, run }) => {
-        api.events.emit('pty:exited', { id, exitCode, signal });
+      const unsubPtyExit = api.host.pty.onExit(({ id, exitCode, run }) => {
         ws.setPanes((prev) =>
           prev.map((p) =>
             // An exit from before a restart must not mark the new process as exited.
