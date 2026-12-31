@@ -62,7 +62,6 @@ export const claudeAdapter: AgentChatAdapter = {
     const parts = [
       'claude',
       '-p',
-      shQuote(opts.prompt),
       '--output-format',
       'stream-json',
       '--verbose',
@@ -75,6 +74,8 @@ export const claudeAdapter: AgentChatAdapter = {
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
     }
+    // After `--`, a prompt that starts with a dash is not read as an option.
+    parts.push('--', shQuote(opts.prompt));
     return { command: parts.join(' ') };
   },
 
@@ -85,6 +86,7 @@ export const claudeAdapter: AgentChatAdapter = {
     } catch {
       return [];
     }
+    if (!msg) return [];
     const events: ChatEvent[] = [];
 
     if (typeof msg.session_id === 'string' && msg.session_id) {

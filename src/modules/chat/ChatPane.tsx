@@ -27,7 +27,6 @@ import { ChatMessageView, ChatTurnMessage } from './ChatMessageView';
 
 export interface ChatPaneProps {
   session: TerminalSession;
-  homeDir: string;
   isVisible: boolean;
   isMaximized: boolean;
   isFocused: boolean;
@@ -64,7 +63,6 @@ let lastTurn = 0;
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
   session,
-  homeDir,
   isVisible,
   isMaximized,
   isFocused,

@@ -1,4 +1,3 @@
-import React from 'react';
 import { FileCode2, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { EditorSession, WorkspacePane } from '../../types';

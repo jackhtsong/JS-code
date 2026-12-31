@@ -1,6 +1,6 @@
 ---
 name: verify-js-code
-description: "Launch an isolated copy of JS Code (the macOS Electron desktop app in this repo), drive its real interface over the DevTools protocol, and capture screenshots and text as proof. Use to prove a change works in the running app, to reproduce a UI bug, or to check the sidebar, editor, terminals, tabs, Git diff, Repo Graph or settings."
+description: "Launch an isolated copy of JS Code (the macOS Electron desktop app in this repo), drive its real interface over the DevTools protocol, and capture screenshots and text as proof. Use to prove a change works in the running app, to reproduce a UI bug, or to check the sidebar, editor, terminals, tabs, Git diff, Repo Graph, Audit or settings."
 ---
 
 # Verify JS Code
@@ -26,7 +26,7 @@ jsc launch
 This runs `npm run build`, seeds a scratch home folder, starts Electron, and returns only once the fixture project and its Git status are drawn in the sidebar. It prints the run's details as JSON. If launch fails, it cleans up after itself and names the log to read.
 
 - `--no-build` skips the build. Use it only if nothing in `src/` or `electron/` changed since the last one; doctor checks this.
-- `--run <id>` names the run. With several runs active, pass `--run <id>` to every command or set `JSC_RUN=<id>`.
+- `--run <id>` names the run. With several runs active, pass `--run <id>` to every command, or set `JSC_RUN=<id>` for the ones after `launch`, which ignores it.
 - A window opens on the user's screen and may take focus once. After that the run does not need focus, and it keeps working behind other windows.
 - If the terminal fails to start with a `node-pty` error, run `npm run rebuild`.
 

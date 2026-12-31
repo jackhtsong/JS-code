@@ -188,6 +188,7 @@ export class OverlordService {
     } catch {
       return [400, 'invalid JSON'];
     }
+    if (!payload || typeof payload !== 'object') return [400, 'invalid JSON'];
     const paneId = String(payload.ptyId ?? '');
     if (this.ptys.status(paneId).status !== 'running') return [404, `unknown terminal "${paneId}".`];
     if (route === 'start') return this.start(paneId, payload.cwd);

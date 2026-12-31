@@ -111,8 +111,7 @@ export function loadSettings(): AppSettings {
     // instead of being silently replaced by defaults on the next save.
     console.error('Settings file is unreadable; using defaults:', err);
     try {
-      const backup = `${getSettingsPath()}.corrupt-${Date.now()}`;
-      fsSync.copyFileSync(getSettingsPath(), backup);
+      fsSync.writeFileSync(`${getSettingsPath()}.corrupt-${Date.now()}`, raw, 'utf-8');
     } catch {
       // Ignore backup failures
     }

@@ -104,6 +104,9 @@ export class McpHttpServer {
   }
 
   private async dispatch(endpoint: McpEndpoint, msg: JsonRpcRequest): Promise<object | null> {
+    if (!msg || typeof msg !== 'object') {
+      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+    }
     if (msg.id === undefined || msg.id === null) return null;
     const ok = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id, result });
     switch (msg.method) {

@@ -37,9 +37,7 @@ export const codexAdapter: AgentChatAdapter = {
   },
 
   buildCommand(opts: AgentTurnOptions): { command: string } {
-    const parts = opts.sessionId
-      ? ['codex', 'exec', 'resume', shQuote(opts.sessionId), '--json']
-      : ['codex', 'exec', '--json'];
+    const parts = ['codex', 'exec', '--json'];
     if (opts.model) parts.push('--model', shQuote(opts.model));
     if (opts.effort) parts.push('-c', shQuote(`model_reasoning_effort=${opts.effort}`));
     if (opts.mode === 'full-auto') {
@@ -50,7 +48,10 @@ export const codexAdapter: AgentChatAdapter = {
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
     }
-    parts.push(shQuote(opts.prompt));
+    // `resume` rejects -s and --add-dir, so it comes after the options of `exec`.
+    if (opts.sessionId) parts.push('resume', shQuote(opts.sessionId));
+    // After `--`, a prompt that starts with a dash is not read as an option.
+    parts.push('--', shQuote(opts.prompt));
     return { command: parts.join(' ') };
   },
 
@@ -61,6 +62,7 @@ export const codexAdapter: AgentChatAdapter = {
     } catch {
       return [];
     }
+    if (!msg) return [];
     const events: ChatEvent[] = [];
 
     if (msg.type === 'thread.started' && typeof msg.thread_id === 'string') {

@@ -1,4 +1,3 @@
-import React from 'react';
 import type { FeatureModule } from '../../core';
 import type { KeyAction, KeybindingsMap } from '../../keybindings';
 import type { CliViewMode } from '../../types';
