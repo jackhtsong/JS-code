@@ -110,14 +110,17 @@ const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[
 
 export function stripAnsi(text: string): string {
   return text
+    // Claude Code moves the cursor right instead of printing spaces between words.
+    .replace(/\x1b\[\d*C/g, ' ')
     .replace(ANSI_RE, '')
-    .split(/\r?\n/)
+    .replace(/\r+$/, '')
+    .split(/\r*\n/)
     .map((line) => line.slice(line.lastIndexOf('\r') + 1))
     .join('\n');
 }
 
 function isInside(root: string, target: string): boolean {
-  return target === root || target.startsWith(root + path.sep);
+  return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -167,6 +170,7 @@ export class AgentTools {
         const previous = this.sends.get(agentId);
         const send = (async () => {
           await previous;
+          if (caller.ended) return OVERLORD_ENDED;
           return this.sendToAgent(agentId, String(args.text ?? ''), args.submit !== false);
         })();
         this.sends.set(agentId, send);

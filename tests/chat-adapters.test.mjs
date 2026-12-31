@@ -9,6 +9,18 @@ import { createRequire } from 'node:module';
 const { getAgentAdapter } = createRequire(import.meta.url)('../dist-electron/chat/agents/index.js');
 
 const CLIS = ['claude', 'codex', 'agy'];
+/** An agy adapter that has not cached a model list yet. */
+function freshAgy() {
+  const require = createRequire(import.meta.url);
+  const id = require.resolve('../dist-electron/chat/agents/agy.js');
+  const cached = require.cache[id];
+  delete require.cache[id];
+  try {
+    return require(id).agyAdapter;
+  } finally {
+    require.cache[id] = cached;
+  }
+}
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'jscode-chat-adapters-'));
 const stubs = path.join(temp, 'stubs');
 fs.mkdirSync(stubs);
@@ -77,15 +89,28 @@ test('a conversation is resumed by its ID, and only when there is one', () => {
     assert.deepEqual(valuesOf(argv(cli, { sessionId: 'abc-1' }), '--resume'), ['abc-1']);
     assert.ok(!argv(cli, {}).includes('--resume'));
   }
-  assert.deepEqual(argv('codex', { sessionId: 'abc-1' }).slice(0, 3), ['exec', 'resume', 'abc-1']);
+  // `codex exec resume` rejects -s and --add-dir, so they go before it.
+  const codex = argv('codex', { sessionId: 'abc-1', mode: 'read-only', extraDirs: ['/x'] });
+  const resume = codex.indexOf('resume');
+  assert.equal(codex[resume + 1], 'abc-1');
+  assert.ok(codex.indexOf('-s') < resume && codex.indexOf('--add-dir') < resume, codex.join(' '));
   assert.ok(!argv('codex', {}).includes('resume'));
+});
+
+test('a prompt that starts with a dash is not read as an option', () => {
+  for (const cli of ['claude', 'codex']) {
+    for (const sessionId of [undefined, 'abc-1']) {
+      const args = argv(cli, { prompt: '- fix login', mode: 'plan', extraDirs: ['/x'], sessionId });
+      assert.deepEqual(args.slice(-2), ['--', '- fix login'], cli);
+    }
+  }
 });
 
 const parse = (cli, message) => getAgentAdapter(cli).parseLine(JSON.stringify(message), 'p');
 
 test('lines that are not a known JSON message are ignored', () => {
   for (const cli of CLIS) {
-    for (const line of ['', 'Warning: update available', '{"type":"result"', '[]', '"result"', '7', '{}', '{"type":"new"}']) {
+    for (const line of ['', 'Warning: update available', '{"type":"result"', 'null', '[]', '"result"', '7', '{}', '{"type":"new"}']) {
       assert.deepEqual(getAgentAdapter(cli).parseLine(line, 'p'), [], `${cli}: ${line}`);
     }
     for (const message of [
@@ -216,4 +241,16 @@ test('agy lists the models its CLI reports, and built-in ones while that fails',
     { id: 'plain-model', label: 'plain-model' },
   ];
   assert.deepEqual(await models(), listed);
+});
+
+test('an empty agy model list is asked for again', async () => {
+  const adapter = freshAgy();
+  const shell = path.join(temp, 'empty-shell');
+  process.env.SHELL = shell;
+  const answer = async (body) => {
+    fs.writeFileSync(shell, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return (await adapter.getModels()).models.map((m) => m.id);
+  };
+  assert.ok((await answer('echo "Fetching models..."')).length > 1);
+  assert.deepEqual(await answer('echo neon-high'), ['', 'neon-high']);
 });

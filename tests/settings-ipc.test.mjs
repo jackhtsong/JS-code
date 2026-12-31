@@ -123,15 +123,15 @@ test('settings: the file from before the rename is read, then the new one wins',
   assert.deepEqual((await call('settings:get')).pinnedRoots, ['/new']);
 });
 
-test('settings: an unreadable file is kept as a backup before defaults replace it', async (t) => {
-  const { call, userData, settingsFile } = await setup(t);
+for (const name of ['js-code-settings.json', 'j-code-settings.json']) test(`settings: an unreadable ${name} is kept as a backup before defaults replace it`, async (t) => {
+  const { call, userData } = await setup(t);
   const broken = '{"pinnedRoots": ["/precious"';
-  await fs.writeFile(settingsFile, broken);
+  await fs.writeFile(path.join(userData, name), broken);
   assert.deepEqual(plain(await call('settings:get')), DEFAULTS);
   await call('settings:save', { sidebarWidth: 300 });
   assert.equal((await call('settings:get')).sidebarWidth, 300);
 
-  const others = (await fs.readdir(userData)).filter((name) => name !== 'js-code-settings.json');
+  const others = (await fs.readdir(userData)).filter((file) => file.includes('.corrupt-'));
   const contents = await Promise.all(others.map((name) => fs.readFile(path.join(userData, name), 'utf8')));
   assert.ok(contents.includes(broken), `no backup among ${others}`);
 });

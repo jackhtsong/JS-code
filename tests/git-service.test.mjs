@@ -250,3 +250,15 @@ test('watcher: follows the latest folders and closes the rest', async (t) => {
   await late;
   assert.deepEqual(dirs(), []);
 });
+
+test('diff: a file name is never read as a Git pattern', async (t) => {
+  const { root, git, write } = await makeRepo(t, { '[id].tsx': 'a\n', 'i.tsx': 'a\n' });
+  await write('[id].tsx', 'mine\n');
+  await write('i.tsx', 'not mine\n');
+  await write(':x.txt', 'colon\n');
+  await git('--literal-pathspecs', 'add', ':x.txt');
+  const { diff } = await getGitFileDiff(root, '[id].tsx', 'M');
+  assert.match(diff, /^\+mine$/m);
+  assert.doesNotMatch(diff, /not mine/);
+  assert.match((await getGitFileDiff(root, ':x.txt', 'A')).diff, /^\+colon$/m);
+});

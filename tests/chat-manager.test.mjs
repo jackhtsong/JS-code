@@ -18,7 +18,7 @@ for (const cli of ['claude', 'agy', 'codex']) {
     path.join(stubs, cli),
     `for last; do :; done
 printf '%s\\0' "$@" > '${temp}/argv'
-case ${cli} in codex) prompt=$last ;; *) prompt=$2 ;; esac
+case ${cli} in agy) prompt=$2 ;; *) prompt=$last ;; esac
 eval "$prompt"`
   );
 }

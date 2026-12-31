@@ -66,6 +66,7 @@ test('recording rejects ordinary typing and lone modifiers', () => {
     press('Shift', 'shift'),
     press('CapsLock', 'meta'),
     press('Dead', 'alt'),
+    press('AltGraph', 'ctrl alt', 'AltRight'),
   ];
   for (const [name, kb] of PLATFORMS) {
     for (const event of rejected) {

@@ -183,3 +183,32 @@ test('a spawn with no window fails and leaves no agent behind', async (t) => {
   assert.equal((await spawn(boss)).isError, true);
   assert.deepEqual(JSON.parse((await tools.call(boss, 'list_agents', {})).text), []);
 });
+
+test('a message still queued when the overlord ends is not typed', async (t) => {
+  const { tools, terminals, caller, spawnId } = setup(t);
+  const boss = caller('boss');
+  const agentId = await spawnId(boss);
+  const sends = ['one', 'two'].map((text) => tools.call(boss, 'send_to_agent', { agentId, text }));
+  await new Promise((resolve) => setImmediate(resolve));
+  boss.ended = true;
+  assert.equal((await sends[0]).isError, undefined);
+  assert.equal((await sends[1]).isError, true);
+  assert.deepEqual(terminals.get(agentId).typed, ['one', '\r']);
+});
+
+test('an overlord of / can start agents in the folders below it', async (t) => {
+  const { root, spawned, tools } = setup(t);
+  const result = await tools.call({ overlordId: 'boss', root: '/', ended: false }, 'spawn_agent', {
+    cli: 'claude', placement: 'overlord_tab', cwd: root,
+  });
+  assert.ok(!result.isError, result.text);
+  assert.deepEqual(spawned.map((s) => s.cwd), [root]);
+});
+
+test('output keeps lines that end in extra carriage returns, and spaces drawn by moving the cursor', async (t) => {
+  const { tools, terminals, caller, spawnId } = setup(t);
+  const boss = caller('boss');
+  const agentId = await spawnId(boss);
+  terminals.get(agentId).output = 'hello\r\r\ntwo\x1b[1Cwords\r\nlast\r';
+  assert.equal((await tools.call(boss, 'read_agent_output', { agentId })).text, 'hello\ntwo words\nlast');
+});

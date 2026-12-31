@@ -66,8 +66,8 @@ function discoverAgyModels(): Promise<CliModelOption[]> {
         seen.add(id);
         parsed.push({ id, label: parts[1]?.trim() || id });
       }
-      cachedModels = parsed.length > 1 ? parsed : FALLBACK_MODELS;
-      resolve(cachedModels);
+      if (parsed.length > 1) cachedModels = parsed;
+      resolve(cachedModels ?? FALLBACK_MODELS);
     });
   });
 }
@@ -112,6 +112,7 @@ export const agyAdapter: AgentChatAdapter = {
     } catch {
       return [];
     }
+    if (!msg) return [];
     const events: ChatEvent[] = [];
 
     const sessionId =

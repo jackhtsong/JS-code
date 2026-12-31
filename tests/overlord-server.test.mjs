@@ -90,6 +90,10 @@ test('bad JSON and a throwing tool are reported, and the server keeps serving', 
   const bad = await post(url, '{"jsonrpc":');
   assert.equal(bad.status, 400);
   assert.equal((await bad.json()).error.code, -32700);
+  for (const body of ['null', '7', '[null]']) {
+    const reply = await (await post(url, body)).json();
+    assert.equal([reply].flat()[0].error.code, -32600, body);
+  }
   const { result } = await (await post(url, rpc(5, 'tools/call', { name: 'boom' }))).json();
   assert.equal(result.isError, true);
   assert.equal(result.content[0].text, 'it broke');
@@ -151,6 +155,7 @@ test('the control and report routes refuse a missing or wrong secret', async (t)
 test('start refuses bad JSON, an unknown terminal and a missing folder', async (t) => {
   const { events, start } = await overlords(t);
   assert.equal((await start('{')).status, 400);
+  assert.equal((await start('null')).status, 400);
   assert.equal((await start({ ptyId: 'ghost', cwd: home })).status, 404);
   assert.equal((await start({ ptyId: 'p1', cwd: path.join(home, 'missing') })).status, 400);
   assert.deepEqual(events, []);
