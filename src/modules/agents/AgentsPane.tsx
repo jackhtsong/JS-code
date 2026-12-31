@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, ArrowUpRight, Maximize2, Minimize2, Minus, X } from 'lucide-react';
+import { Activity, ArrowUpRight, ChevronDown, ChevronRight, Maximize2, Minimize2, Minus, X } from 'lucide-react';
 import type { PaneRenderProps } from '../../core';
 import type { AgentsSession, WorkspacePane } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -38,14 +38,20 @@ export const AgentsPane: React.FC<AgentsPaneProps> = ({
   onDragEndPane,
   onOpenAgent,
 }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
 
   // Panes are reordered when they are added or swapped; the boxes should stay put.
   const agents = panes
     .filter(isRunningAgent)
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((session) => ({ session, ...describeAgent(session) }));
-  const selected = agents.find((a) => a.session.id === selectedId) ?? agents[0];
+
+  const toggleOpen = (id: string) =>
+    setOpenIds((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData('text/jscode-pane', pane.id);
@@ -92,62 +98,76 @@ export const AgentsPane: React.FC<AgentsPaneProps> = ({
         </div>
       </div>
 
-      {selected ? (
+      {agents.length > 0 ? (
         <div className="agents-body">
           <div className="agents-list" role="group" aria-label="Agents">
-            {agents.map(({ session, state, label, task, step, subagents }) => (
-              <div key={session.id}>
-                <div className={`agent-row${session === selected.session ? ' selected' : ''}`}>
-                  <button
-                    className="agent-row-select"
-                    aria-pressed={session === selected.session}
-                    onClick={() => setSelectedId(session.id)}
-                    title={session.cwd}
-                  >
-                    <span className="agent-row-icon">
-                      <CliIcon kind={session.cliKind} size={13} />
-                    </span>
-                    <span className="agent-row-name">{session.label}</span>
-                    <span className={`agent-row-state${state === 'feedback' ? ' feedback' : ''}`}>
-                      {label}
-                      {state === 'feedback' && session.chatState?.askingSince && (
-                        <WaitTime since={session.chatState.askingSince} />
+            {agents.map(({ session, state, label, task, step, subagents }) => {
+              const open = openIds.has(session.id);
+              const Chevron = open ? ChevronDown : ChevronRight;
+              const graphId = `agent-graph-${session.id}`;
+              return (
+                <div key={session.id}>
+                  <div className="agent-row">
+                    <button
+                      className="agent-row-toggle"
+                      aria-expanded={open}
+                      aria-controls={open ? graphId : undefined}
+                      onClick={() => toggleOpen(session.id)}
+                      title={session.cwd}
+                    >
+                      <Chevron size={12} className="agent-row-chevron" />
+                      <span className="agent-row-icon">
+                        <CliIcon kind={session.cliKind} size={13} />
+                      </span>
+                      <span className="agent-row-name">{session.label}</span>
+                      <span className={`agent-row-state${state === 'feedback' ? ' feedback' : ''}`}>
+                        {label}
+                        {state === 'feedback' && session.chatState?.askingSince && (
+                          <WaitTime since={session.chatState.askingSince} />
+                        )}
+                      </span>
+                      <span className="agent-row-work">
+                        {task && <span title={task}>{task}</span>}
+                        {step && <span className="agent-row-step">{step}</span>}
+                      </span>
+                    </button>
+                    <button
+                      className="icon-btn"
+                      onClick={() => onOpenAgent(session.id)}
+                      title="Go to agent"
+                    >
+                      <ArrowUpRight size={13} />
+                    </button>
+                  </div>
+                  {open && (
+                    <div id={graphId} className="agent-graph">
+                      {state ? (
+                        <AgentDiagram current={state} label={label} />
+                      ) : (
+                        <p className="agents-note">This agent hasn't reported what it's doing.</p>
                       )}
-                    </span>
-                    <span className="agent-row-work">
-                      {task && <span title={task}>{task}</span>}
-                      {step && <span className="agent-row-step">{step}</span>}
-                    </span>
-                  </button>
-                  <button
-                    className="icon-btn"
-                    onClick={() => onOpenAgent(session.id)}
-                    title="Go to agent"
-                  >
-                    <ArrowUpRight size={13} />
-                  </button>
+                    </div>
+                  )}
+                  {subagents.length > 0 && (
+                    <ul className="agent-subagents" aria-label="Subagents">
+                      {subagents.map((subagent) => (
+                        <li key={subagent.id}>
+                          <span className="agent-row-icon">
+                            <CliIcon kind={session.cliKind} size={12} />
+                          </span>
+                          <span className="agent-subagent-name" title={subagent.name}>
+                            {subagent.name}
+                          </span>
+                          <span className="agent-subagent-label">{subagent.label}</span>
+                          <span className="agent-subagent-step">{subagent.step}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                {subagents.length > 0 && (
-                  <ul className="agent-subagents" aria-label="Subagents">
-                    {subagents.map((subagent) => (
-                      <li key={subagent.id}>
-                        <span className="agent-subagent-name" title={subagent.name}>
-                          {subagent.name}
-                        </span>
-                        <span className="agent-subagent-label">{subagent.label}</span>
-                        <span className="agent-subagent-step">{subagent.step}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
-          {selected.state ? (
-            <AgentDiagram current={selected.state} label={selected.label} />
-          ) : (
-            <p className="agents-note">This agent hasn't reported what it's doing.</p>
-          )}
         </div>
       ) : (
         <div className="agents-empty">No agents open. Hover a folder in the sidebar to launch one.</div>

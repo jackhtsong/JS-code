@@ -18,12 +18,7 @@
   background: var(--bg-hover);
 }
 
-.agent-row.selected {
-  background: var(--bg-active);
-  color: var(--text-primary);
-}
-
-.agent-row-select {
+.agent-row-toggle {
   display: flex;
   flex: 1;
   align-items: center;
@@ -39,6 +34,11 @@
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+
+.agent-row-chevron {
+  flex: 0 0 12px;
+  color: var(--text-muted);
 }
 
 .agent-row-icon {
@@ -89,7 +89,8 @@
 
 .agent-subagents {
   margin: 0 0 6px;
-  padding: 0 34px 0 32px;
+  /* Starts at the name column of the row above. */
+  padding: 0 34px 0 52px;
   color: var(--text-muted);
   font-size: 12px;
   list-style: none;
@@ -97,6 +98,7 @@
 
 .agent-subagents li {
   display: flex;
+  align-items: center;
   gap: 8px;
   padding: 3px 0;
 }
@@ -108,8 +110,8 @@
 }
 
 .agent-subagent-name {
-  /* The name and state columns of the row above. */
-  flex: 0 1 232px;
+  /* With the icon, the name and state columns of the row above. */
+  flex: 0 1 208px;
   color: var(--text-secondary);
 }
 
@@ -121,8 +123,12 @@
   flex: 1 1 0;
 }
 
+.agent-graph {
+  padding: 6px 34px 10px 52px;
+}
+
 .agents-note {
-  margin: 8px;
+  margin: 0;
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -131,7 +137,6 @@
   display: block;
   width: 100%;
   max-width: 374px;
-  margin: 14px 8px 0;
   font-family: var(--font-ui);
 }
 

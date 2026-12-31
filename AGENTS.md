@@ -22,7 +22,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
     - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `graphCrossing.ts` (fewer crossings, card stretching, connection points), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
-    - `agents/`: Agents pane. Lists each running claude, agy, and codex pane as idle, working, or feedback (a question is open), with its task, current step, kind of work (Implementing, Testing, ...), and subagents. `agentStates.ts` (pure) derives them from `chatState` (terminals, reported by `AgentChats`) or `chatTurn` (chat mode). Codex terminals report nothing.
+    - `agents/`: Agents pane. Lists each running claude, agy, and codex pane as idle, working, or feedback (a question is open), with its task, current step, kind of work (Implementing, Testing, ...), and subagents. Each row expands to that agent's own state diagram. `agentStates.ts` (pure) derives them from `chatState` (terminals, reported by `AgentChats`) or `chatTurn` (chat mode). Codex terminals report nothing.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `PanelCloseButton.tsx`).
