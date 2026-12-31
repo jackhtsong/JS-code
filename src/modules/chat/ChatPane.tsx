@@ -14,6 +14,7 @@ import { useModuleApi } from '../../core';
 import {
   CLI_PRESETS,
   ChatCliKind,
+  ChatTurn,
   CliModelCatalog,
   TerminalSession,
   displayCliKind,
@@ -41,6 +42,7 @@ export interface ChatPaneProps {
   onClose: (id: string) => void;
   onSwitchViewMode: (id: string, nextMode: 'terminal' | 'chat') => void;
   onUpdateModelConfig: (id: string, patch: { model?: string; effort?: string; mode?: string }) => void;
+  onTurnChange: (id: string, turn: ChatTurn | undefined) => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
   strip: React.ReactNode;
@@ -77,6 +79,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onClose,
   onSwitchViewMode,
   onUpdateModelConfig,
+  onTurnChange,
   onDragStartPane,
   onDragEndPane,
   strip,
@@ -133,6 +136,16 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setNeedsTerminalFallback(false);
     turnRef.current = null;
   }, [session.restartCount]);
+
+  const task = messages.filter((m) => m.role === 'user').at(-1)?.text.split('\n', 1)[0] ?? null;
+  const lastTool = messages[messages.length - 1]?.tools?.at(-1);
+  const stepTool = lastTool?.name;
+  const stepDetail = lastTool?.inputSummary ?? '';
+  useEffect(() => {
+    const step = stepTool ? { tool: stepTool, detail: stepDetail } : null;
+    onTurnChange(session.id, { replying: streaming, task, step });
+  }, [streaming, task, stepTool, stepDetail, session.id, onTurnChange]);
+  useEffect(() => () => onTurnChange(session.id, undefined), [session.id, onTurnChange]);
 
   // Subscribe to streaming chat events for this pane.
   useEffect(() => {

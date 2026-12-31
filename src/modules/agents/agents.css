@@ -1,0 +1,179 @@
+.agents-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding-right: 4px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+
+.agent-row:hover {
+  background: var(--bg-hover);
+}
+
+.agent-row.selected {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.agent-row-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-row-icon {
+  display: flex;
+  flex: 0 0 16px;
+  justify-content: center;
+}
+
+.agent-row-name {
+  flex: 0 1 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-row-state {
+  flex: 0 0 104px;
+  color: var(--text-muted);
+}
+
+.agent-row-state.feedback {
+  color: #fbbf24;
+}
+
+.agent-row-wait {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-row-work {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agent-row-work > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-row-step {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.agent-subagents {
+  margin: 0 0 6px;
+  padding: 0 34px 0 32px;
+  color: var(--text-muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.agent-subagents li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.agent-subagents span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-subagent-name {
+  /* The name and state columns of the row above. */
+  flex: 0 1 232px;
+  color: var(--text-secondary);
+}
+
+.agent-subagent-label {
+  flex: 0 0 80px;
+}
+
+.agent-subagent-step {
+  flex: 1 1 0;
+}
+
+.agents-note {
+  margin: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.agent-diagram {
+  display: block;
+  width: 100%;
+  max-width: 374px;
+  margin: 14px 8px 0;
+  font-family: var(--font-ui);
+}
+
+.agent-diagram marker path {
+  fill: #6b6b6b;
+}
+
+.agent-diagram-edge {
+  fill: none;
+  stroke: #6b6b6b;
+}
+
+.agent-diagram-state rect {
+  fill: none;
+  stroke: var(--border-strong);
+}
+
+.agent-diagram-state text {
+  fill: var(--text-muted);
+  font-size: 12px;
+}
+
+.agent-diagram-state.current rect {
+  fill: #e4e4e7;
+  stroke: none;
+}
+
+.agent-diagram-state.current text {
+  fill: #141416;
+}
+
+.agent-diagram-state.feedback.current rect {
+  fill: #fbbf24;
+}
+
+.agents-empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}

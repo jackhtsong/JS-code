@@ -4,6 +4,7 @@ import type { FeatureModule } from '../../core';
 import {
   CLI_PRESETS,
   displayCliKind,
+  type ChatTurn,
   type CliViewMode,
   type PermittedContextItem,
   type CliKind,
@@ -130,7 +131,7 @@ export function addContextBlocker(p: TerminalSession): string | null {
       ? `Answer Claude's question about "${basename(waiting.path)}" first`
       : `agy is still adding "${basename(waiting.path)}"`;
   }
-  return p.chatState.asking ? `Answer ${name}'s question first` : null;
+  return p.chatState.askingSince !== null ? `Answer ${name}'s question first` : null;
 }
 
 function supportsAddDirCli(cliKind: CliKind): boolean {
@@ -366,6 +367,12 @@ export function createTerminalModule(
         );
       };
 
+      const setChatTurn = (id: string, chatTurn: ChatTurn | undefined) => {
+        ws.setPanes((prev) =>
+          prev.map((p) => (p.kind === 'terminal' && p.id === id ? { ...p, chatTurn } : p))
+        );
+      };
+
       const unsubPane = api.panes.register<TerminalSession>({
         kind: 'terminal',
         layoutPreference: 'horizontal',
@@ -411,6 +418,7 @@ export function createTerminalModule(
                 onClose={props.onClose}
                 onSwitchViewMode={switchViewMode}
                 onUpdateModelConfig={updateModelConfig}
+                onTurnChange={setChatTurn}
                 onDragStartPane={props.onDragStartPane}
                 onDragEndPane={props.onDragEndPane}
                 strip={stripNode}
@@ -512,11 +520,22 @@ export function createTerminalModule(
         );
       });
 
-      const unsubChatState = api.host.pty.onChatState(({ id, run, idle, resumable, asking }) => {
+      const unsubChatState = api.host.pty.onChatState(({ id, run, idle, resumable, asking, task, step, subagents }) => {
+        const now = Date.now();
         ws.setPanes((prev) =>
           prev.map((p) =>
             p.kind === 'terminal' && p.id === id && p.restartCount === run && p.viewMode !== 'chat'
-              ? { ...p, chatState: { idle, resumable, asking } }
+              ? {
+                  ...p,
+                  chatState: {
+                    idle,
+                    resumable,
+                    askingSince: asking ? (p.chatState?.askingSince ?? now) : null,
+                    task,
+                    step,
+                    subagents,
+                  },
+                }
               : p
           )
         );

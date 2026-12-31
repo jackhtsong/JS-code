@@ -4,10 +4,10 @@ function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-function summarizeInput(input: unknown): string {
+export function summarizeInput(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const obj = input as Record<string, unknown>;
-  for (const key of ['file_path', 'path', 'command', 'pattern', 'query', 'url']) {
+  for (const key of ['file_path', 'notebook_path', 'path', 'command', 'pattern', 'query', 'url']) {
     if (typeof obj[key] === 'string' && obj[key]) return String(obj[key]).slice(0, 140);
   }
   const raw = JSON.stringify(obj);

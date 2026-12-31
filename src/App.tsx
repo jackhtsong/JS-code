@@ -27,6 +27,7 @@ import {
 } from './modules/terminal';
 import { createAuditModule } from './modules/audit';
 import { createGraphModule } from './modules/graph';
+import { createAgentsModule } from './modules/agents';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { createOverlordModule } from './modules/overlord';
@@ -112,6 +113,7 @@ export const App: React.FC = () => {
       createEditorModule(ws.controller),
       createDiffModule(ws.controller),
       createGraphModule(ws.controller),
+      createAgentsModule(ws.controller),
       createTerminalModule(ws.controller, {
         onLastCliKindChange: setLastCliKind,
         getDefaultViewMode: () => cliViewModeRef.current,
@@ -518,6 +520,7 @@ export const App: React.FC = () => {
           onOpenNewFolder={() =>
             setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
           }
+          onOpenAgents={() => api.commands.execute('agents:open')}
           onToggleRightPanel={(panel) =>
             setRightPanel((prev) => (prev === panel ? null : panel))
           }

@@ -72,6 +72,24 @@ export interface OverlordSpawnRequest {
   tabTitle?: string;
 }
 
+/** A tool an agent started, and the file, command or search it was given. */
+export interface AgentStep {
+  tool: string;
+  detail: string;
+}
+
+export interface Subagent {
+  id: string;
+  name: string;
+  step: AgentStep | null;
+}
+
+export interface ChatTurn {
+  replying: boolean;
+  task: string | null;
+  step: AgentStep | null;
+}
+
 export interface TerminalSession {
   kind: 'terminal';
   id: string;
@@ -84,8 +102,17 @@ export interface TerminalSession {
   /** Added in the sidebar, but not yet accessible: waiting for the CLI's answer, or for a restart (codex). */
   requestedContext?: PermittedContextItem[];
   contextNeedsRestart?: boolean;
-  /** claude and agy only: unset until the CLI first reports. */
-  chatState?: { idle: boolean; resumable: boolean; asking: boolean };
+  /** claude and agy only: unset until the CLI first reports. `askingSince` is null without an open question. */
+  chatState?: {
+    idle: boolean;
+    resumable: boolean;
+    askingSince: number | null;
+    task: string | null;
+    step: AgentStep | null;
+    subagents: Subagent[];
+  };
+  /** Chat mode only: the last message, and whether its reply is still running. */
+  chatTurn?: ChatTurn;
   status: 'running' | 'exited';
   exitCode?: number;
   minimized: boolean;
@@ -175,7 +202,21 @@ export interface GraphSession {
   createdAt: number;
 }
 
-export type WorkspacePane = TerminalSession | EditorSession | DiffSession | GraphSession;
+export interface AgentsSession {
+  kind: 'agents';
+  id: string;
+  tabId: string;
+  label: string;
+  minimized: boolean;
+  createdAt: number;
+}
+
+export type WorkspacePane =
+  | TerminalSession
+  | EditorSession
+  | DiffSession
+  | GraphSession
+  | AgentsSession;
 
 export interface GitChangedFile {
   relPath: string;
@@ -606,9 +647,18 @@ export interface JsCodeApi {
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
   ) => () => void;
-  /** claude and agy terminals only: whether the CLI is idle, and whether a restart keeps its chat. */
+  /** claude and agy terminals only: what the CLI is doing, and whether a restart keeps its chat. */
   onPtyChatState: (
-    callback: (payload: { id: string; run?: number; idle: boolean; resumable: boolean; asking: boolean }) => void
+    callback: (payload: {
+      id: string;
+      run?: number;
+      idle: boolean;
+      resumable: boolean;
+      asking: boolean;
+      task: string | null;
+      step: AgentStep | null;
+      subagents: Subagent[];
+    }) => void
   ) => () => void;
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   sendChat: (opts: ChatSendOptions) => Promise<{ ok: boolean; error?: string }>;

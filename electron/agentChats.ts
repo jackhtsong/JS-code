@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { summarizeInput } from './chat/agents/claude';
 import { cleanTranscript } from './claudeTranscript';
 
 export type ChatCli = 'claude' | 'agy';
@@ -12,6 +13,25 @@ export interface ChatState {
   resumable: boolean;
   /** A question is open, so a typed command could be lost. */
   asking: boolean;
+  /** claude: the first line of the last message. agy: the conversation's title. */
+  task: string | null;
+  /** claude only: the last tool it started for that message. */
+  step: AgentStep | null;
+  /** Subagents that are running. */
+  subagents: Subagent[];
+}
+
+export interface Subagent {
+  id: string;
+  name: string;
+  /** claude only. */
+  step: AgentStep | null;
+}
+
+export interface AgentStep {
+  tool: string;
+  /** The file, command or search it was given. */
+  detail: string;
 }
 
 interface AgentChat {
@@ -33,6 +53,11 @@ interface AgentChat {
   /** Typed into the message box while a question is open: Enter sends this and answers nothing. */
   message: string;
   backgroundTasks: boolean;
+  task: string | null;
+  step: AgentStep | null;
+  subagents: Subagent[];
+  /** claude: subagents it asked for that have not reported their ID yet. */
+  requestedSubagents: { type: string; name: string }[];
   changedAt: number;
   titleTail: string;
   settleTimer: NodeJS.Timeout | null;
@@ -53,7 +78,15 @@ const postTo = (route: string) =>
 
 const CLAUDE_SETTINGS = JSON.stringify({
   hooks: Object.fromEntries(
-    ['SessionStart', 'Stop', 'PermissionRequest'].map((event) => [
+    [
+      'SessionStart',
+      'UserPromptSubmit',
+      'PreToolUse',
+      'PermissionRequest',
+      'SubagentStart',
+      'SubagentStop',
+      'Stop',
+    ].map((event) => [
       event,
       [{ hooks: [{ type: 'command', command: postTo('/claude/hook'), timeout: 5 }] }],
     ])
@@ -64,6 +97,19 @@ const CLAUDE_SETTINGS = JSON.stringify({
 const AGY_SETTINGS = JSON.stringify({
   title: { type: 'command', command: postTo('/agy/state') },
 });
+
+function firstLine(text: unknown): string | null {
+  if (typeof text !== 'string') return null;
+  return text.trim().split('\n', 1)[0].slice(0, 200) || null;
+}
+
+function agySubagents(list: unknown): Subagent[] {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry: Record<string, unknown> | null, index) => {
+    const name = firstLine(entry?.name) ?? firstLine(entry?.role);
+    return name && entry?.status !== 'completed' ? [{ id: `${index}`, name, step: null }] : [];
+  });
+}
 
 /** Where Claude saved a chat whose path no hook reported (one started in chat mode), or null. */
 function findClaudeTranscript(sessionId: string): string | null {
@@ -137,6 +183,10 @@ export class AgentChats {
       editing: false,
       message: '',
       backgroundTasks: false,
+      task: null,
+      step: null,
+      subagents: [],
+      requestedSubagents: [],
       changedAt: Date.now(),
       titleTail: '',
       settleTimer: null,
@@ -216,6 +266,10 @@ export class AgentChats {
       editing: false,
       message: '',
       backgroundTasks: false,
+      task: null,
+      step: null,
+      subagents: [],
+      requestedSubagents: [],
       changedAt: Date.now(),
       titleTail: '',
       settleTimer: null,
@@ -242,6 +296,8 @@ export class AgentChats {
       const chatId = payload.conversation_id;
       s.sessionId = typeof chatId === 'string' && SESSION_ID_RE.test(chatId) ? chatId : null;
     }
+    s.task = firstLine(payload.conversation_title);
+    s.subagents = agySubagents(payload.subagents);
     s.asks = payload.tool_confirmation_pending ? 1 : 0;
     const idle = state === 'idle' && !payload.tool_confirmation_pending && !payload.task_count;
     if (idle !== s.idle) {
@@ -265,6 +321,28 @@ export class AgentChats {
         }
         this.clearAsks(s);
         s.backgroundTasks = false;
+        s.task = null;
+        s.step = null;
+        s.subagents = [];
+        s.requestedSubagents = [];
+        break;
+      case 'UserPromptSubmit':
+        // Claude also sends itself a message when a background subagent finishes.
+        if (typeof payload.prompt === 'string' && payload.prompt.startsWith('<task-notification>')) break;
+        s.task = firstLine(payload.prompt);
+        s.step = null;
+        s.requestedSubagents = [];
+        // An interrupted subagent never reports its end.
+        if (!s.backgroundTasks) s.subagents = [];
+        break;
+      case 'PreToolUse':
+        this.onClaudeStep(s, payload);
+        break;
+      case 'SubagentStart':
+        this.claudeSubagent(s, payload);
+        break;
+      case 'SubagentStop':
+        s.subagents = s.subagents.filter((a) => a.id !== payload.agent_id);
         break;
       case 'PermissionRequest':
         s.asks += 1;
@@ -273,6 +351,7 @@ export class AgentChats {
       case 'Stop':
         this.clearAsks(s);
         s.backgroundTasks = Array.isArray(payload.background_tasks) && payload.background_tasks.length > 0;
+        s.step = null;
         break;
     }
     this.check(id, s);
@@ -315,6 +394,34 @@ export class AgentChats {
     this.check(id, s);
   }
 
+  private onClaudeStep(s: AgentChat, payload: Record<string, unknown>): void {
+    if (typeof payload.tool_name !== 'string') return;
+    const step = { tool: payload.tool_name, detail: summarizeInput(payload.tool_input) };
+    const input = payload.tool_input as Record<string, unknown> | null | undefined;
+    if (step.tool === 'Agent' || step.tool === 'Task') {
+      const type = typeof input?.subagent_type === 'string' ? input.subagent_type : 'general-purpose';
+      s.requestedSubagents.push({ type, name: firstLine(input?.description) ?? type });
+    }
+    const subagent = this.claudeSubagent(s, payload);
+    if (!subagent) s.step = step;
+    else s.subagents = s.subagents.map((a) => (a.id === subagent.id ? { ...a, step } : a));
+  }
+
+  /** The subagent a hook event is about, added if it is new. Undefined for the main agent. */
+  private claudeSubagent(s: AgentChat, payload: Record<string, unknown>): Subagent | undefined {
+    const id = payload.agent_id;
+    if (typeof id !== 'string') return undefined;
+    const known = s.subagents.find((a) => a.id === id);
+    if (known) return known;
+    // Its start carries no description, so take it from the oldest request for the same type.
+    const type = typeof payload.agent_type === 'string' ? payload.agent_type : 'subagent';
+    const index = s.requestedSubagents.findIndex((r) => r.type === type);
+    const name = index === -1 ? type : s.requestedSubagents.splice(index, 1)[0].name;
+    const added: Subagent = { id, name, step: null };
+    s.subagents = [...s.subagents, added];
+    return added;
+  }
+
   /** A key pressed while Claude asks for permission. */
   private onAnswerKey(s: AgentChat, data: string): void {
     const enter = /^[\r\n]$/.test(data);
@@ -350,7 +457,7 @@ export class AgentChats {
     }
     // agy has no chat ID before the first message, so then a restart loses nothing.
     const resumable = s.sessionId !== null || (s.cli === 'agy' && s.reported);
-    const state: ChatState = { idle: quiet && remaining <= 0, resumable, asking: s.asks > 0 };
+    const state: ChatState = { idle: quiet && remaining <= 0, resumable, asking: s.asks > 0, task: s.task, step: s.step, subagents: s.subagents };
     const key = JSON.stringify(state);
     if (!s.reported || key === s.sent || this.sessions.get(id) !== s) return;
     s.sent = key;
