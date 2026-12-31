@@ -1,4 +1,3 @@
-import React from 'react';
 import { FileDiff, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { DiffSession, GitChangedFile, WorkspacePane } from '../../types';

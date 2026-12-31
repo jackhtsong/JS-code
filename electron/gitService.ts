@@ -225,14 +225,17 @@ export async function getGitFileDiff(
     }
 
     // Try diff against HEAD first (covers both staged + unstaged); fallback to plain diff if unborn HEAD
+    // Literal, so that a name like [id].tsx is not read as a pattern that also matches i.tsx.
+    const diffFile = (...args: string[]) =>
+      runGit(['--literal-pathspecs', 'diff', ...args, '--', relPath], repoRoot);
     let diff = '';
     try {
-      diff = await runGit(['diff', 'HEAD', '--', relPath], repoRoot);
+      diff = await diffFile('HEAD');
     } catch {
-      diff = await runGit(['diff', '--', relPath], repoRoot);
+      diff = await diffFile();
     }
     if (!diff.trim()) {
-      diff = await runGit(['diff', '--cached', '--', relPath], repoRoot).catch(() => '');
+      diff = await diffFile('--cached').catch(() => '');
     }
     return { ok: true, diff: diff || 'No text diff available.' };
   } catch (err) {

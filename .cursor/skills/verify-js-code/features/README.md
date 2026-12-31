@@ -31,13 +31,15 @@ Each file has a title, one paragraph on what the user sees, and four H2 sections
 - [Tabs and panes](./tabs-and-panes.md): tabs, the Launch modal, the four-pane limit, closing with confirmation.
 - [Files and editor](./files-and-editor.md): browse, open, edit, save, create, rename.
 - [Git diff and Repo Graph](./diff-and-graph.md): view changes, map a folder's calls, find cycles and unused files.
+- [Agents pane](./agents-pane.md): list running agents, jump to one.
+- [Audit](./audit.md): run it, list changed files, open a diff.
 - [Settings and shortcuts](./settings.md): change and persist settings, rebind keys.
 
 ## Not mapped yet
 
 These exist in the app and have no recipe here. Say so instead of implying they were checked.
 
-- **Chat mode, Overlord mode, Audit runs, agent context (`Add to … context`)**: need a real signed-in agent CLI, which this harness stubs.
+- **Chat mode replies, Overlord mode, Audit's `Send to Agent`, live agent states, context in a running agent**: need a real signed-in agent CLI, which this harness stubs.
 - **GitHub panel**: needs `gh` signed in and a repo with a GitHub remote.
-- **Plugins panel**: installing one needs network access.
+- **Plugins panel**: installing one needs network access, and removing one puts it in the user's real Trash. `Create & Sync` for a local skill has not been tried.
 - **Usage bar**: needs signed-in CLIs. Here `agy` and `claude` read `unavailable` because of the stubs, and `codex` reads 0%.

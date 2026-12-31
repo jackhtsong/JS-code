@@ -1,10 +1,6 @@
 :root {
   /* Dark-only UI: native controls (select popups, checkboxes) render dark too. */
   color-scheme: dark;
-  --bg-canvas: rgba(16, 16, 16, 0.42);
-  --bg-sidebar: rgba(18, 18, 18, 0.46);
-  --bg-pane: rgba(13, 13, 13, 0.76);
-  --bg-header: rgba(20, 20, 20, 0.5);
   --bg-elevated: rgba(24, 24, 24, 0.9);
   --bg-hover: rgba(255, 255, 255, 0.08);
   --bg-active: rgba(255, 255, 255, 0.14);
@@ -298,10 +294,6 @@ body {
   background: var(--bg-active);
 }
 
-.secondary-btn.active-glass {
-  background: var(--bg-active);
-}
-
 .text-btn {
   display: inline-flex;
   align-items: center;
@@ -531,16 +523,6 @@ body {
   background: color-mix(in srgb, var(--cli-accent, #ffffff) 7%, transparent);
 }
 
-.tree-chevron {
-  width: 14px;
-  height: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
 .tree-name {
   flex: 1;
   min-width: 0;
@@ -619,14 +601,6 @@ body {
 .tree-row.hovered .folder-launchers,
 .tree-row.root-row.hovered .folder-launchers {
   display: flex;
-}
-
-.folder-launcher-sep {
-  width: 1px;
-  height: 13px;
-  background: rgba(255, 255, 255, 0.16);
-  margin: 0 4px;
-  flex-shrink: 0;
 }
 
 .context-toggle-btn {
@@ -732,17 +706,6 @@ body {
   background: rgba(196, 181, 253, 0.18);
 }
 
-.cli-mini-btn.new-dir:hover {
-  color: var(--text-primary);
-}
-
-.launcher-divider {
-  width: 1px;
-  height: 11px;
-  background: var(--border-strong);
-  margin: 0 2px;
-}
-
 /* Sidebar Resize Handle — invisible at rest, appears on hover/drag */
 .sidebar-resizer {
   position: absolute;
@@ -821,7 +784,6 @@ body {
   padding-left: 6px;
 }
 
-.topbar-left,
 .topbar-right {
   display: flex;
   align-items: center;
@@ -977,12 +939,6 @@ body {
   background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
   transform: scale(1.08);
-}
-
-.topbar-meta {
-  font-size: 12px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
 .kbd-hint {
@@ -1395,71 +1351,6 @@ body {
   height: 100%;
 }
 
-/* Sidebar Files | Changes tabs & diff rows */
-.sidebar-tabs {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 12px;
-  flex-shrink: 0;
-}
-
-.diff-file-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.diff-file-row:hover {
-  background: var(--bg-hover);
-}
-
-.diff-status-char {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 700;
-  width: 12px;
-  text-align: center;
-  flex-shrink: 0;
-}
-
-.diff-file-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.diff-file-name {
-  font-size: 13px;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.diff-file-dir {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.diff-file-stats {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-
 /* Diff Pane Body */
 .diff-body {
   flex: 1;
@@ -1615,14 +1506,6 @@ body {
   flex-shrink: 0;
 }
 
-.tray-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-muted);
-  margin-right: 4px;
-  flex-shrink: 0;
-}
-
 .tray-chip {
   display: inline-flex;
   align-items: center;
@@ -1691,47 +1574,6 @@ body {
 .gh-dir-row .gh-dir-select {
   flex: 1;
   min-width: 0;
-}
-
-.gh-header-top {
-  height: 38px;
-  display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
-  align-items: center;
-  gap: 8px;
-  -webkit-app-region: drag;
-}
-
-.gh-header-top button {
-  -webkit-app-region: no-drag;
-}
-
-.gh-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.gh-header-actions-right {
-  justify-self: end;
-}
-
-.gh-repo-name {
-  grid-column: 2;
-  justify-self: center;
-  max-width: 100%;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.gh-repo-name:hover {
-  text-decoration: underline;
 }
 
 .gh-branch-pill {
@@ -2127,10 +1969,6 @@ body {
 /* Settings / Keybindings Panel */
 .settings-panel .gh-header {
   padding: 0 24px 4px;
-}
-
-.settings-panel .gh-header-actions {
-  margin-left: -6px;
 }
 
 .settings-group {
@@ -2608,11 +2446,6 @@ body {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.chat-streaming-hint {
-  font-size: 12.5px;
-  color: var(--text-muted);
 }
 
 .chat-jump-btn {
@@ -3174,8 +3007,7 @@ body {
 }
 
 /* Keep the right-most title bar row clear of the caption buttons. */
-:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar,
-:root:not(.platform-darwin) .gh-panel .gh-header-top {
+:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar {
   padding-right: calc(var(--caption-buttons-width) + 8px);
 }
 
@@ -3388,13 +3220,11 @@ body {
 }
 
 /* A thin divider marks where the app's controls end and the window buttons begin. */
-:root:not(.platform-darwin) .workspace-topbar,
-:root:not(.platform-darwin) .gh-header-top {
+:root:not(.platform-darwin) .workspace-topbar {
   position: relative;
 }
 
-:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar::after,
-:root:not(.platform-darwin) .gh-panel .gh-header-top::after {
+:root:not(.platform-darwin) .app-shell:not(:has(> .gh-panel)) .workspace-topbar::after {
   content: '';
   position: absolute;
   top: 50%;

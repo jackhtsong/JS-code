@@ -14,7 +14,8 @@ A user browses pinned folders, opens a file in an editor pane, edits and saves i
 
 - Click a folder to expand it, and a file to open it.
 - Save with Command+S or the pane's `Save` button.
-- Right-click a file, a folder or empty sidebar space for `New file...`, `New folder...` and `Rename...`.
+- Right-click a folder or empty sidebar space for `New file...` and `New folder...`.
+- Right-click a file, or a folder that is not pinned, for `Rename...`.
 - Choose `Show dotfiles` at the top of the sidebar.
 - Files also open from a diff's `Open file in editor` and from a Repo Graph. See [Git diff and Repo Graph](./diff-and-graph.md).
 

@@ -13,7 +13,7 @@ The sidebar marks changed files, and a user can open any of them as a diff. A Re
 
 ## How to get to it (user POV)
 
-- Diff: right-click a changed file (yellow or green dot) and choose `View git diff`.
+- Diff: right-click a changed file (yellow or green dot) and choose `View git diff`, or use the diff button in [Audit](./audit.md).
 - Graph: right-click any folder and choose `Open graph from this directory`. A folder card in a graph has the same entry.
 - In a graph: the `All`, `Impact`, `Cycles` and `Unused` buttons, and `Find a file or function`.
 
@@ -35,7 +35,7 @@ Preconditions: fresh launch, doctor passes.
 
 - `Unused` dims the other cards instead of removing them. `Cycles` removes them.
 - Lens buttons include their count in their text (`Unused1`), so match with `text^=`. `All` has no count.
-- Staleness is checked when the pointer enters the pane, not on a timer.
-- `Unused` is disabled when the graph covers only part of a repo, for example `src` alone. Open the graph from `fixture`.
+- Staleness is checked when the pointer enters the pane, the window regains focus, or the app sees a Git or file change. There is no timer. Entering the pane does nothing if a check ran in the last 5 seconds, so if `.graph-stale` does not appear, wait that long and hover out and in again.
+- `Unused` is disabled when the graph covers only part of a repo, for example `src` alone, and when the scan was cut short or could not read a file. Open the graph from `fixture`.
 - `View git diff` is missing from the menu until the file's Git status has loaded. A clean file never has it.
 - Not driven: `Impact`, folder folding, double-clicking a card to open it, the right-click menu on cards, and scanning past the file limit.

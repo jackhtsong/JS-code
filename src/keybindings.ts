@@ -134,7 +134,7 @@ export function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
 }
 
 export function eventToShortcut(e: KeyboardEvent): string | null {
-  const ignore = new Set(['Meta', 'Control', 'Alt', 'Shift', 'CapsLock', 'Dead']);
+  const ignore = new Set(['Meta', 'Control', 'Alt', 'Shift', 'AltGraph', 'CapsLock', 'Dead']);
   if (ignore.has(e.key)) return null;
 
   const keyName = normalizeKeyName(e.key, e.code);

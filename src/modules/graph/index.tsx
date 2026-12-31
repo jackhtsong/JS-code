@@ -1,4 +1,3 @@
-import React from 'react';
 import { Workflow, X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { GraphSession, WorkspacePane } from '../../types';

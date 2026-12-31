@@ -1,4 +1,3 @@
-import React from 'react';
 import type { FeatureModule } from '../../core';
 import type { WorkspacePane } from '../../types';
 import type { WorkspaceController } from '../workspace';
