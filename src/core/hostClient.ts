@@ -38,6 +38,7 @@ export interface HostClient {
   };
   readonly images: {
     read: JsCodeApi['readImage'];
+    onAgentImage: JsCodeApi['onAgentImage'];
   };
   readonly url: {
     openExternal: JsCodeApi['openUrlExternal'];
@@ -145,6 +146,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     },
     images: {
       read: (...args) => bridge.readImage(...args),
+      onAgentImage: (...args) => bridge.onAgentImage(...args),
     },
     url: {
       openExternal: (...args) => bridge.openUrlExternal(...args),

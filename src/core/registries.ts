@@ -64,6 +64,8 @@ export interface PanelDescriptor {
   title: string;
   /** Stands for the title in the top bar. */
   icon: LucideIcon;
+  /** Drawn over the icon. Decides for itself whether there is anything to show. */
+  Badge?: React.ComponentType;
   tooltip?: string;
   shortcutAction?: KeyAction;
   order?: number;

@@ -24,6 +24,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `graphCrossing.ts` (fewer crossings, card stretching, connection points), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
     - `agents/`: Agents side panel. Shows each running claude, agy, and codex pane as a state diagram: idle, working, or feedback (a question is open), with its task, current step, and kind of work (Implementing, Testing, ...). Running subagents are capsules under Working. `agentStates.ts` (pure) derives them from `chatState` (terminals, reported by `AgentChats`) or `chatTurn` (chat mode). Codex terminals report nothing.
     - `images/`: Image pane (`image:open`, and the file opener for png, jpg, gif and webp). `imageList.ts` is pure. `useImage.ts` loads a file as a blob URL.
+    - `screenshots/`: Screenshots side panel. Lists the images claude opens in a terminal, which `AgentChats` reports from the `Read` tool's `PreToolUse` hook. `screenshotStore.ts` is pure and lasts until the app quits. Chat mode, agy and codex report nothing.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `ConfirmModal.tsx`).

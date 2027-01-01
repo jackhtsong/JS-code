@@ -23,6 +23,9 @@ export function registerPtyIpc(ctx: PtyIpcContext): PtyIpcHandle {
     if (win && !win.isDestroyed()) {
       win.webContents.send('pty:chatState', { id, run: runs.get(id), ...state });
     }
+  }, (image) => {
+    const win = ctx.getMainWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('pty:image', image);
   });
 
   const accessDetector = new AccessDetector((event) => {

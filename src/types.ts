@@ -217,6 +217,12 @@ export interface ImageSession {
 
 export type ImageResult = { ok: true; mime: string; data: Uint8Array } | { ok: false; error: string };
 
+/** An image an agent opened. `id` is the agent's pane. */
+export interface AgentImage {
+  id: string;
+  path: string;
+}
+
 export type WorkspacePane =
   | TerminalSession
   | EditorSession
@@ -607,6 +613,7 @@ export interface JsCodeApi {
   openFileExternal: (filePath: string) => Promise<string>;
   readFile: (filePath: string) => Promise<{ ok: boolean; content?: string; error?: string }>;
   readImage: (filePath: string) => Promise<ImageResult>;
+  onAgentImage: (callback: (image: AgentImage) => void) => () => void;
   writeFile: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
   openUrlExternal: (url: string) => Promise<void>;
   fetchGitHub: (cwd: string) => Promise<GhRepoPayload>;

@@ -298,6 +298,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 aria-pressed={rightPanel === panel.id}
               >
                 <panel.icon size={15} />
+                {panel.Badge && <panel.Badge />}
               </button>
             );
           })}

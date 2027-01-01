@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
-import type { ChatCli, ChatState } from './agentChats';
+import type { AgentImage, ChatCli, ChatState } from './agentChats';
 import type { ImageResult } from './images';
 import type { ChatCliKind, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './chat/types';
 import type {
@@ -74,6 +74,11 @@ const api = {
   readFile: (filePath: string): Promise<{ ok: boolean; content?: string; error?: string }> =>
     ipcRenderer.invoke('fs:readFile', filePath),
   readImage: (filePath: string): Promise<ImageResult> => ipcRenderer.invoke('image:read', filePath),
+  onAgentImage: (callback: (image: AgentImage) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, image: AgentImage) => callback(image);
+    ipcRenderer.on('pty:image', listener);
+    return () => ipcRenderer.removeListener('pty:image', listener);
+  },
   writeFile: (filePath: string, content: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('fs:writeFile', filePath, content),
   openUrlExternal: (url: string): Promise<void> =>

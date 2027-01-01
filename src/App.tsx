@@ -29,6 +29,7 @@ import { createAuditModule } from './modules/audit';
 import { createGraphModule } from './modules/graph';
 import { createAgentsModule } from './modules/agents';
 import { createImagesModule } from './modules/images';
+import { createScreenshotsModule } from './modules/screenshots';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { createOverlordModule } from './modules/overlord';
@@ -122,6 +123,7 @@ export const App: React.FC = () => {
       createGraphModule(ws.controller),
       createAgentsModule(ws.controller),
       createImagesModule(ws.controller),
+      createScreenshotsModule(ws.controller),
       createTerminalModule(ws.controller, {
         onLastCliKindChange: setLastCliKind,
         getDefaultViewMode: () => cliViewModeRef.current,

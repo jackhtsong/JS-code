@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { summarizeInput } from './chat/agents/claude';
 import { cleanTranscript } from './claudeTranscript';
+import { isImagePath } from './images';
 
 export type ChatCli = 'claude' | 'agy';
 
@@ -32,6 +33,13 @@ export interface AgentStep {
   tool: string;
   /** The file, command or search it was given. */
   detail: string;
+}
+
+/** An image an agent opened. */
+export interface AgentImage {
+  /** The agent's pane. */
+  id: string;
+  path: string;
 }
 
 interface AgentChat {
@@ -137,7 +145,10 @@ export class AgentChats {
   /** Chat mode processes that have not exited yet, by pane. */
   private chatProcesses = new Map<string, Set<Promise<void>>>();
 
-  constructor(private onState: (id: string, state: ChatState) => void) {}
+  constructor(
+    private onState: (id: string, state: ChatState) => void,
+    private onImage: (image: AgentImage) => void = () => {}
+  ) {}
 
   /**
    * The command to launch: resumes the terminal's last conversation if there is one for this folder,
@@ -337,6 +348,7 @@ export class AgentChats {
         break;
       case 'PreToolUse':
         this.onClaudeStep(s, payload);
+        this.reportImage(id, s, payload);
         break;
       case 'SubagentStart':
         this.claudeSubagent(s, payload);
@@ -405,6 +417,13 @@ export class AgentChats {
     const subagent = this.claudeSubagent(s, payload);
     if (!subagent) s.step = step;
     else s.subagents = s.subagents.map((a) => (a.id === subagent.id ? { ...a, step } : a));
+  }
+
+  private reportImage(id: string, s: AgentChat, payload: Record<string, unknown>): void {
+    if (payload.tool_name !== 'Read') return;
+    const filePath = (payload.tool_input as Record<string, unknown> | null | undefined)?.file_path;
+    if (typeof filePath !== 'string' || !isImagePath(filePath)) return;
+    this.onImage({ id, path: path.resolve(s.cwd, filePath) });
   }
 
   /** The subagent a hook event is about, added if it is new. Undefined for the main agent. */
