@@ -11,6 +11,8 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   keybindings: Record<string, string>;
   cliViewMode: CliViewMode;
+  /** Option sends Meta shortcuts to the terminal instead of typing characters such as € and é. */
+  optionAsMeta: boolean;
   uiBgColor: string;
   uiFrost: number;
   chatFrost: number;
@@ -49,6 +51,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   showHiddenFiles: false,
   keybindings: {},
   cliViewMode: 'terminal',
+  optionAsMeta: false,
   uiBgColor: '#141416',
   uiFrost: 60,
   chatFrost: 40,
@@ -92,6 +95,7 @@ export function loadSettings(): AppSettings {
           ? (parsed.keybindings as Record<string, string>)
           : {},
       cliViewMode: parsed.cliViewMode === 'chat' ? 'chat' : 'terminal',
+      optionAsMeta: parsed.optionAsMeta === true,
       uiBgColor:
         typeof parsed.uiBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.uiBgColor)
           ? parsed.uiBgColor

@@ -28,6 +28,7 @@ export interface AppSettings {
   sidebarCollapsed?: boolean;
   showHiddenFiles: boolean;
   cliViewMode?: 'terminal' | 'chat';
+  optionAsMeta?: boolean;
   uiBgColor?: string;
   uiFrost?: number;
   chatFrost?: number;
@@ -112,6 +113,7 @@ const api = {
     ipcRenderer.invoke('clipboard:write', text),
   readFromClipboard: (): Promise<string> =>
     ipcRenderer.invoke('clipboard:read'),
+  readClipboardFiles: (): Promise<string[]> => ipcRenderer.invoke('clipboard:readFiles'),
   saveClipboardImage: (): Promise<string | null> =>
     ipcRenderer.invoke('clipboard:saveImage'),
   saveDroppedImage: (name: string, data: Uint8Array): Promise<string> =>

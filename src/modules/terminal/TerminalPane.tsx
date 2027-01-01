@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown, MessageSquare } from 'lucide-react';
@@ -11,11 +12,16 @@ import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keyb
 import { MONO_FONT_STACK } from '../../fonts';
 import { dirname, formatShortPath, trimTrailingSep } from '../../paths';
 import { shellQuote } from '../../shell';
+import { returnFocusWhenLost } from './returnFocus';
+import { decodeOsc52, sanitizePaste } from './terminalClipboard';
+import { TerminalMenu } from './TerminalMenu';
+import { findAgentInput, findShellInput, type PromptInput, type PromptStart, type Row } from './promptInput';
 
 interface TerminalPaneProps {
   session: TerminalSession;
   homeDir: string;
   keybindings: KeybindingsMap;
+  optionAsMeta: boolean;
   isVisible: boolean;
   isMaximized: boolean;
   isFocused: boolean;
@@ -50,6 +56,26 @@ function escapeDroppedPath(p: string): string {
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i;
 
+// Cmd does what Ctrl does for these, on top of Ctrl itself: show more, search history, redraw.
+// Left out: letters the app or macOS uses with Cmd, Ctrl+D (quits), and Ctrl+S (freezes a plain shell).
+const CMD_AS_CTRL: Record<string, string> = { o: '\x0f', r: '\x12', l: '\x0c', '.': '\x03' };
+
+function readRows(term: Terminal, first: number, last: number): Row[] {
+  const buffer = term.buffer.active;
+  const rows: Row[] = [];
+  for (let y = first; y <= last; y++) {
+    const line = buffer.getLine(y);
+    const row: Row = { cells: [], faint: [], wrapped: line?.isWrapped ?? false };
+    for (let x = 0; x < term.cols; x++) {
+      const cell = line?.getCell(x);
+      row.cells.push(cell ? cell.getChars() || (cell.getWidth() === 0 ? '' : ' ') : ' ');
+      row.faint.push(Boolean(cell && (cell.isDim() || (cell.isFgPalette() && cell.getFgColor() === 8))));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 function isImageFile(file: File, filePath: string): boolean {
   return file.type.startsWith('image/') || IMAGE_EXT_RE.test(filePath || file.name);
 }
@@ -79,6 +105,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   session,
   homeDir,
   keybindings,
+  optionAsMeta,
   isVisible,
   isMaximized,
   isFocused,
@@ -114,6 +141,86 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const [draftLabel, setDraftLabel] = useState(session.label);
   const [copied, setCopied] = useState(false);
   const [fileDragActive, setFileDragActive] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  // Where the command starts at the current shell prompt. Null until the prompt is drawn or a key is pressed.
+  const promptStartRef = useRef<PromptStart | null>(null);
+  // What Cmd+A selected, and where, so that it counts only while that selection is there.
+  const selectedPromptRef = useRef<{ text: string; at: string } | null>(null);
+  const isAgent = displayCliKind(session) !== 'shell' && displayCliKind(session) !== 'custom';
+  const isAgentRef = useRef(isAgent);
+  isAgentRef.current = isAgent;
+  const [textCopied, setTextCopied] = useState(false);
+  const textCopiedTimer = useRef<number | undefined>(undefined);
+
+  const copyText = useCallback(
+    (text: string) => {
+      void host.clipboard.write(text);
+      setTextCopied(true);
+      window.clearTimeout(textCopiedTimer.current);
+      textCopiedTimer.current = window.setTimeout(() => setTextCopied(false), 1000);
+    },
+    [host]
+  );
+
+  const selectPrompt = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const buffer = term.buffer.active;
+    const cursor = buffer.baseY + buffer.cursorY;
+    const lastRow = buffer.baseY + term.rows - 1;
+    let firstRow = buffer.baseY;
+    let input: PromptInput | null = null;
+    // An agent can also be running inside a shell. Agents ask to hear about focus; shells do not.
+    if (isAgentRef.current || term.modes.sendFocusMode) {
+      input = findAgentInput(readRows(term, firstRow, lastRow));
+    } else if (promptStartRef.current) {
+      firstRow = Math.max(0, cursor - 200);
+      input = findShellInput(readRows(term, firstRow, lastRow), cursor - firstRow, promptStartRef.current);
+    }
+    term.clearSelection();
+    if (!input) return;
+    const { start, end, text } = input;
+    term.scrollToBottom();
+    term.select(start.col, firstRow + start.row, (end.row - start.row) * term.cols + end.col - start.col);
+    selectedPromptRef.current = { text, at: JSON.stringify(term.getSelectionPosition()) };
+  }, []);
+
+  /** The prompt text, while it is what is selected. */
+  const selectedPrompt = useCallback((): string | null => {
+    const selected = selectedPromptRef.current;
+    const at = termRef.current?.getSelectionPosition();
+    return selected && at && JSON.stringify(at) === selected.at ? selected.text : null;
+  }, []);
+
+  /** Deletes the prompt text if it is selected, as typing over it does in a text field. */
+  const deleteSelectedPrompt = useCallback((): boolean => {
+    const text = selectedPrompt();
+    const term = termRef.current;
+    if (text === null || !term) return false;
+    const count = Array.from(text).length;
+    // In an agent the cursor can be on any line, so delete both ways. In a shell, go to the end first.
+    const inAgent = isAgentRef.current || term.modes.sendFocusMode;
+    term.input((inAgent ? '\x1b[3~'.repeat(count) : '\x05') + '\x7f'.repeat(count));
+    return true;
+  }, [selectedPrompt]);
+
+  const copySelection = useCallback(() => {
+    copyText(selectedPrompt() ?? termRef.current?.getSelection() ?? '');
+  }, [copyText, selectedPrompt]);
+
+  const pasteClipboard = useCallback(async () => {
+    const files = await host.clipboard.readFiles();
+    // Files copied in Finder also put their names on the clipboard as text, so look for them first.
+    const text = files.length === 0 ? await host.clipboard.read() : '';
+    // No text: if the clipboard holds an image (e.g. a screenshot), paste its saved path.
+    const imagePath = files.length === 0 && !text ? await host.clipboard.saveImage() : null;
+    const paths = imagePath ? [imagePath] : files;
+    const pasted = paths.length > 0 ? `${paths.map(escapeDroppedPath).join(' ')} ` : text;
+    if (!pasted) return;
+    deleteSelectedPrompt();
+    termRef.current?.paste(sanitizePaste(pasted));
+  }, [host, deleteSelectedPrompt]);
 
   const isFileDrag = (e: React.DragEvent) =>
     e.dataTransfer.types.includes('Files') && !e.dataTransfer.types.includes('text/jscode-pane');
@@ -154,7 +261,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const paths = resolved.filter(Boolean);
       const term = termRef.current;
       if (paths.length === 0 || !term) return;
-      term.paste(`${paths.map(escapeDroppedPath).join(' ')} `);
+      term.paste(sanitizePaste(`${paths.map(escapeDroppedPath).join(' ')} `));
       term.focus();
     });
   };
@@ -177,7 +284,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       lineHeight: 1.32,
       fontFamily: MONO_FONT_STACK,
       scrollback: 5000,
-      macOptionIsMeta: true,
+      // Option+drag selects text in programs that take over the mouse.
+      macOptionClickForcesSelection: true,
+      // For term.unicode
+      allowProposedApi: true,
       allowTransparency: true,
       theme: {
         background: 'rgba(12, 12, 15, 0)',
@@ -211,6 +321,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
+    // Shells and agents count an emoji as two columns; xterm's default tables count one.
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = '11';
     term.open(container);
 
     termRef.current = term;
@@ -280,10 +393,45 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       host.pty.write(session.id, data);
     });
 
+    const osc52Disposable = term.parser.registerOscHandler(52, (data) => {
+      const text = decodeOsc52(data);
+      if (text) copyText(text);
+      return true;
+    });
+
+    const readPromptStart = (): PromptStart => {
+      const buffer = term.buffer.active;
+      const y = buffer.baseY + buffer.cursorY;
+      const [row] = readRows(term, y, y);
+      return {
+        before: row.cells.slice(0, buffer.cursorX).join(''),
+        after: row.cells.slice(buffer.cursorX).join('').trimEnd(),
+      };
+    };
+    // zsh turns on bracketed paste right after it draws its prompt. bash does so before, in the first
+    // column, and older shells never do; for those the first key pressed marks the start.
+    const promptDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+      if (params.includes(2004)) {
+        promptStartRef.current = term.buffer.active.cursorX > 0 ? readPromptStart() : null;
+      }
+      return false;
+    });
+
+    // Edit > Paste. xterm would paste the raw text, and no files or images.
+    const onPaste = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void pasteClipboard();
+    };
+    container.addEventListener('paste', onPaste, true);
+
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
       const isBackspace = e.key === 'Backspace' || e.code === 'Backspace';
       const lowerKey = e.key.toLowerCase();
+
+      if (e.key === 'Enter' && !e.shiftKey) promptStartRef.current = null;
+      else if (e.key.length === 1 && !e.metaKey) promptStartRef.current ??= readPromptStart();
 
       // App-level shortcuts (new tab, panels...) are handled by the window listener in App;
       // keep xterm from also sending them to the shell (matters off macOS, where they use Ctrl).
@@ -302,7 +450,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         !e.isComposing
       ) {
         e.preventDefault();
-        host.pty.write(session.id, '\x1b\r');
+        term.input('\x1b\r');
         return false;
       }
 
@@ -313,7 +461,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         if (ctrlOnly && lowerKey === 'c' && (e.shiftKey || term.hasSelection())) {
           e.preventDefault();
           if (term.hasSelection()) {
-            host.clipboard.write(term.getSelection());
+            copyText(term.getSelection());
+            // The next Ctrl+C has to interrupt.
             term.clearSelection();
           }
           return false;
@@ -321,9 +470,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         // Ctrl+V / Ctrl+Shift+V paste.
         if (ctrlOnly && lowerKey === 'v') {
           e.preventDefault();
-          host.clipboard.read().then((text) => {
-            if (text) term.paste(text);
-          });
+          void pasteClipboard();
           return false;
         }
       }
@@ -333,27 +480,42 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         if (term.hasSelection()) {
           e.preventDefault();
           e.stopPropagation();
-          host.clipboard.write(term.getSelection());
-          term.clearSelection();
+          copySelection();
           return false;
         }
         return false;
       }
 
-      // Cmd+V -> paste clipboard via xterm bracketed paste
-      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'v') {
+      // Cmd+X -> cut the prompt, if Cmd+A selected it. Other text in a terminal cannot be removed.
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'x') {
+        e.preventDefault();
+        if (selectedPrompt() !== null) {
+          copySelection();
+          deleteSelectedPrompt();
+        }
+        return false;
+      }
+
+      // Typing or deleting replaces the selected prompt.
+      const types = e.key.length === 1 || e.key === 'Dead';
+      if ((isBackspace || e.key === 'Delete' || (types && !e.metaKey && !e.ctrlKey)) && deleteSelectedPrompt()) {
+        if (types) return true;
+        e.preventDefault();
+        return false;
+      }
+
+      if (IS_MAC && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && CMD_AS_CTRL[lowerKey]) {
         e.preventDefault();
         e.stopPropagation();
-        void (async () => {
-          const text = await host.clipboard.read();
-          if (text) {
-            term.paste(text);
-            return;
-          }
-          // No text: if the clipboard holds an image (e.g. a screenshot), paste its saved path.
-          const imagePath = await host.clipboard.saveImage();
-          if (imagePath) term.paste(`${escapeDroppedPath(imagePath)} `);
-        })();
+        term.input(CMD_AS_CTRL[lowerKey]);
+        return false;
+      }
+
+      // Cmd+V / Cmd+Shift+V -> paste clipboard via xterm bracketed paste
+      if (e.metaKey && !e.ctrlKey && !e.altKey && lowerKey === 'v') {
+        e.preventDefault();
+        e.stopPropagation();
+        void pasteClipboard();
         return false;
       }
 
@@ -361,15 +523,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'z') {
         e.preventDefault();
         e.stopPropagation();
-        host.pty.write(session.id, '\x1f');
+        term.input('\x1f');
         return false;
       }
 
-      // Cmd+A -> select all in terminal
+      // Cmd+A -> select what is typed at the prompt
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && lowerKey === 'a') {
         e.preventDefault();
         e.stopPropagation();
-        term.selectAll();
+        selectPrompt();
         return false;
       }
 
@@ -380,7 +542,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        host.pty.write(session.id, '\x17');
+        term.input('\x17');
         return false;
       }
 
@@ -388,31 +550,31 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (matchesShortcut(e, keybindingsRef.current.deleteLine)) {
         e.preventDefault();
         e.stopPropagation();
-        host.pty.write(session.id, '\x15');
+        term.input('\x15');
         return false;
       }
 
       // Cmd+Left / Cmd+Right -> start / end of line (Ctrl+A / Ctrl+E)
       if (e.metaKey && !e.shiftKey && !e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault();
-        host.pty.write(session.id, '\x01');
+        term.input('\x01');
         return false;
       }
       if (e.metaKey && !e.shiftKey && !e.altKey && e.key === 'ArrowRight') {
         e.preventDefault();
-        host.pty.write(session.id, '\x05');
+        term.input('\x05');
         return false;
       }
 
       // Option+Left / Option+Right -> jump word backward / forward
       if (e.altKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault();
-        host.pty.write(session.id, '\x1bb');
+        term.input('\x1bb');
         return false;
       }
       if (e.altKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault();
-        host.pty.write(session.id, '\x1bf');
+        term.input('\x1bf');
         return false;
       }
 
@@ -452,11 +614,23 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       viewport?.removeEventListener('scroll', recordScroll);
       scrollDisposable.dispose();
       dataDisposable.dispose();
+      osc52Disposable.dispose();
+      promptDisposable.dispose();
+      container.removeEventListener('paste', onPaste, true);
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [host, session.id]);
+  }, [host, session.id, copyText, copySelection, deleteSelectedPrompt, pasteClipboard, selectPrompt, selectedPrompt]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.macOptionIsMeta = optionAsMeta;
+  }, [optionAsMeta, session.id]);
+
+  useEffect(() => {
+    if (!isFocused || !isVisible) return;
+    return returnFocusWhenLost(() => termRef.current?.focus());
+  }, [isFocused, isVisible]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -556,8 +730,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           } finally {
             isFittingRef.current = false;
           }
-          const activeTag = document.activeElement?.tagName;
-          if (isFocused && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+          // Another terminal also holds the keyboard through a textarea; that one may be taken from.
+          const inTextField = document.activeElement?.matches('input, textarea:not(.xterm-helper-textarea)');
+          if (isFocused && !inTextField) {
             term.focus();
           }
         } catch {
@@ -797,6 +972,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           onFocus(session.id);
           termRef.current?.focus();
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // Programs such as vim have their own use for a right click; there Option opens the menu.
+          if (!isAgent && termRef.current?.modes.mouseTrackingMode !== 'none' && !e.altKey) return;
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
         onDragOver={handleFileDragOver}
         onDragLeave={handleFileDragLeave}
         onDrop={handleFileDrop}
@@ -805,7 +986,30 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         {fileDragActive && (
           <div className="pane-file-drop-overlay">Drop to insert file path</div>
         )}
+        {textCopied && (
+          <div className="pane-copied" role="status">
+            Copied
+          </div>
+        )}
       </div>
+
+      {menu && (
+        <TerminalMenu
+          {...menu}
+          onClose={closeMenu}
+          items={[
+            {
+              label: 'Copy',
+              disabled: !termRef.current?.hasSelection(),
+              run: copySelection,
+            },
+            { label: 'Paste', run: () => void pasteClipboard() },
+            { label: 'Select prompt', run: selectPrompt },
+            { label: 'Select all', run: () => termRef.current?.selectAll() },
+            { label: 'Clear', run: () => termRef.current?.clear() },
+          ]}
+        />
+      )}
 
       {session.status === 'exited' && (
         <div className="pane-exit-bar">

@@ -7,6 +7,7 @@ import {
   KeyAction,
   KeybindingsMap,
   eventToShortcut,
+  IS_MAC,
   formatShortcut,
 } from '../../keybindings';
 import type { CliViewMode } from '../../types';
@@ -59,11 +60,13 @@ function hslToHex(h: number, s: number, l: number): string {
 export interface SettingsPanelProps {
   keybindings: KeybindingsMap;
   cliViewMode: CliViewMode;
+  optionAsMeta: boolean;
   uiBgColor: string;
   uiFrost: number;
   chatFrost: number;
   workspaceBgImage?: string;
   onUpdateCliViewMode: (mode: CliViewMode) => void;
+  onUpdateOptionAsMeta: (on: boolean) => void;
   onUpdateUiBgColor: (color: string) => void;
   onCommitUiBgColor: (color: string) => void;
   onUpdateUiFrost: (frost: number) => void;
@@ -80,11 +83,13 @@ export interface SettingsPanelProps {
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   keybindings,
   cliViewMode,
+  optionAsMeta,
   uiBgColor,
   uiFrost,
   chatFrost,
   workspaceBgImage,
   onUpdateCliViewMode,
+  onUpdateOptionAsMeta,
   onUpdateUiBgColor,
   onCommitUiBgColor,
   onUpdateUiFrost,
@@ -156,6 +161,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </div>
+
+          {IS_MAC && (
+            <div className="settings-row">
+              <span className="settings-row-label">Option key</span>
+              <div className="settings-segmented" role="radiogroup" aria-label="Option key in terminals">
+                <button
+                  type="button"
+                  className={`settings-seg-btn${optionAsMeta ? '' : ' active'}`}
+                  onClick={() => onUpdateOptionAsMeta(false)}
+                  title="Option types characters such as € and é"
+                >
+                  Characters
+                </button>
+                <button
+                  type="button"
+                  className={`settings-seg-btn${optionAsMeta ? ' active' : ''}`}
+                  onClick={() => onUpdateOptionAsMeta(true)}
+                  title="Option+letter is a shortcut in the shell and the agents"
+                >
+                  Shortcuts
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="settings-color-block">
             <div className="settings-color-header">

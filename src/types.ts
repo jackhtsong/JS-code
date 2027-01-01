@@ -15,6 +15,7 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   keybindings?: Record<string, string>;
   cliViewMode?: CliViewMode;
+  optionAsMeta?: boolean;
   uiBgColor?: string;
   uiFrost?: number;
   chatFrost?: number;
@@ -630,6 +631,7 @@ export interface JsCodeApi {
   revealInFinder: (targetPath: string) => Promise<void>;
   copyToClipboard: (text: string) => Promise<void>;
   readFromClipboard: () => Promise<string>;
+  readClipboardFiles: () => Promise<string[]>;
   saveClipboardImage: () => Promise<string | null>;
   saveDroppedImage: (name: string, data: Uint8Array) => Promise<string>;
   getPathForFile: (file: File) => string;

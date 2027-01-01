@@ -50,6 +50,7 @@ export interface RemoveContextPathPayload {
 export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
   getDefaultViewMode?: () => CliViewMode;
+  getOptionAsMeta?: () => boolean;
 }
 
 function normalizePath(p: string): string {
@@ -429,6 +430,7 @@ export function createTerminalModule(
               session={props.pane}
               homeDir={props.homeDir}
               keybindings={props.keybindings}
+              optionAsMeta={options.getOptionAsMeta?.() ?? false}
               isVisible={props.isVisible}
               isMaximized={props.isMaximized}
               isFocused={props.isFocused}

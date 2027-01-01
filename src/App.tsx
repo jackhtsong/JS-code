@@ -37,6 +37,7 @@ import {
   DEFAULT_KEYBINDINGS,
   KeyAction,
   KeybindingsMap,
+  IS_MAC,
   matchesShortcut,
   resolveKeybindings,
 } from './keybindings';
@@ -60,6 +61,9 @@ export const App: React.FC = () => {
   const [uiFrost, setUiFrost] = useState(60);
   const [chatFrost, setChatFrost] = useState(40);
   const [workspaceBgImage, setWorkspaceBgImage] = useState<string | undefined>(undefined);
+  const [optionAsMeta, setOptionAsMeta] = useState(false);
+  const optionAsMetaRef = useRef(false);
+  optionAsMetaRef.current = optionAsMeta;
   const cliViewModeRef = useRef<CliViewMode>('terminal');
   cliViewModeRef.current = cliViewMode;
 
@@ -91,11 +95,13 @@ export const App: React.FC = () => {
   const settingsStateRef = useRef<SettingsPanelState>({
     keybindings,
     cliViewMode: 'terminal',
+    optionAsMeta: false,
     uiBgColor: '#141416',
     uiFrost: 60,
     chatFrost: 40,
     workspaceBgImage: undefined,
     onUpdateCliViewMode: () => {},
+    onUpdateOptionAsMeta: () => {},
     onUpdateUiBgColor: () => {},
     onCommitUiBgColor: () => {},
     onUpdateUiFrost: () => {},
@@ -117,6 +123,7 @@ export const App: React.FC = () => {
       createTerminalModule(ws.controller, {
         onLastCliKindChange: setLastCliKind,
         getDefaultViewMode: () => cliViewModeRef.current,
+        getOptionAsMeta: () => optionAsMetaRef.current,
       }),
       createOverlordModule(ws.controller),
       createPluginsModule(),
@@ -135,6 +142,7 @@ export const App: React.FC = () => {
       setSidebarWidth(settings.sidebarWidth);
       setSidebarCollapsed(Boolean(settings.sidebarCollapsed));
       setShowHiddenFiles(settings.showHiddenFiles);
+      setOptionAsMeta(Boolean(settings.optionAsMeta));
       if (settings.cliViewMode === 'chat' || settings.cliViewMode === 'terminal') {
         setCliViewMode(settings.cliViewMode);
       }
@@ -200,6 +208,14 @@ export const App: React.FC = () => {
     document.documentElement.style.setProperty('--chat-frost-opacity', `${pct}%`);
     document.documentElement.style.setProperty('--chat-frost-blur', `${blurPx}px`);
   }, [chatFrost]);
+
+  const handleUpdateOptionAsMeta = useCallback(
+    (on: boolean) => {
+      setOptionAsMeta(on);
+      api.host.settings.save({ optionAsMeta: on });
+    },
+    [api]
+  );
 
   const handleUpdateCliViewMode = useCallback(
     (mode: CliViewMode) => {
@@ -277,7 +293,7 @@ export const App: React.FC = () => {
       if (matchesShortcut(e, keybindings.newTab)) {
         e.preventDefault();
         ws.createEmptyTab();
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+      } else if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.shiftKey && e.key >= '1' && e.key <= '9') {
         const idx = parseInt(e.key, 10) - 1;
         if (idx < ws.tabs.length) {
           e.preventDefault();
@@ -403,11 +419,13 @@ export const App: React.FC = () => {
   settingsStateRef.current = {
     keybindings,
     cliViewMode,
+    optionAsMeta,
     uiBgColor,
     uiFrost,
     chatFrost,
     workspaceBgImage,
     onUpdateCliViewMode: handleUpdateCliViewMode,
+    onUpdateOptionAsMeta: handleUpdateOptionAsMeta,
     onUpdateUiBgColor: setUiBgColor,
     onCommitUiBgColor: handleCommitUiBgColor,
     onUpdateUiFrost: setUiFrost,

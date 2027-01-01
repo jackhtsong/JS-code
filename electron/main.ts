@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, shell, Menu, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, shell, Menu, nativeTheme, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fsSync from 'fs';
 import * as os from 'os';
@@ -161,6 +161,8 @@ app.whenReady().then(() => {
   // The UI is dark-only; this also keeps Windows acrylic and the caption buttons dark.
   nativeTheme.themeSource = 'dark';
   if (process.platform === 'darwin') {
+    // Holding a letter repeats it instead of opening the accent menu. A default the user set still wins.
+    systemPreferences.registerDefaults({ ApplePressAndHoldEnabled: false });
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         { role: 'appMenu' },

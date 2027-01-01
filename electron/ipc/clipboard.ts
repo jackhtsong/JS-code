@@ -19,6 +19,15 @@ export async function cleanupTempImages(): Promise<void> {
   });
 }
 
+/** Paths of the files copied in Finder, which macOS lists in an XML property list. */
+function copiedFiles(): string[] {
+  if (process.platform !== 'darwin') return [];
+  const plist = clipboard.read('NSFilenamesPboardType');
+  return Array.from(plist.matchAll(/<string>([^<]*)<\/string>/g), ([, name]) =>
+    name.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  );
+}
+
 export function registerClipboardIpc(): void {
   ipcMain.handle('clipboard:write', async (_event, text: string) => {
     clipboard.writeText(text);
@@ -27,6 +36,8 @@ export function registerClipboardIpc(): void {
   ipcMain.handle('clipboard:read', async () => {
     return clipboard.readText();
   });
+
+  ipcMain.handle('clipboard:readFiles', async () => copiedFiles());
 
   // Save a clipboard image (e.g. a screenshot) to a temp PNG so agent CLIs can attach it by path.
   ipcMain.handle('clipboard:saveImage', async (): Promise<string | null> => {

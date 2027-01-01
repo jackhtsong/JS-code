@@ -39,4 +39,7 @@ Preconditions: fresh launch, doctor passes.
 - `--nth` counts visible terminals in creation order, starting at 0.
 - `jsc term` prints the whole stream since the pane opened, across restarts. Old text still matches `--contains`.
 - For zsh, context only changes what JS Code shows. Real agents also get `/add-dir` or a restart, which the stubs cannot prove.
+- Command+A selects only what is typed at the prompt. `Select all` in the right-click menu selects the whole terminal.
+- Copying and pasting use the user's real clipboard, so do not press Meta+c or Meta+v here, or use the terminal's right-click menu.
+- A click on a button or empty space returns the keyboard to the focused terminal. Text fields, dialogs and menus keep it.
 - Not driven: the right-click launch entries, launching from a file row, the `agy` and `codex` buttons, and dropping files onto a terminal (HTML drag and drop, which the harness does not do).

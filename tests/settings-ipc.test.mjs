@@ -14,6 +14,7 @@ const DEFAULTS = {
   showHiddenFiles: false,
   keybindings: {},
   cliViewMode: 'terminal',
+  optionAsMeta: false,
   uiBgColor: '#141416',
   uiFrost: 60,
   chatFrost: 40,

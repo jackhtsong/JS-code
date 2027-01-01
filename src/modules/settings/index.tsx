@@ -8,11 +8,13 @@ export { SettingsPanel } from './SettingsPanel';
 export interface SettingsPanelState {
   keybindings: KeybindingsMap;
   cliViewMode: CliViewMode;
+  optionAsMeta: boolean;
   uiBgColor: string;
   uiFrost: number;
   chatFrost: number;
   workspaceBgImage?: string;
   onUpdateCliViewMode: (mode: CliViewMode) => void;
+  onUpdateOptionAsMeta: (on: boolean) => void;
   onUpdateUiBgColor: (color: string) => void;
   onCommitUiBgColor: (color: string) => void;
   onUpdateUiFrost: (frost: number) => void;
@@ -39,11 +41,13 @@ export function createSettingsModule(getState: () => SettingsPanelState): Featur
           const {
             keybindings,
             cliViewMode,
+            optionAsMeta,
             uiBgColor,
             uiFrost,
             chatFrost,
             workspaceBgImage,
             onUpdateCliViewMode,
+            onUpdateOptionAsMeta,
             onUpdateUiBgColor,
             onCommitUiBgColor,
             onUpdateUiFrost,
@@ -59,11 +63,13 @@ export function createSettingsModule(getState: () => SettingsPanelState): Featur
             <SettingsPanel
               keybindings={keybindings}
               cliViewMode={cliViewMode}
+              optionAsMeta={optionAsMeta}
               uiBgColor={uiBgColor}
               uiFrost={uiFrost}
               chatFrost={chatFrost}
               workspaceBgImage={workspaceBgImage}
               onUpdateCliViewMode={onUpdateCliViewMode}
+              onUpdateOptionAsMeta={onUpdateOptionAsMeta}
               onUpdateUiBgColor={onUpdateUiBgColor}
               onCommitUiBgColor={onCommitUiBgColor}
               onUpdateUiFrost={onUpdateUiFrost}

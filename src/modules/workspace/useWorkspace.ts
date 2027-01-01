@@ -256,7 +256,8 @@ export function useWorkspace<TPane extends BasePane>() {
       }
       setPanes((prev) => prev.filter((p) => p.id !== id));
       setMaximizedId((prev) => (prev === id ? null : prev));
-      setFocusedId((prev) => (prev === id ? null : prev));
+      const next = panesRef.current.filter((p) => p.id !== id && p.tabId === target?.tabId && !p.minimized).at(-1);
+      setFocusedId((prev) => (prev === id ? (next?.id ?? null) : prev));
     },
     [api]
   );

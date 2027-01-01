@@ -84,6 +84,7 @@ export interface HostClient {
   readonly clipboard: {
     write: JsCodeApi['copyToClipboard'];
     read: JsCodeApi['readFromClipboard'];
+    readFiles: JsCodeApi['readClipboardFiles'];
     saveImage: JsCodeApi['saveClipboardImage'];
     saveDroppedImage: JsCodeApi['saveDroppedImage'];
   };
@@ -187,6 +188,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     clipboard: {
       write: (...args) => bridge.copyToClipboard(...args),
       read: (...args) => bridge.readFromClipboard(...args),
+      readFiles: (...args) => bridge.readClipboardFiles(...args),
       saveImage: (...args) => bridge.saveClipboardImage(...args),
       saveDroppedImage: (...args) => bridge.saveDroppedImage(...args),
     },
