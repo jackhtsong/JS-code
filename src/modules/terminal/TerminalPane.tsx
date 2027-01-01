@@ -12,6 +12,7 @@ import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keyb
 import { MONO_FONT_STACK } from '../../fonts';
 import { dirname, formatShortPath, trimTrailingSep } from '../../paths';
 import { shellQuote } from '../../shell';
+import { createImageLinkProvider } from './imageLinks';
 import { returnFocusWhenLost } from './returnFocus';
 import { decodeOsc52, sanitizePaste } from './terminalClipboard';
 import { TerminalMenu } from './TerminalMenu';
@@ -124,13 +125,16 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onDragEndPane,
   strip,
 }) => {
-  const { host } = useModuleApi();
+  const api = useModuleApi();
+  const { host } = api;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const keybindingsRef = useRef<KeybindingsMap>(keybindings);
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
+  const linkPathsRef = useRef({ cwd: session.cwd, homeDir });
+  linkPathsRef.current = { cwd: session.cwd, homeDir };
   const scrollStateRef = useRef<{ atBottom: boolean; line: number }>({ atBottom: true, line: 0 });
   const isFittingRef = useRef(false);
   const [editing, setEditing] = useState(false);
@@ -321,6 +325,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
+    const imageLinks = term.registerLinkProvider(
+      createImageLinkProvider(term, {
+        cwd: () => linkPathsRef.current.cwd,
+        homeDir: () => linkPathsRef.current.homeDir,
+        open: (filePath) => api.files.open(filePath),
+      })
+    );
     // Shells and agents count an emoji as two columns; xterm's default tables count one.
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
@@ -616,6 +627,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       dataDisposable.dispose();
       osc52Disposable.dispose();
       promptDisposable.dispose();
+      imageLinks.dispose();
       container.removeEventListener('paste', onPaste, true);
       term.dispose();
       termRef.current = null;

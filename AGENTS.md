@@ -17,7 +17,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - `src/core/`: Shared module wiring (`HostClient` wrapper over `window.jscode`, `EventBus`, and registries for panes, file openers, side panels, and commands).
   - `src/modules/`: Feature modules:
     - `workspace/`: `useWorkspace.ts`, `WorkspaceTopbar.tsx`, `WorkspaceGrid.tsx`, `MinimizedTray.tsx`.
-    - `terminal/`: `TerminalPane.tsx`, `CustomCmdModal.tsx`, `NewFolderModal.tsx`, and terminal module registration.
+    - `terminal/`: `TerminalPane.tsx`, `imageLinks.ts` (clickable image paths; prefers a missing link to a wrong one), `CustomCmdModal.tsx`, `NewFolderModal.tsx`, and terminal module registration.
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
