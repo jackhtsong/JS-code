@@ -24,7 +24,6 @@ interface WorkspaceTopbarProps {
   onLaunchCliInNewTab: (cliKind: CliKind) => void;
   onRestoreGrid: () => void;
   onOpenNewFolder: () => void;
-  onOpenAgents: () => void;
   onToggleRightPanel: (panelId: string) => void;
 }
 
@@ -47,7 +46,6 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   onLaunchCliInNewTab,
   onRestoreGrid,
   onOpenNewFolder,
-  onOpenAgents,
   onToggleRightPanel,
 }) => {
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
@@ -278,9 +276,6 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
           title={`Create a new folder and launch a CLI inside it (${formatShortcut(keybindings.newFolderLaunch)})`}
         >
           Launch
-        </button>
-        <button className="text-btn" onClick={onOpenAgents} title="See what each agent is doing">
-          Agents
         </button>
         <div className="panel-switcher" role="group" aria-label="Side panels">
           {panels.map((panel) => {

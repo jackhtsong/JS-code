@@ -1,4 +1,4 @@
-import type { AgentStep, ChatCliKind, Subagent, TerminalSession } from '../../types';
+import type { AgentStep, ChatCliKind, Subagent, TerminalSession, WorkspacePane } from '../../types';
 
 export type AgentState = 'idle' | 'working' | 'feedback';
 
@@ -25,6 +25,14 @@ export function isRunningAgent(pane: { kind: string }): pane is AgentSession {
   if (pane.kind !== 'terminal') return false;
   const { cliKind, status } = pane as TerminalSession;
   return status === 'running' && (cliKind === 'claude' || cliKind === 'agy' || cliKind === 'codex');
+}
+
+/** Panes are reordered when they are added or swapped; the agents should stay put. */
+export function runningAgents(panes: WorkspacePane[]) {
+  return panes
+    .filter(isRunningAgent)
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((session) => ({ session, ...describeAgent(session) }));
 }
 
 export function describeAgent(agent: AgentSession): AgentActivity {

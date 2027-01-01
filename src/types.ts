@@ -203,21 +203,11 @@ export interface GraphSession {
   createdAt: number;
 }
 
-export interface AgentsSession {
-  kind: 'agents';
-  id: string;
-  tabId: string;
-  label: string;
-  minimized: boolean;
-  createdAt: number;
-}
-
 export type WorkspacePane =
   | TerminalSession
   | EditorSession
   | DiffSession
-  | GraphSession
-  | AgentsSession;
+  | GraphSession;
 
 export interface GitChangedFile {
   relPath: string;

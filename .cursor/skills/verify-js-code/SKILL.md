@@ -1,6 +1,6 @@
 ---
 name: verify-js-code
-description: "Launch an isolated copy of JS Code (the macOS Electron desktop app in this repo), drive its real interface over the DevTools protocol, and capture screenshots and text as proof. Use to prove a change works in the running app, to reproduce a UI bug, or to check the sidebar, editor, terminals, tabs, Git diff, Repo Graph, Agents pane, Audit or settings."
+description: "Launch an isolated copy of JS Code (the macOS Electron desktop app in this repo), drive its real interface over the DevTools protocol, and capture screenshots and text as proof. Use to prove a change works in the running app, to reproduce a UI bug, or to check the sidebar, editor, terminals, tabs, Git diff, Repo Graph, Agents panel, Audit or settings."
 ---
 
 # Verify JS Code

@@ -548,7 +548,6 @@ export const App: React.FC = () => {
           onOpenNewFolder={() =>
             setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir })
           }
-          onOpenAgents={() => api.commands.execute('agents:open')}
           onToggleRightPanel={(panel) =>
             setRightPanel((prev) => (prev === panel ? null : panel))
           }

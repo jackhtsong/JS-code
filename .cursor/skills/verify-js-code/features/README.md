@@ -31,7 +31,7 @@ Each file has a title, one paragraph on what the user sees, and four H2 sections
 - [Tabs and panes](./tabs-and-panes.md): tabs, the Launch modal, the four-pane limit, closing with confirmation.
 - [Files and editor](./files-and-editor.md): browse, open, edit, save, create, rename.
 - [Git diff and Repo Graph](./diff-and-graph.md): view changes, map a folder's calls, find cycles and unused files.
-- [Agents pane](./agents-pane.md): list running agents, jump to one.
+- [Agents panel](./agents-panel.md): see each running agent's state diagram, jump to one.
 - [Audit](./audit.md): run it, list changed files, open a diff.
 - [Settings and shortcuts](./settings.md): change and persist settings, rebind keys.
 
