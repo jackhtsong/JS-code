@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { ChatCli, ChatState } from './agentChats';
+import type { ImageResult } from './images';
 import type { ChatCliKind, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './chat/types';
 import type {
   AuditProgressEvent,
@@ -72,6 +73,7 @@ const api = {
     ipcRenderer.invoke('fs:openExternal', filePath),
   readFile: (filePath: string): Promise<{ ok: boolean; content?: string; error?: string }> =>
     ipcRenderer.invoke('fs:readFile', filePath),
+  readImage: (filePath: string): Promise<ImageResult> => ipcRenderer.invoke('image:read', filePath),
   writeFile: (filePath: string, content: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('fs:writeFile', filePath, content),
   openUrlExternal: (url: string): Promise<void> =>

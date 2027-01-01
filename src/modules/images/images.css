@@ -1,0 +1,81 @@
+/* The focused pane already has a brighter frame. */
+.image-pane {
+  outline: none;
+}
+
+/* The path repeats the file name, so only the path gives way. */
+.image-pane .pane-label {
+  flex-shrink: 0;
+}
+
+.image-pane .pane-cwd {
+  cursor: default;
+}
+
+.image-pane .icon-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.image-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.image-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.image-body img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: calc(100% - 2 * var(--pane-pad-x));
+  max-height: calc(100% - 2 * var(--pane-pad-y));
+  cursor: zoom-in;
+}
+
+.image-body.actual-size {
+  overflow: auto;
+}
+
+.image-body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Auto margins center a small image, and keep every edge of a large one reachable. */
+.image-body.actual-size img {
+  position: static;
+  flex: none;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.image-message {
+  margin: auto;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* Most images load at once, so the text waits rather than flash. */
+.image-loading {
+  animation: image-loading-in 0s 0.4s both;
+}
+
+@keyframes image-loading-in {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}

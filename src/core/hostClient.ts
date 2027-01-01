@@ -36,6 +36,9 @@ export interface HostClient {
     revealInFinder: JsCodeApi['revealInFinder'];
     getPathForFile: JsCodeApi['getPathForFile'];
   };
+  readonly images: {
+    read: JsCodeApi['readImage'];
+  };
   readonly url: {
     openExternal: JsCodeApi['openUrlExternal'];
   };
@@ -139,6 +142,9 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       openExternal: (...args) => bridge.openFileExternal(...args),
       revealInFinder: (...args) => bridge.revealInFinder(...args),
       getPathForFile: (...args) => bridge.getPathForFile(...args),
+    },
+    images: {
+      read: (...args) => bridge.readImage(...args),
     },
     url: {
       openExternal: (...args) => bridge.openUrlExternal(...args),

@@ -23,12 +23,13 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
     - `graph/`: Repo Graph pane. `graphViewModel.ts` (pure: filters, focus, folding, search, inspector, badges), `graphLayout.ts` (dagre), `graphCrossing.ts` (fewer crossings, card stretching, connection points), `useRepoGraph.ts` (build, cache, staleness), and the React Flow UI.
     - `agents/`: Agents side panel. Shows each running claude, agy, and codex pane as a state diagram: idle, working, or feedback (a question is open), with its task, current step, and kind of work (Implementing, Testing, ...). Running subagents are capsules under Working. `agentStates.ts` (pure) derives them from `chatState` (terminals, reported by `AgentChats`) or `chatTurn` (chat mode). Codex terminals report nothing.
+    - `images/`: Image pane (`image:open`, and the file opener for png, jpg, gif and webp). `imageList.ts` is pure. `useImage.ts` loads a file as a blob URL.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `ConfirmModal.tsx`).
 - **Main process (`electron/`)** — Electron 35 + Node.js + CommonJS TypeScript (`tsconfig.electron.json`, compiled to `dist-electron/`)
   - `electron/main.ts`: Window and app lifecycle; calls `registerAllIpc(...)`.
-  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `overlord.ts`, `graph.ts`, `index.ts`).
+  - `electron/ipc/`: Per-domain IPC handlers (`settings.ts`, `fs.ts`, `pty.ts`, `git.ts`, `github.ts`, `plugins.ts`, `usage.ts`, `clipboard.ts`, `images.ts`, `overlord.ts`, `graph.ts`, `index.ts`).
   - `electron/preload.ts`: `contextBridge` exposing `window.jscode` to the renderer (`contextIsolation: true`, `nodeIntegration: false`).
   - `electron/ptyManager.ts`: `node-pty` process management, plus a per-session output ring buffer.
   - `electron/mcp/`: Localhost MCP layer for overlords.

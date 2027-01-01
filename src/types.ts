@@ -203,11 +203,26 @@ export interface GraphSession {
   createdAt: number;
 }
 
+export interface ImageSession {
+  kind: 'image';
+  id: string;
+  tabId: string;
+  label: string;
+  /** What the arrow keys step through. Never empty. */
+  paths: string[];
+  index: number;
+  minimized: boolean;
+  createdAt: number;
+}
+
+export type ImageResult = { ok: true; mime: string; data: Uint8Array } | { ok: false; error: string };
+
 export type WorkspacePane =
   | TerminalSession
   | EditorSession
   | DiffSession
-  | GraphSession;
+  | GraphSession
+  | ImageSession;
 
 export interface GitChangedFile {
   relPath: string;
@@ -591,6 +606,7 @@ export interface JsCodeApi {
   trashPath: (targetPath: string) => Promise<void>;
   openFileExternal: (filePath: string) => Promise<string>;
   readFile: (filePath: string) => Promise<{ ok: boolean; content?: string; error?: string }>;
+  readImage: (filePath: string) => Promise<ImageResult>;
   writeFile: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
   openUrlExternal: (url: string) => Promise<void>;
   fetchGitHub: (cwd: string) => Promise<GhRepoPayload>;

@@ -11,6 +11,7 @@ import { registerGitHubIpc } from './github';
 import { registerPluginsIpc } from './plugins';
 import { registerUsageIpc } from './usage';
 import { registerClipboardIpc } from './clipboard';
+import { registerImagesIpc } from './images';
 
 export interface IpcContext {
   getMainWindow: () => BrowserWindow | null;
@@ -36,6 +37,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerPluginsIpc();
   registerUsageIpc();
   registerClipboardIpc();
+  registerImagesIpc();
 
   const endSessions = () => {
     pty.dispose();
