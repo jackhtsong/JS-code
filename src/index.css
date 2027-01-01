@@ -459,7 +459,10 @@ body {
 }
 
 .tree-row.cli-locked {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 38%, transparent);
+  /* Clipped to a pill 2px thinner than the row, so rows keep their place when the highlight moves. */
+  border: solid transparent;
+  border-width: 1px 0;
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 26%, transparent) padding-box;
   color: var(--text-primary);
   border-radius: 999px;
 }
@@ -477,11 +480,11 @@ body {
 .sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
 .tree-row.cli-locked:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 56%, #2c2c30);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 28%, #2c2c30);
 }
 
 .tree-row.cli-locked.cli-added {
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 20%, transparent);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 14%, transparent) padding-box;
 }
 
 .sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked.cli-added:hover,
@@ -492,7 +495,7 @@ body {
 .sidebar-tree:not(.scroll-hover-active) .tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)):hover::before,
 .tree-row.cli-locked.cli-added:not(.inline-create-row):not(:has(.tree-inline-input)).hovered::before {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--cli-accent, #ffffff) 36%, #303034);
+  background: color-mix(in srgb, var(--cli-accent, #ffffff) 18%, #303034);
 }
 
 /* Open agent folder container: vertical accent bar under the folder icon extending to the lowest child */
