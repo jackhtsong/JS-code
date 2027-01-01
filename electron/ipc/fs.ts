@@ -18,6 +18,18 @@ function resolveUserDir(dirPath: string): string {
   return path.resolve(expanded);
 }
 
+/** Where a new folder goes. Rejects a name that would land anywhere but directly inside the parent. */
+export function resolveNewFolder(parentPath: string, folderName: string): { path: string; name: string } {
+  const name = folderName.trim();
+  if (!name) {
+    throw new Error('Folder name cannot be empty');
+  }
+  if (name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+    throw new Error('Invalid folder name');
+  }
+  return { path: path.join(resolveUserDir(parentPath), name), name };
+}
+
 /** Last queued write per file. Overlapping fs.writeFile calls can interleave and corrupt the file. */
 const pendingWrites = new Map<string, Promise<void>>();
 
@@ -76,16 +88,9 @@ export function registerFsIpc(ctx: FsIpcContext): void {
   });
 
   ipcMain.handle('fs:createDir', async (_event, parentPath: string, folderName: string) => {
-    const cleanName = folderName.trim();
-    if (!cleanName) {
-      throw new Error('Folder name cannot be empty');
-    }
-    if (cleanName.includes('/') || cleanName.includes('\\') || cleanName === '.' || cleanName === '..') {
-      throw new Error('Invalid folder name');
-    }
-    const fullPath = path.join(resolveUserDir(parentPath), cleanName);
-    await fs.mkdir(fullPath, { recursive: true });
-    return { path: fullPath, name: cleanName };
+    const folder = resolveNewFolder(parentPath, folderName);
+    await fs.mkdir(folder.path, { recursive: true });
+    return folder;
   });
 
   ipcMain.handle('fs:createFile', async (_event, parentPath: string, fileName: string) => {

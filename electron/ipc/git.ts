@@ -1,9 +1,20 @@
 import { BrowserWindow, ipcMain } from 'electron';
-import { getGitChanges, getGitFileDiff } from '../gitService';
+import { cloneRepo, getGitChanges, getGitFileDiff } from '../gitService';
 import { GitWatcher } from '../gitWatcher';
+import { parseSource } from '../pluginsService';
+import { resolveNewFolder } from './fs';
 
 export interface GitIpcContext {
   getMainWindow: () => BrowserWindow | null;
+}
+
+function parseCloneUrl(input: string): { repoUrl: string; ref?: string } {
+  const url = input.trim();
+  return /^ssh:\/\/\S+$/.test(url) ? { repoUrl: url.replace(/\/+$/, '') } : parseSource(url);
+}
+
+function repoName(repoUrl: string): string {
+  return (repoUrl.split(/[/:]/).pop() ?? '').replace(/\.git$/, '');
 }
 
 export function registerGitIpc(ctx: GitIpcContext): () => void {
@@ -14,6 +25,28 @@ export function registerGitIpc(ctx: GitIpcContext): () => void {
     }
   });
 
+  let activeClone: AbortController | null = null;
+  const cancelClone = () => activeClone?.abort();
+
+  ipcMain.handle(
+    'git:clone',
+    async (_event, { url, parentDir, folderName }: { url: string; parentDir: string; folderName: string }) => {
+      cancelClone();
+      const clone = new AbortController();
+      activeClone = clone;
+      try {
+        const source = parseCloneUrl(url);
+        const folder = resolveNewFolder(parentDir, folderName.trim() || repoName(source.repoUrl));
+        await cloneRepo(source, folder.path, clone.signal);
+        return { ok: true, ...folder };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Failed to clone the repo' };
+      } finally {
+        if (activeClone === clone) activeClone = null;
+      }
+    }
+  );
+  ipcMain.handle('git:cancelClone', cancelClone);
   ipcMain.handle('git:changes', async (_event, cwd: string) => getGitChanges(cwd));
   ipcMain.handle(
     'git:fileDiff',
@@ -23,6 +56,7 @@ export function registerGitIpc(ctx: GitIpcContext): () => void {
   ipcMain.handle('git:watchRoots', async (_event, roots: string[]) => gitWatcher.setRoots(roots));
 
   return () => {
+    cancelClone();
     gitWatcher.dispose();
   };
 }

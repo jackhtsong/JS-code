@@ -6,6 +6,7 @@ A small desktop app for launching coding agents and terminals in specific folder
 
 - **Folder sidebar**: Pin project folders, browse files, create/rename/trash files, and see changed Git files.
 - **Launch agents**: Start `agy`, `claude`, `codex`, `zsh`, or a custom command in any folder.
+- **Clone repos**: Paste a repo URL in the Launch popup to clone it into the selected folder and start an agent in it.
 - **Split panes and tabs**: Show up to 4 panes at once per tab. Mix terminals, file editors, and Git diffs. Drag panes to move or swap them.
 - **File editor and diffs**: Edit code files with syntax highlighting and view Git diffs inside the app.
 - **GitHub panel**: View pull requests, issues, and workflow runs for the current repo (uses the `gh` CLI).

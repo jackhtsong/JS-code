@@ -57,6 +57,8 @@ export interface HostClient {
     onEvent: JsCodeApi['onChatEvent'];
   };
   readonly git: {
+    clone: JsCodeApi['cloneRepo'];
+    cancelClone: JsCodeApi['cancelClone'];
     getChanges: JsCodeApi['getGitChanges'];
     getFileDiff: JsCodeApi['getGitFileDiff'];
     watchRoots: JsCodeApi['watchGitRoots'];
@@ -158,6 +160,8 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       onEvent: (...args) => bridge.onChatEvent(...args),
     },
     git: {
+      clone: (...args) => bridge.cloneRepo(...args),
+      cancelClone: (...args) => bridge.cancelClone(...args),
       getChanges: (...args) => bridge.getGitChanges(...args),
       getFileDiff: (...args) => bridge.getGitFileDiff(...args),
       watchRoots: (...args) => bridge.watchGitRoots(...args),

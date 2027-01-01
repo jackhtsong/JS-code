@@ -13,6 +13,7 @@ interface NewFolderModalProps {
   onSubmit: (opts: {
     parentDir: string;
     folderName: string;
+    repoUrl: string;
     cliKind: CliKind;
     customCommand: string;
   }) => Promise<void>;
@@ -37,6 +38,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
   const { host } = useModuleApi();
   const [parentDir, setParentDir] = useState(defaultParentDir);
   const [folderName, setFolderName] = useState('');
+  const [repoUrl, setRepoUrl] = useState('');
   const [cliKind, setCliKind] = useState<CliKind>(defaultCliKind);
   const [customCommand, setCustomCommand] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +48,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
     if (isOpen) {
       setParentDir(defaultParentDir || pinnedRoots[0] || '');
       setFolderName('');
+      setRepoUrl('');
       setCliKind(defaultCliKind);
       setCustomCommand('');
       setError(null);
@@ -54,6 +57,13 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
   }, [isOpen, defaultParentDir, pinnedRoots, defaultCliKind]);
 
   if (!isOpen) return null;
+
+  const cloning = repoUrl.trim() !== '';
+
+  const handleCancel = () => {
+    if (submitting && cloning) host.git.cancelClone();
+    else onClose();
+  };
 
   const handleBrowseParent = async () => {
     const picked = await host.fs.pickDirectory();
@@ -66,8 +76,8 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
       setError('Pick a parent directory.');
       return;
     }
-    if (!folderName.trim()) {
-      setError('Enter a folder name.');
+    if (!cloning && !folderName.trim()) {
+      setError('Enter a folder name or a repo URL.');
       return;
     }
     setError(null);
@@ -76,6 +86,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
       await onSubmit({
         parentDir: parentDir.trim(),
         folderName: folderName.trim(),
+        repoUrl: repoUrl.trim(),
         cliKind,
         customCommand: customCommand.trim(),
       });
@@ -87,7 +98,7 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={submitting ? undefined : onClose}>
       <form
         className="modal-card"
         onMouseDown={(e) => e.stopPropagation()}
@@ -122,7 +133,18 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
             autoFocus
             value={folderName}
             onChange={(e) => setFolderName(e.target.value)}
-            placeholder="my-project"
+            placeholder={cloning ? 'Same as the repo' : 'my-project'}
+          />
+        </div>
+
+        <div className="modal-field">
+          <label>Clone Repo (optional)</label>
+          <input
+            className="modal-input mono"
+            value={repoUrl}
+            onChange={(e) => setRepoUrl(e.target.value)}
+            disabled={submitting}
+            placeholder="owner/repo or git URL"
           />
         </div>
 
@@ -168,11 +190,13 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
         {error && <p className="modal-error">{error}</p>}
 
         <div className="modal-actions">
-          <button type="button" className="secondary-btn" onClick={onClose}>
+          <button type="button" className="secondary-btn" onClick={handleCancel}>
             Cancel
           </button>
           <button type="submit" className="primary-btn" disabled={submitting}>
-            {submitting ? 'Creating...' : 'Create & Launch'}
+            {cloning
+              ? submitting ? 'Cloning...' : 'Clone & Launch'
+              : submitting ? 'Creating...' : 'Create & Launch'}
           </button>
         </div>
       </form>

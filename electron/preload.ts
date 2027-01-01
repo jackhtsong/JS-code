@@ -77,6 +77,9 @@ const api = {
     ipcRenderer.invoke('url:openExternal', url),
   fetchGitHub: (cwd: string): Promise<unknown> =>
     ipcRenderer.invoke('gh:fetch', cwd),
+  cloneRepo: (opts: { url: string; parentDir: string; folderName: string }): Promise<unknown> =>
+    ipcRenderer.invoke('git:clone', opts),
+  cancelClone: (): Promise<void> => ipcRenderer.invoke('git:cancelClone'),
   getGitChanges: (cwd: string): Promise<unknown> =>
     ipcRenderer.invoke('git:changes', cwd),
   getGitFileDiff: (opts: { repoRoot: string; relPath: string; status: string }): Promise<unknown> =>

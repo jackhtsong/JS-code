@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import { once } from 'events';
 import { promisify } from 'util';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -43,6 +44,31 @@ async function runGit(args: string[], cwd: string): Promise<string> {
     maxBuffer: 16 * 1024 * 1024,
   });
   return stdout;
+}
+
+/** Has no timeout, because a large repo can take many minutes. Git deletes the partial clone when aborted. */
+export async function cloneRepo(
+  source: { repoUrl: string; ref?: string },
+  dest: string,
+  signal: AbortSignal
+): Promise<void> {
+  const branch = source.ref ? ['--branch', source.ref] : [];
+  const clone = execFileAsync('git', ['clone', ...branch, '--', source.repoUrl, dest], {
+    env: { ...buildEnv(), GIT_TERMINAL_PROMPT: '0' },
+    signal,
+  });
+  try {
+    await clone;
+  } catch (err) {
+    if (signal.aborted) {
+      // The abort is reported before Git exits, and the partial clone is there until it does.
+      if (clone.child.exitCode === null && clone.child.signalCode === null) await once(clone.child, 'exit');
+      throw new Error('Clone cancelled.');
+    }
+    const { stderr, message } = err as { stderr?: string; message: string };
+    const reason = (stderr || message).split('\n').filter((line) => line.trim() && !line.startsWith('Cloning into'));
+    throw new Error(reason.slice(0, 5).join('\n'));
+  }
 }
 
 const MAX_UNTRACKED_DIFF_BYTES = 2 * 1024 * 1024;

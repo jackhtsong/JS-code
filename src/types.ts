@@ -227,6 +227,8 @@ export interface GitChangedFile {
   deleted: number;
 }
 
+export type CloneResult = { ok: true; path: string; name: string } | { ok: false; error: string };
+
 export interface GitChangesPayload {
   ok: boolean;
   repoRoot?: string;
@@ -601,6 +603,9 @@ export interface JsCodeApi {
   writeFile: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
   openUrlExternal: (url: string) => Promise<void>;
   fetchGitHub: (cwd: string) => Promise<GhRepoPayload>;
+  /** An empty `folderName` uses the repo's name. */
+  cloneRepo: (opts: { url: string; parentDir: string; folderName: string }) => Promise<CloneResult>;
+  cancelClone: () => Promise<void>;
   getGitChanges: (cwd: string) => Promise<GitChangesPayload>;
   getGitFileDiff: (opts: {
     repoRoot: string;

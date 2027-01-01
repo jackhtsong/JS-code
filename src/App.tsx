@@ -262,7 +262,9 @@ export const App: React.FC = () => {
       }
       if (matchesShortcut(e, keybindings.newFolderLaunch)) {
         e.preventDefault();
-        setNewFolderModal({ open: true, parentDir: pinnedRoots[0] || homeDir });
+        setNewFolderModal((prev) =>
+          prev.open ? prev : { open: true, parentDir: pinnedRoots[0] || homeDir }
+        );
         return;
       }
       for (const panel of api.panels.list()) {
@@ -349,10 +351,18 @@ export const App: React.FC = () => {
     async (opts: {
       parentDir: string;
       folderName: string;
+      repoUrl: string;
       cliKind: CliKind;
       customCommand: string;
     }) => {
-      const created = await api.host.fs.createDir(opts.parentDir, opts.folderName);
+      const created = opts.repoUrl
+        ? await api.host.git.clone({
+            url: opts.repoUrl,
+            parentDir: opts.parentDir,
+            folderName: opts.folderName,
+          })
+        : { ok: true as const, ...(await api.host.fs.createDir(opts.parentDir, opts.folderName)) };
+      if (!created.ok) throw new Error(created.error);
       api.events.emit('fs:refresh');
       launchTerminal({
         cwd: created.path,
