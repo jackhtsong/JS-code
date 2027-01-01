@@ -16,10 +16,10 @@ A side panel runs the linters and tests a repo is set up for and lists the chang
 
 Preconditions: fresh launch, doctor passes.
 
-- **Open.** `jsc click text=Audit --in '[aria-label="Side panels"]'` and `jsc wait css=.audit-panel --contains 'Linters: none detected'`.
+- **Open.** `jsc click label=Audit --in '[aria-label="Side panels"]'` and `jsc wait css=.audit-panel --contains 'Linters: none detected'`.
 - **Run.** `jsc click 'title=Run linters, tests, and diff coverage audit'` and `jsc wait css=.audit-summary --timeout 20000`. Both changed files are listed: `jsc wait css=.audit-panel --contains '2 files changed'`, `jsc wait css=.audit-panel --contains src/format.ts` and `jsc wait css=.audit-panel --contains notes.md`. Capture it: `jsc shot audit`.
 - **Diff.** `jsc click 'title=View diff for src/format.ts'` and `jsc wait css=.diff-line.add --contains '!'`.
-- **Close.** `jsc click text=Audit --in '[aria-label="Side panels"]'` and `jsc wait css=.audit-panel --gone`.
+- **Close.** `jsc click label=Audit --in '[aria-label="Side panels"]'` and `jsc wait css=.audit-panel --gone`.
 
 ## Gotchas
 

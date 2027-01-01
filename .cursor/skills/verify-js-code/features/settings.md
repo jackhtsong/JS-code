@@ -19,7 +19,7 @@ A user changes how the app looks and behaves in a side panel, rebinds keyboard s
 Preconditions: fresh launch, doctor passes.
 
 - **Keyboard entry.** `jsc press Meta+,` and `jsc wait css=.settings-panel`. Close it the same way: `jsc press Meta+,` and `jsc wait css=.settings-panel --gone`.
-- **Button entry.** `jsc click text=Settings --in '[aria-label="Side panels"]'` and `jsc wait css=.settings-panel`.
+- **Button entry.** `jsc click label=Settings --in '[aria-label="Side panels"]'` and `jsc wait css=.settings-panel`.
 - **View mode.** `jsc click 'text=Chat GUI' --in .settings-panel` and `jsc wait css=.settings-seg-btn.active --contains 'Chat GUI'`. It is saved: `grep '"cliViewMode": "chat"' "$(jsc info userData)/js-code-settings.json"`.
 - **Background.** `jsc click label=Midnight --in '[aria-label="Background presets"]'` and `jsc wait css=.settings-color-hex --contains '#0f1628'`. It is saved: `grep '"uiBgColor": "#0f1628"' "$(jsc info userData)/js-code-settings.json"`. Capture it: `jsc shot settings`.
 - **Rebind.** The third shortcut button is `Toggle sidebar`: `jsc click css=.keybind-btn --nth 2`, `jsc wait 'text=Press keys...'`, `jsc press Meta+Shift+x`. It is saved: `grep '"toggleSidebar": "Mod+Shift+X"' "$(jsc info userData)/js-code-settings.json"`.

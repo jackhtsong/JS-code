@@ -1,3 +1,4 @@
+import { Github } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import { GitHubPanel } from './GitHubPanel';
 
@@ -16,6 +17,7 @@ export function createGitHubModule(getState: () => GitHubPanelState): FeatureMod
       return api.panels.register({
         id: 'github',
         title: 'GitHub',
+        icon: Github,
         tooltip: 'Toggle GitHub panel',
         shortcutAction: 'toggleGitHub',
         order: 20,

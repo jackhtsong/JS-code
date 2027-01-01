@@ -12,7 +12,7 @@ A user groups panes into tabs, creates a folder and launches into it, and sees u
 
 ## How to get to it (user POV)
 
-- Launch modal: `Launch` in the top bar, `Launch` on the empty workspace, Command+Shift+N, or `Launch...` in a folder's right-click menu.
+- Launch modal: the `Launch` rocket icon in the top bar, `Launch` on the empty workspace, Command+Shift+N, or `Launch...` in a folder's right-click menu.
 - New tab: `+` beside the tabs, or Command+T.
 - Switch tabs: click one, or Command+1 to Command+9.
 - Rename a tab: double-click or right-click it.

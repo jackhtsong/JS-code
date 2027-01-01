@@ -11,7 +11,7 @@ A side panel on the right shows every running `claude`, `agy` and `codex` pane, 
 
 ## How to get to it (user POV)
 
-- `Agents` in the top bar. There is no shortcut.
+- The `Agents` icon in the top bar. There is no shortcut.
 
 ## Driving it with jsc
 

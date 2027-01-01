@@ -1,3 +1,4 @@
+import { ClipboardCheck } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { WorkspacePane } from '../../types';
 import type { WorkspaceController } from '../workspace';
@@ -22,6 +23,7 @@ export function createAuditModule(
       const cleanupPanel = api.panels.register({
         id: 'audit',
         title: 'Audit',
+        icon: ClipboardCheck,
         tooltip: 'Toggle Audit panel',
         shortcutAction: 'toggleAudit',
         order: 15,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Ellipsis, PanelLeftOpen, Plus, X } from 'lucide-react';
+import { Ellipsis, PanelLeftOpen, Plus, Rocket, X } from 'lucide-react';
 import type { PanelDescriptor } from '../../core';
 import type { CliKind, WorkspaceTab } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -271,11 +271,12 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
           </button>
         )}
         <button
-          className="text-btn"
+          className="icon-btn"
           onClick={onOpenNewFolder}
+          aria-label="Launch"
           title={`Create a new folder and launch a CLI inside it (${formatShortcut(keybindings.newFolderLaunch)})`}
         >
-          Launch
+          <Rocket size={15} />
         </button>
         <div className="panel-switcher" role="group" aria-label="Side panels">
           {panels.map((panel) => {
@@ -290,11 +291,13 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             return (
               <button
                 key={panel.id}
-                className={`text-btn${rightPanel === panel.id ? ' active' : ''}`}
+                className={`icon-btn${rightPanel === panel.id ? ' active' : ''}`}
                 onClick={() => onToggleRightPanel(panel.id)}
                 title={title}
+                aria-label={panel.title}
+                aria-pressed={rightPanel === panel.id}
               >
-                {panel.title}
+                <panel.icon size={15} />
               </button>
             );
           })}

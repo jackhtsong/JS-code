@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react';
 import type React from 'react';
 import type { KeyAction, KeybindingsMap } from '../keybindings';
 
@@ -61,6 +62,8 @@ export interface PanelRenderProps {
 export interface PanelDescriptor {
   id: string;
   title: string;
+  /** Stands for the title in the top bar. */
+  icon: LucideIcon;
   tooltip?: string;
   shortcutAction?: KeyAction;
   order?: number;

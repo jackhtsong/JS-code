@@ -1,4 +1,5 @@
 import React from 'react';
+import { Activity } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { WorkspacePane } from '../../types';
 import type { WorkspaceController } from '../workspace';
@@ -11,6 +12,7 @@ export function createAgentsModule(ws: WorkspaceController<WorkspacePane>): Feat
       return api.panels.register({
         id: 'agents',
         title: 'Agents',
+        icon: Activity,
         tooltip: 'See what each agent is doing',
         order: 5,
         // The app renders the panel again when any pane changes, so this list is current.

@@ -16,7 +16,7 @@ A user opens a shell, a custom command or an agent CLI in any folder. It runs in
 
 - Hover a folder or file in the sidebar and choose a launch button.
 - Right-click a folder or file and choose `Open terminal (zsh)`, `Custom command...` or `Launch <agent>`.
-- Use `Launch` in the top bar or Command+Shift+N, which also creates a folder. See [Tabs and panes](./tabs-and-panes.md).
+- Use the `Launch` rocket icon in the top bar or Command+Shift+N, which also creates a folder. See [Tabs and panes](./tabs-and-panes.md).
 - Right-click a card in a Repo Graph and choose `Open terminal here`.
 
 ## Driving it with jsc

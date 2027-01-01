@@ -1,3 +1,4 @@
+import { Settings } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import type { KeyAction, KeybindingsMap } from '../../keybindings';
 import type { CliViewMode } from '../../types';
@@ -34,6 +35,7 @@ export function createSettingsModule(getState: () => SettingsPanelState): Featur
       return api.panels.register({
         id: 'settings',
         title: 'Settings',
+        icon: Settings,
         tooltip: 'Settings & keybindings',
         shortcutAction: 'toggleSettings',
         order: 30,
