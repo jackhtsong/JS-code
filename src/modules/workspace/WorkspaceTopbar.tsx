@@ -54,6 +54,11 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   const [editingTabTitle, setEditingTabTitle] = useState('');
   const [dragOverTabTarget, setDragOverTabTarget] = useState<string | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    tabsRef.current?.querySelector('.workspace-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId]);
 
   const startTabRename = (tab: WorkspaceTab) => {
     setEditingTabId(tab.id);
@@ -100,7 +105,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
         if (paneId) onDropPaneOnNewTab(paneId);
       }}
     >
-      <div className="topbar-tabs">
+      <div className="topbar-tabs" ref={tabsRef}>
         {sidebarCollapsed && (
           <div className="sidebar-brand-group topbar-brand-group">
             <span className="app-brand">JS Code</span>
