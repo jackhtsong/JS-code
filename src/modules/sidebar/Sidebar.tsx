@@ -35,7 +35,6 @@ import {
   GitChangedFile,
   TerminalSession,
   CLI_PRESETS,
-  displayCliKind,
 } from '../../types';
 import { describeAgent, isRunningAgent } from '../agents/agentStates';
 import { agentsOnScope } from '../terminal/launchPlan';
@@ -580,7 +579,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
     return shown.map((p) => {
       const agent = isRunningAgent(p) ? describeAgent(p) : null;
-      const kind = displayCliKind(p);
+      const kind = p.cliKind;
       const label = agent?.label || (p.status === 'running' ? 'Open' : 'Exited');
       return (
         <button

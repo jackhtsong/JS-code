@@ -575,7 +575,7 @@ export function deriveBadges(rootDir: string, panes: WorkspacePane[]): Workspace
       const rel = relativeTo(rootDir, pane.filePath);
       if (rel) openFiles.add(rel);
     } else if (pane.kind === 'terminal' && pane.status === 'running') {
-      const cli = pane.lineage.kind === 'overlord' ? 'claude' : pane.cliKind;
+      const cli = pane.cliKind;
       if (cli !== 'claude' && cli !== 'codex' && cli !== 'agy') continue;
       const rel = relativeTo(rootDir, pane.cwd);
       if (rel === null) continue;

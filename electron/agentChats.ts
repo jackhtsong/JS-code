@@ -81,9 +81,9 @@ const SESSION_ID_RE = /^[0-9a-f-]{36}$/i;
 const TERMINAL_REPLY_RE = /^\x1b(?:\[[IO]$|\[\??[\d;]*[Rcnu]$|\[\?[\d;]*\$y$|\]|P)/;
 
 const postTo = (route: string) =>
-  'curl -s -m 2 --noproxy "*" -o /dev/null -X POST -H "X-JSCode-Secret: $JSCODE_OVERLORD_SECRET" ' +
+  'curl -s -m 2 --noproxy "*" -o /dev/null -X POST -H "X-JSCode-Secret: $JSCODE_HOOK_SECRET" ' +
   '-H "X-JSCode-Pty: $JSCODE_PTY_ID" --data-binary @- ' +
-  `"$JSCODE_OVERLORD_URL${route}" || true`;
+  `"$JSCODE_HOOK_URL${route}" || true`;
 
 const CLAUDE_SETTINGS = JSON.stringify({
   hooks: Object.fromEntries(

@@ -133,21 +133,8 @@ export interface ActiveTerminalScope {
 
 export type TerminalLineage =
   | { kind: 'solo' }
-  | { kind: 'overlord' }
-  | { kind: 'spawned'; overlordId: string }
   /** Started by the overseer. */
   | { kind: 'overseer' };
-
-export interface OverlordSpawnRequest {
-  overlordId: string;
-  agentId: string;
-  cli: 'claude' | 'codex' | 'agy';
-  cwd: string;
-  prompt?: string;
-  label: string;
-  placement: 'overlord_tab' | 'new_tab';
-  tabTitle?: string;
-}
 
 /** A tool an agent started, and the file, command or search it was given. */
 export interface AgentStep {
@@ -416,10 +403,6 @@ export const CLI_PRESETS: Record<CliKind, CliPresetMeta> = {
     subtleBg: 'rgba(200, 162, 255, 0.14)',
   },
 };
-
-export function displayCliKind(session: TerminalSession): CliKind {
-  return session.lineage.kind === 'overlord' ? 'claude' : session.cliKind;
-}
 
 export interface GhRepoInfo {
   nameWithOwner: string;
@@ -820,10 +803,6 @@ export interface JsCodeApi {
   getChatHistory: (opts: { id: string; cliKind: ChatCliKind; cwd: string }) => Promise<ChatHistoryMessage[]>;
   getChatCommands: (cliKind: ChatCliKind, cwd: string) => Promise<SlashCommand[]>;
   onChatEvent: (callback: (event: ChatTurnEvent) => void) => () => void;
-  onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
-  onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
-  onOverlordStarted: (callback: (payload: { paneId: string }) => void) => () => void;
-  onOverlordEnded: (callback: (payload: { paneId: string }) => void) => () => void;
   detectAudit?: (cwd: string) => Promise<AuditToolDetection>;
   runAudit?: (opts: AuditRunOptions) => Promise<AuditReport>;
   cancelAudit?: (repoRoot: string) => Promise<void>;

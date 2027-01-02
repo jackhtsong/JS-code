@@ -3,7 +3,7 @@ import { registerSettingsIpc } from './settings';
 import { registerFsIpc } from './fs';
 import { registerPtyIpc } from './pty';
 import { registerChatIpc } from './chat';
-import { registerOverlordIpc } from './overlord';
+import { startAgentMcp } from './agentMcp';
 import { registerDevServersIpc } from './devServers';
 import { registerOverseerIpc } from './overseer';
 import { registerGitIpc } from './git';
@@ -32,9 +32,9 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   const pty = registerPtyIpc(ctx);
   const devServers = registerDevServersIpc(ctx);
   const overseer = registerOverseerIpc(ctx, pty.ptyManager, devServers.manager, (id) => chat.transcript(id));
-  const overlord = registerOverlordIpc(ctx, pty.ptyManager, pty.agentChats, overseer.overseerTools);
+  const agentMcp = startAgentMcp(pty.ptyManager, pty.agentChats, overseer.overseerTools);
   const chat = registerChatIpc(ctx, pty.agentChats, pty.ptyManager, () =>
-    overlord.service.getOverseerMcp()
+    agentMcp.getOverseerMcp()
   );
   const disposeGit = registerGitIpc(ctx);
   const disposeAudit = registerAuditIpc(ctx);
@@ -57,7 +57,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
     dispose: () => {
       endSessions();
       devServers.dispose();
-      overlord.dispose();
+      agentMcp.dispose();
     },
   };
 }

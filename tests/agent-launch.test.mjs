@@ -56,7 +56,6 @@ test('exited sessions, shells and agents with another boss are not reused', () =
   for (const patch of [
     { status: 'exited' },
     { cliKind: 'shell' },
-    { lineage: { kind: 'spawned', overlordId: 'x' } },
   ]) {
     assert.deepEqual(plan([pane(patch)]), { kind: 'new_tab' });
   }

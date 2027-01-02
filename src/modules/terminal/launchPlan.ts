@@ -22,15 +22,14 @@ export function projectOf(path: string, projects: string[]): string {
   return projects.filter(holds).sort((a, b) => b.length - a.length)[0] ?? path;
 }
 
-/** The running agents, oldest first. An overlord's children are its own. */
+/** The running agents, oldest first. */
 function openAgents(panes: WorkspacePane[]): TerminalSession[] {
   return panes
     .filter(
       (p): p is TerminalSession =>
         p.kind === 'terminal' &&
         isAgent(p.cliKind) &&
-        p.status === 'running' &&
-        p.lineage.kind !== 'spawned'
+        p.status === 'running'
     )
     .sort((a, b) => a.createdAt - b.createdAt);
 }

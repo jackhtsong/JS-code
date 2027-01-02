@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Check,
-  Crown,
   Maximize2,
   Minimize2,
   Minus,
@@ -18,7 +17,6 @@ import {
   CliModelCatalog,
   TurnUsage,
   TerminalSession,
-  displayCliKind,
 } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { basename, dirname, trimTrailingSep } from '../../paths';
@@ -52,7 +50,6 @@ export interface ChatPaneProps {
   onOpenImages: (paths: string[], index: number) => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
-  strip: React.ReactNode;
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i;
@@ -90,7 +87,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenImages,
   onDragStartPane,
   onDragEndPane,
-  strip,
 }) => {
   const api = useModuleApi();
   const { host } = api;
@@ -99,7 +95,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       ? session.cliKind
       : 'claude';
   const agentUi = getAgentUi(chatCli);
-  const displayKind = displayCliKind(session);
+  const displayKind = session.cliKind;
   const preset = CLI_PRESETS[displayKind];
 
   const initialCache = getCachedChat(session.id, session.restartCount);
@@ -532,9 +528,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         onDragEnd={onDragEndPane}
       >
         <div className="pane-header-left">
-          {session.lineage.kind === 'overlord' && (
-            <Crown size={12} className="overlord-crown" aria-label="Overlord" />
-          )}
           <span
             className="pane-cli-mark"
             style={{ color: preset.accent }}
@@ -634,7 +627,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {strip}
 
       {needsTerminalFallback && (
         <div className="pane-context-bar">

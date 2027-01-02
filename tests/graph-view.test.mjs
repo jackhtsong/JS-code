@@ -777,13 +777,13 @@ test('badges work with Windows paths', () => {
   assert.deepEqual(badges.agents.get(ROOT_FOLDER), ['codex']);
 });
 
-test('only running agents get a badge, and an overlord shell counts as claude', () => {
+test('only running agents get a badge', () => {
   const badges = deriveBadges('/repo', [
     terminal('/repo/a', 'shell'),
     terminal('/repo/b', 'custom'),
     terminal('/repo/c', 'claude', { status: 'exited', exitCode: 0 }),
-    terminal('/repo/d', 'shell', { lineage: { kind: 'overlord' } }),
-    terminal('/repo/e', 'codex', { lineage: { kind: 'spawned', overlordId: 'x' } }),
+    terminal('/repo/d', 'claude'),
+    terminal('/repo/e', 'codex'),
     terminal('/repo/f', 'agy', { minimized: true }),
   ]);
   assert.deepEqual(Object.fromEntries(badges.agents), { d: ['claude'], e: ['codex'], f: ['agy'] });

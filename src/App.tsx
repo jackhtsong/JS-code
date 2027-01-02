@@ -41,7 +41,6 @@ import { createImagesModule } from './modules/images';
 import { createScreenshotsModule } from './modules/screenshots';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
-import { createOverlordModule } from './modules/overlord';
 import { OverseerPane, createOverseerModule } from './modules/overseer';
 import { ServersTray, useDevServers } from './modules/servers';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
@@ -164,7 +163,6 @@ export const App: React.FC = () => {
         getOptionAsMeta: () => optionAsMetaRef.current,
         getProjects: () => projectsRef.current,
       }),
-      createOverlordModule(ws.controller),
       createOverseerModule(ws.controller, () => projectsRef.current),
       createPluginsModule(),
       createAuditModule(() => githubStateRef.current, ws.controller),

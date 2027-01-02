@@ -1,8 +1,7 @@
-import { Crown, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { FeatureModule } from '../../core';
 import {
   CLI_PRESETS,
-  displayCliKind,
   type ChatTurn,
   type CliViewMode,
   type PermittedContextItem,
@@ -18,7 +17,6 @@ import { TerminalPane } from './TerminalPane';
 import { ChatPane } from '../chat';
 import { clearCachedChat } from '../chat/chatStore';
 import { planAgentLaunch, projectOf, type AgentLaunchRequest } from './launchPlan';
-import { OverlordStrip } from '../overlord/OverlordStrip';
 
 export { TerminalPane } from './TerminalPane';
 export { CustomCmdModal } from './CustomCmdModal';
@@ -28,8 +26,6 @@ export interface LaunchTerminalPayload {
   cwd: string;
   cliKind: CliKind;
   id?: string;
-  /** Overrides the preset command for non-custom kinds. */
-  command?: string;
   lineage?: TerminalLineage;
   background?: boolean;
   customCommand?: string;
@@ -196,7 +192,6 @@ export function createTerminalModule(
     cwd,
     cliKind,
     id,
-    command: commandOverride,
     lineage = { kind: 'solo' },
     background,
     customCommand,
@@ -209,10 +204,7 @@ export function createTerminalModule(
     initialPrompt,
   }: LaunchTerminalPayload) => {
     const destTabId = targetTabId || ws.activeTabIdRef.current;
-    const command =
-      cliKind === 'custom'
-        ? (customCommand ?? '').trim()
-        : (commandOverride ?? CLI_PRESETS[cliKind].command);
+    const command = cliKind === 'custom' ? (customCommand ?? '').trim() : CLI_PRESETS[cliKind].command;
     const normFile = initialFile ? normalizePath(initialFile) : null;
     const normCwd = normFile ? normalizePath(dirname(normFile)) : normalizePath(cwd);
     const defaultViewMode: CliViewMode =
@@ -450,19 +442,6 @@ export function createTerminalModule(
         },
         getWorkingDir: (pane) => pane.cwd,
         render: (props) => {
-          const stripNode =
-            props.pane.lineage.kind === 'overlord' ? (
-              <OverlordStrip
-                agents={ws.panesRef.current.filter(
-                  (p): p is TerminalSession =>
-                    p.kind === 'terminal' &&
-                    p.lineage.kind === 'spawned' &&
-                    p.lineage.overlordId === props.pane.id
-                )}
-                onSelect={ws.focusExistingPane}
-              />
-            ) : null;
-
           if (props.pane.viewMode === 'chat' && supportsAddDirCli(props.pane.cliKind)) {
             return (
               <ChatPane
@@ -491,7 +470,6 @@ export function createTerminalModule(
                 }
                 onDragStartPane={props.onDragStartPane}
                 onDragEndPane={props.onDragEndPane}
-                strip={stripNode}
               />
             );
           }
@@ -518,12 +496,11 @@ export function createTerminalModule(
               onSwitchViewMode={switchViewMode}
               onDragStartPane={props.onDragStartPane}
               onDragEndPane={props.onDragEndPane}
-              strip={stripNode}
             />
           );
         },
         renderTrayChip: ({ pane, onRestore, onClose }) => {
-          const displayKind = displayCliKind(pane);
+          const displayKind = pane.cliKind;
           const preset = CLI_PRESETS[displayKind];
           return (
             <div
@@ -531,7 +508,6 @@ export function createTerminalModule(
               onClick={() => onRestore(pane.id)}
               title={`Restore "${pane.label}" (${pane.cwd})`}
             >
-              {pane.lineage.kind === 'overlord' && <Crown size={11} className="overlord-crown" />}
               <span style={{ color: preset.accent, display: 'inline-flex' }}>
                 <CliIcon kind={displayKind} size={12} />
               </span>

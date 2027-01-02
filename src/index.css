@@ -1440,62 +1440,6 @@ body {
   flex-shrink: 0;
 }
 
-/* Overlord */
-.overlord-crown {
-  color: #f5c542;
-  flex-shrink: 0;
-}
-
-.overlord-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  background: rgba(20, 20, 24, 0.92);
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  flex-shrink: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.overlord-strip-title {
-  color: #f5c542;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.overlord-strip-empty {
-  color: var(--text-muted);
-}
-
-.overlord-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 11px;
-  background: var(--bg-hover);
-  border: none;
-  color: var(--text-primary);
-  font-size: 11.5px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.overlord-chip:hover {
-  background: var(--bg-active);
-}
-
-.overlord-chip-label {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Exited Bar */
 .pane-exit-bar {
   display: flex;

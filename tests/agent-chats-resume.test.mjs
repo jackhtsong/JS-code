@@ -119,9 +119,9 @@ test('the launch command carries settings the CLI can read', async (t) => {
   };
   const { hooks } = await settings('claude');
   for (const event of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'SubagentStart', 'SubagentStop', 'Stop']) {
-    assert.match(hooks[event][0].hooks[0].command, /\$JSCODE_OVERLORD_URL\/claude\/hook/);
+    assert.match(hooks[event][0].hooks[0].command, /\$JSCODE_HOOK_URL\/claude\/hook/);
   }
-  assert.match((await settings('agy')).title.command, /\$JSCODE_OVERLORD_URL\/agy\/state/);
+  assert.match((await settings('agy')).title.command, /\$JSCODE_HOOK_URL\/agy\/state/);
 });
 
 test('switching to chat mode keeps the conversation, closing the pane forgets it', async (t) => {

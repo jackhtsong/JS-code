@@ -97,12 +97,6 @@ export interface HostClient {
     saveImage: JsCodeApi['saveClipboardImage'];
     saveDroppedImage: JsCodeApi['saveDroppedImage'];
   };
-  readonly overlord: {
-    onSpawn: JsCodeApi['onOverlordSpawn'];
-    onClose: JsCodeApi['onOverlordClose'];
-    onStarted: JsCodeApi['onOverlordStarted'];
-    onEnded: JsCodeApi['onOverlordEnded'];
-  };
   readonly audit: {
     detect: (cwd: string) => Promise<AuditToolDetection>;
     run: (opts: AuditRunOptions) => Promise<AuditReport>;
@@ -226,12 +220,6 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       readFiles: (...args) => bridge.readClipboardFiles(...args),
       saveImage: (...args) => bridge.saveClipboardImage(...args),
       saveDroppedImage: (...args) => bridge.saveDroppedImage(...args),
-    },
-    overlord: {
-      onSpawn: (...args) => bridge.onOverlordSpawn(...args),
-      onClose: (...args) => bridge.onOverlordClose(...args),
-      onStarted: (...args) => bridge.onOverlordStarted(...args),
-      onEnded: (...args) => bridge.onOverlordEnded(...args),
     },
     audit: {
       detect: (cwd) =>

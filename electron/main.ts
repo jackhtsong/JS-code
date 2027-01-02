@@ -202,7 +202,7 @@ app.on('will-quit', () => {
   ipc?.dispose();
 });
 
-// On macOS the app outlives its window, so the overlord server must stay up for the next one.
+// On macOS the app outlives its window, so the agent MCP server must stay up for the next one.
 app.on('window-all-closed', () => {
   ipc?.endSessions();
   if (process.platform !== 'darwin') {

@@ -1,7 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
 import { Image } from 'lucide-react';
 import type { FeatureModule } from '../../core';
-import { displayCliKind, type WorkspacePane } from '../../types';
+import type { WorkspacePane } from '../../types';
 import type { OpenImagePayload } from '../images';
 import type { WorkspaceController } from '../workspace';
 import { createScreenshotStore } from './screenshotStore';
@@ -20,7 +20,7 @@ export function createScreenshotsModule(ws: WorkspaceController<WorkspacePane>):
       const stopListening = api.host.images.onAgentImage(({ id, path }) => {
         const pane = ws.panesRef.current.find((p) => p.id === id);
         if (pane?.kind !== 'terminal') return;
-        store.add(path, { label: pane.label, cliKind: displayCliKind(pane) }, Date.now());
+        store.add(path, { label: pane.label, cliKind: pane.cliKind }, Date.now());
       });
       const unregisterPanel = api.panels.register({
         id: 'screenshots',

@@ -125,8 +125,8 @@ test('a terminal knows its own id and gets the extra environment', async (t) => 
     delete process.env.JSCODE_PTY_ID;
     delete process.env.ELECTRON_RUN_AS_NODE;
   });
-  ptys.extraEnv = Promise.resolve({ JSCODE_OVERLORD_URL: 'http://x', JSCODE_PTY_ID: 'spoofed' });
-  await run('echo "[$JSCODE_PTY_ID|$JSCODE_OVERLORD_URL|$ELECTRON_RUN_AS_NODE|$PWD]"; read x');
+  ptys.extraEnv = Promise.resolve({ JSCODE_HOOK_URL: 'http://x', JSCODE_PTY_ID: 'spoofed' });
+  await run('echo "[$JSCODE_PTY_ID|$JSCODE_HOOK_URL|$ELECTRON_RUN_AS_NODE|$PWD]"; read x');
   await until(() => ptys.output('p').includes(']'), 'the environment');
   assert.ok(ptys.output('p').includes(`[p|http://x||${home}]`), ptys.output('p'));
   assert.deepEqual(exits, []);

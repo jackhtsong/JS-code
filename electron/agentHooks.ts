@@ -8,11 +8,11 @@ export interface HookInstallPaths {
 }
 
 const postIfInJsCode = (route: string, stdout = '') =>
-  '[ -n "$JSCODE_OVERLORD_URL" ] && [ -n "$JSCODE_PTY_ID" ] && ' +
+  '[ -n "$JSCODE_HOOK_URL" ] && [ -n "$JSCODE_PTY_ID" ] && ' +
   'curl -s -m 2 --noproxy "*" -o /dev/null -X POST ' +
-  '-H "X-JSCode-Secret: $JSCODE_OVERLORD_SECRET" ' +
+  '-H "X-JSCode-Secret: $JSCODE_HOOK_SECRET" ' +
   '-H "X-JSCode-Pty: $JSCODE_PTY_ID" --data-binary @- ' +
-  `"$JSCODE_OVERLORD_URL${route}" || true${stdout ? `; ${stdout}` : ''}`;
+  `"$JSCODE_HOOK_URL${route}" || true${stdout ? `; ${stdout}` : ''}`;
 
 export const AGY_HOOK_COMMAND = postIfInJsCode('/agy/hook', "printf '{}'");
 export const CODEX_HOOK_COMMAND = postIfInJsCode('/codex/hook');

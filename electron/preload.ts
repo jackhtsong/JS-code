@@ -1,5 +1,4 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { AgentImage, ChatCli, ChatState } from './agentChats';
 import type { ImageResult } from './images';
@@ -220,36 +219,6 @@ const api = {
     };
     ipcRenderer.on('chat:event', listener);
     return () => ipcRenderer.removeListener('chat:event', listener);
-  },
-
-  // Overlord
-  onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: OverlordSpawnRequest) => {
-      callback(payload);
-    };
-    ipcRenderer.on('overlord:spawn', listener);
-    return () => ipcRenderer.removeListener('overlord:spawn', listener);
-  },
-  onOverlordClose: (callback: (payload: { agentId: string }) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: { agentId: string }) => {
-      callback(payload);
-    };
-    ipcRenderer.on('overlord:close', listener);
-    return () => ipcRenderer.removeListener('overlord:close', listener);
-  },
-  onOverlordStarted: (callback: (payload: { paneId: string }) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: { paneId: string }) => {
-      callback(payload);
-    };
-    ipcRenderer.on('overlord:started', listener);
-    return () => ipcRenderer.removeListener('overlord:started', listener);
-  },
-  onOverlordEnded: (callback: (payload: { paneId: string }) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: { paneId: string }) => {
-      callback(payload);
-    };
-    ipcRenderer.on('overlord:ended', listener);
-    return () => ipcRenderer.removeListener('overlord:ended', listener);
   },
 
   // Audit

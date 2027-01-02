@@ -4,9 +4,9 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { Maximize2, Minimize2, Minus, RotateCw, X, Check, Crown, MessageSquare } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, RotateCw, X, Check, MessageSquare } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { CLI_PRESETS, TerminalSession, displayCliKind } from '../../types';
+import { CLI_PRESETS, TerminalSession } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { APP_ACTIONS, IS_MAC, KeybindingsMap, matchesShortcut } from '../../keybindings';
 import { MONO_FONT_STACK } from '../../fonts';
@@ -39,7 +39,6 @@ interface TerminalPaneProps {
   onSwitchViewMode?: (id: string, nextMode: 'terminal' | 'chat') => void;
   onDragStartPane: (id: string) => void;
   onDragEndPane: () => void;
-  strip: React.ReactNode;
 }
 
 function parentDirOf(filePath: string): string {
@@ -123,7 +122,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onSwitchViewMode,
   onDragStartPane,
   onDragEndPane,
-  strip,
 }) => {
   const api = useModuleApi();
   const { host } = api;
@@ -151,7 +149,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const promptStartRef = useRef<PromptStart | null>(null);
   // What Cmd+A selected, and where, so that it counts only while that selection is there.
   const selectedPromptRef = useRef<{ text: string; at: string } | null>(null);
-  const isAgent = displayCliKind(session) !== 'shell' && displayCliKind(session) !== 'custom';
+  const isAgent = session.cliKind !== 'shell' && session.cliKind !== 'custom';
   const isAgentRef = useRef(isAgent);
   isAgentRef.current = isAgent;
   const [textCopied, setTextCopied] = useState(false);
@@ -270,7 +268,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
   };
 
-  const displayKind = displayCliKind(session);
+  const displayKind = session.cliKind;
   const preset = CLI_PRESETS[displayKind];
 
   useEffect(() => {
@@ -661,21 +659,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         // Use defaults
       }
     }
+    const command = buildLaunchCommand(session);
     host.pty
       .create({
         id: session.id,
         cwd: session.cwd,
-        command: buildLaunchCommand(session),
-        // Without the first prompt a spawned agent was launched with: resuming must not send it again.
+        command,
         chat:
           session.cliKind === 'claude' || session.cliKind === 'agy' || session.cliKind === 'codex'
-            ? {
-                cli: session.cliKind,
-                resumeCommand: buildLaunchCommand({
-                  ...session,
-                  command: CLI_PRESETS[session.cliKind].command,
-                }),
-              }
+            ? { cli: session.cliKind, resumeCommand: command }
             : undefined,
         run: session.restartCount,
         cols,
@@ -799,9 +791,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         title="Drag header to reorder"
       >
         <div className="pane-header-left">
-          {session.lineage.kind === 'overlord' && (
-            <Crown size={13} className="overlord-crown" aria-label="Overlord" />
-          )}
           <span
             className="pane-cli-mark"
             style={{ color: preset.accent }}
@@ -946,7 +935,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
       </div>
 
-      {strip}
 
       {session.contextNeedsRestart && session.status === 'running' && (
         <div
