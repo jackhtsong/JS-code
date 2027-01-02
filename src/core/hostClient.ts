@@ -21,6 +21,9 @@ export interface HostClient {
     save: JsCodeApi['saveSettings'];
     pickWallpaper: JsCodeApi['pickWallpaper'];
     clearWallpaper: JsCodeApi['clearWallpaper'];
+    pickOverseerIcon: JsCodeApi['pickOverseerIcon'];
+    clearOverseerIcon: JsCodeApi['clearOverseerIcon'];
+    onUpdated: JsCodeApi['onSettingsUpdated'];
   };
   readonly fs: {
     getHomeDir: JsCodeApi['getHomeDir'];
@@ -58,6 +61,8 @@ export interface HostClient {
     abort: JsCodeApi['abortChat'];
     kill: JsCodeApi['killChat'];
     getModels: JsCodeApi['getChatModels'];
+    getHistory: JsCodeApi['getChatHistory'];
+    getCommands: JsCodeApi['getChatCommands'];
     onEvent: JsCodeApi['onChatEvent'];
   };
   readonly git: {
@@ -111,6 +116,23 @@ export interface HostClient {
     getCached: (rootDir: string) => Promise<CachedGraph | null>;
     onProgress: (cb: (event: GraphProgressEvent) => void) => () => void;
   };
+  readonly devServers: {
+    list: JsCodeApi['listDevServers'];
+    start: JsCodeApi['startDevServer'];
+    stop: JsCodeApi['stopDevServer'];
+    remove: JsCodeApi['removeDevServer'];
+    restart: JsCodeApi['restartDevServer'];
+    getLogs: JsCodeApi['getDevServerLogs'];
+    openUrl: JsCodeApi['openDevServerUrl'];
+    onUpdate: JsCodeApi['onDevServersUpdate'];
+    onLog: JsCodeApi['onDevServerLog'];
+  };
+  readonly overseer: {
+    syncAgents: JsCodeApi['syncOverseerAgents'];
+    onSpawn: JsCodeApi['onOverseerSpawn'];
+    onPrompt: JsCodeApi['onOverseerPrompt'];
+    onClose: JsCodeApi['onOverseerClose'];
+  };
 }
 
 export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient {
@@ -129,6 +151,9 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       save: (...args) => bridge.saveSettings(...args),
       pickWallpaper: (...args) => bridge.pickWallpaper(...args),
       clearWallpaper: (...args) => bridge.clearWallpaper(...args),
+      pickOverseerIcon: (...args) => bridge.pickOverseerIcon(...args),
+      clearOverseerIcon: (...args) => bridge.clearOverseerIcon(...args),
+      onUpdated: (...args) => bridge.onSettingsUpdated(...args),
     },
     fs: {
       getHomeDir: (...args) => bridge.getHomeDir(...args),
@@ -166,6 +191,8 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       abort: (...args) => bridge.abortChat(...args),
       kill: (...args) => bridge.killChat(...args),
       getModels: (...args) => bridge.getChatModels(...args),
+      getHistory: (...args) => bridge.getChatHistory(...args),
+      getCommands: (...args) => bridge.getChatCommands(...args),
       onEvent: (...args) => bridge.onChatEvent(...args),
     },
     git: {
@@ -254,6 +281,23 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       getCached: (rootDir) =>
         bridge.getCachedGraph ? bridge.getCachedGraph(rootDir) : Promise.resolve(null),
       onProgress: (cb) => (bridge.onGraphProgress ? bridge.onGraphProgress(cb) : () => {}),
+    },
+    devServers: {
+      list: (...args) => bridge.listDevServers(...args),
+      start: (...args) => bridge.startDevServer(...args),
+      stop: (...args) => bridge.stopDevServer(...args),
+      remove: (...args) => bridge.removeDevServer(...args),
+      restart: (...args) => bridge.restartDevServer(...args),
+      getLogs: (...args) => bridge.getDevServerLogs(...args),
+      openUrl: (...args) => bridge.openDevServerUrl(...args),
+      onUpdate: (...args) => bridge.onDevServersUpdate(...args),
+      onLog: (...args) => bridge.onDevServerLog(...args),
+    },
+    overseer: {
+      syncAgents: (...args) => bridge.syncOverseerAgents(...args),
+      onSpawn: (...args) => bridge.onOverseerSpawn(...args),
+      onPrompt: (...args) => bridge.onOverseerPrompt(...args),
+      onClose: (...args) => bridge.onOverseerClose(...args),
     },
   };
 }

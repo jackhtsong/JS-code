@@ -1,16 +1,15 @@
-import React, { useId } from 'react';
+import React from 'react';
 import { STATE_LABELS, type AgentActivity, type AgentState } from './agentStates';
 
-const BOX = { width: 88, height: 28 };
-const CENTER_Y = 15;
+const STATES: AgentState[] = ['idle', 'working', 'feedback'];
 
-const STATES: [state: AgentState, x: number][] = [
-  ['idle', 44],
-  ['working', 158],
-  ['feedback', 272],
-];
-
-const ARROWS = ['M89 10 H112', 'M113 20 H90', 'M203 10 H226', 'M227 20 H204'];
+/** One arrow each way between two states. */
+const Arrows: React.FC = () => (
+  <svg className="agent-diagram-arrows" width="22" height="28" viewBox="0 0 22 28" aria-hidden="true">
+    <path className="agent-diagram-edge" d="M1 9 H16 M21 19 H6" />
+    <path className="agent-diagram-head" d="M14 5.5 L21 9 L14 12.5 Z M8 15.5 L1 19 L8 22.5 Z" />
+  </svg>
+);
 
 interface AgentDiagramProps {
   current: AgentState;
@@ -19,44 +18,19 @@ interface AgentDiagramProps {
 }
 
 export const AgentDiagram: React.FC<AgentDiagramProps> = ({ current, label, subagents }) => {
-  const arrowId = useId();
   return (
-    <div className="agent-diagram">
-      <svg
-        width="316"
-        height="30"
-        viewBox="0 0 316 30"
-        role="img"
-        aria-label={`State diagram. Current state: ${label}`}
-      >
-        <defs>
-          <marker
-            id={arrowId}
-            viewBox="0 0 8 8"
-            refX="6"
-            refY="4"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto"
-          >
-            <path d="M0 0.5 L7 4 L0 7.5 Z" />
-          </marker>
-        </defs>
-        {ARROWS.map((path) => (
-          <path key={path} className="agent-diagram-edge" d={path} markerEnd={`url(#${arrowId})`} />
-        ))}
-        {STATES.map(([state, x]) => (
-          <g
-            key={state}
+    <div className="agent-diagram" role="group" aria-label={`State diagram. Current state: ${label}`}>
+      {STATES.map((state, i) => (
+        <React.Fragment key={state}>
+          {i > 0 && <Arrows />}
+          <div
             className={`agent-diagram-state ${state}${state === current ? ' current' : ''}`}
+            aria-current={state === current || undefined}
           >
-            <rect x={x - BOX.width / 2} y={CENTER_Y - BOX.height / 2} {...BOX} rx={6} />
-            <text x={x} y={CENTER_Y} dy="0.35em" textAnchor="middle">
-              {state === current ? label : STATE_LABELS[state]}
-            </text>
-          </g>
-        ))}
-      </svg>
+            {state === current ? label : STATE_LABELS[state]}
+          </div>
+        </React.Fragment>
+      ))}
       {subagents.length > 0 && (
         <ul className="agent-diagram-subagents" aria-label="Subagents">
           {subagents.map(({ id, name, label: work, step }) => (

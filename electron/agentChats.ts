@@ -1,11 +1,12 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { summarizeInput as summarizeAgyInput } from './chat/agents/agy';
 import { summarizeInput } from './chat/agents/claude';
 import { cleanTranscript } from './claudeTranscript';
 import { isImagePath } from './images';
 
-export type ChatCli = 'claude' | 'agy';
+export type ChatCli = 'claude' | 'agy' | 'codex';
 
 export interface ChatState {
   /** Not working, asking, or running background tasks. */
@@ -16,7 +17,7 @@ export interface ChatState {
   asking: boolean;
   /** claude: the first line of the last message. agy: the conversation's title. */
   task: string | null;
-  /** claude only: the last tool it started for that message. */
+  /** The last tool it started for the current message. */
   step: AgentStep | null;
   /** Subagents that are running. */
   subagents: Subagent[];
@@ -106,6 +107,17 @@ const AGY_SETTINGS = JSON.stringify({
   title: { type: 'command', command: postTo('/agy/state') },
 });
 
+function summarizeCodexInput(tool: string, input: unknown): string {
+  if (tool === 'apply_patch' && input && typeof input === 'object') {
+    const patch = (input as Record<string, unknown>).input;
+    if (typeof patch === 'string') {
+      const m = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/m.exec(patch);
+      if (m?.[1]) return m[1].trim().slice(0, 140);
+    }
+  }
+  return summarizeInput(input);
+}
+
 function firstLine(text: unknown): string | null {
   if (typeof text !== 'string') return null;
   return text.trim().split('\n', 1)[0].slice(0, 200) || null;
@@ -170,7 +182,7 @@ export class AgentChats {
     if (this.launches.get(id) !== token) return command;
     const last = this.sessions.get(id);
     if (last?.settleTimer) clearTimeout(last.settleTimer);
-    let resumeId = last?.cli === cli && last.cwd === cwd ? last.sessionId : null;
+    let resumeId = cli !== 'codex' && last?.cli === cli && last.cwd === cwd ? last.sessionId : null;
     let transcriptPath: string | null = null;
     if (cli === 'claude' && resumeId) {
       transcriptPath = last!.transcriptPath ?? findClaudeTranscript(resumeId);
@@ -203,6 +215,11 @@ export class AgentChats {
       settleTimer: null,
       sent: '',
     });
+    if (cli === 'codex') {
+      return command.includes('--dangerously-bypass-hook-trust')
+        ? command
+        : command.replace(/^codex\b/, 'codex --dangerously-bypass-hook-trust');
+    }
     const flag = cli === 'claude' ? '--resume ' : '--conversation=';
     const base = resumeId ? `${resumeCommand} ${flag}${resumeId}` : command;
     const settings = cli === 'claude' ? CLAUDE_SETTINGS : AGY_SETTINGS;
@@ -218,6 +235,13 @@ export class AgentChats {
   suspend(id: string): void {
     this.onEnd(id);
     this.launches.delete(id);
+  }
+
+  /** Session ID and transcript path for loading conversation history into Chat mode. */
+  sessionInfo(id: string, cli: ChatCli, cwd: string): { sessionId: string | null; transcriptPath: string | null } | null {
+    const s = this.sessions.get(id);
+    if (!s || s.cli !== cli || s.cwd !== cwd) return null;
+    return { sessionId: s.sessionId, transcriptPath: s.transcriptPath };
   }
 
   /**
@@ -307,13 +331,85 @@ export class AgentChats {
       const chatId = payload.conversation_id;
       s.sessionId = typeof chatId === 'string' && SESSION_ID_RE.test(chatId) ? chatId : null;
     }
-    s.task = firstLine(payload.conversation_title);
+    s.task = firstLine(payload.conversation_title) ?? s.task;
     s.subagents = agySubagents(payload.subagents);
     s.asks = payload.tool_confirmation_pending ? 1 : 0;
     const idle = state === 'idle' && !payload.tool_confirmation_pending && !payload.task_count;
+    if (idle) s.step = null;
     if (idle !== s.idle) {
       s.idle = idle;
       s.changedAt = Date.now();
+    }
+    this.check(id, s);
+  }
+
+  /** An agy lifecycle hook event (camelCase protojson payload). */
+  onAgyHook(id: string, payload: Record<string, unknown>): void {
+    const s = this.sessions.get(id);
+    if (s?.cli !== 'agy') return;
+    s.reported = true;
+    s.changedAt = Date.now();
+    switch (payload.hookEventName) {
+      case 'PreToolUse': {
+        const toolCall = payload.toolCall as Record<string, unknown> | null | undefined;
+        if (typeof toolCall?.name === 'string' && toolCall.name) {
+          s.step = { tool: toolCall.name, detail: summarizeAgyInput(toolCall.args) };
+        }
+        if (!s.task) s.task = firstLine(payload.lastUserInput);
+        s.idle = false;
+        break;
+      }
+      case 'PostToolUse':
+      case 'Stop':
+        s.step = null;
+        break;
+    }
+    this.check(id, s);
+  }
+
+  /** A Codex lifecycle hook event. */
+  onCodexHook(id: string, payload: Record<string, unknown>): void {
+    const s = this.sessions.get(id);
+    if (s?.cli !== 'codex') return;
+    s.reported = true;
+    s.changedAt = Date.now();
+    if (typeof payload.transcript_path === 'string' && payload.transcript_path) {
+      s.transcriptPath = payload.transcript_path;
+    }
+    switch (payload.hook_event_name) {
+      case 'SessionStart':
+        if (typeof payload.session_id === 'string' && SESSION_ID_RE.test(payload.session_id)) {
+          s.sessionId = payload.session_id;
+        }
+        this.clearAsks(s);
+        s.idle = true;
+        s.backgroundTasks = false;
+        s.task = null;
+        s.step = null;
+        s.subagents = [];
+        break;
+      case 'UserPromptSubmit':
+        s.idle = false;
+        s.task = firstLine(payload.prompt);
+        s.step = null;
+        break;
+      case 'PreToolUse':
+        s.idle = false;
+        if (typeof payload.tool_name === 'string' && payload.tool_name) {
+          s.step = {
+            tool: payload.tool_name,
+            detail: summarizeCodexInput(payload.tool_name, payload.tool_input),
+          };
+        }
+        break;
+      case 'PostToolUse':
+        s.step = null;
+        break;
+      case 'Stop':
+        this.clearAsks(s);
+        s.idle = true;
+        s.step = null;
+        break;
     }
     this.check(id, s);
   }
@@ -324,6 +420,9 @@ export class AgentChats {
     if (s?.cli !== 'claude') return;
     s.reported = true;
     s.changedAt = Date.now();
+    if (typeof payload.transcript_path === 'string' && payload.transcript_path) {
+      s.transcriptPath = payload.transcript_path;
+    }
     switch (payload.hook_event_name) {
       case 'SessionStart':
         if (typeof payload.session_id === 'string' && SESSION_ID_RE.test(payload.session_id)) {
@@ -475,7 +574,8 @@ export class AgentChats {
       s.settleTimer = setTimeout(() => this.check(id, s), remaining);
     }
     // agy has no chat ID before the first message, so then a restart loses nothing.
-    const resumable = s.sessionId !== null || (s.cli === 'agy' && s.reported);
+    // codex terminals never auto-resume via AgentChats.
+    const resumable = s.cli !== 'codex' && (s.sessionId !== null || (s.cli === 'agy' && s.reported));
     const state: ChatState = { idle: quiet && remaining <= 0, resumable, asking: s.asks > 0, task: s.task, step: s.step, subagents: s.subagents };
     const key = JSON.stringify(state);
     if (!s.reported || key === s.sent || this.sessions.get(id) !== s) return;

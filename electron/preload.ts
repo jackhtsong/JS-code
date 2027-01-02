@@ -3,7 +3,11 @@ import type { OverlordSpawnRequest } from './mcp/tools';
 import type { PtyAccessEvent } from './accessDetector';
 import type { AgentImage, ChatCli, ChatState } from './agentChats';
 import type { ImageResult } from './images';
-import type { ChatCliKind, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './chat/types';
+import type { ChatCliKind, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog, SlashCommand } from './chat/types';
+import type { DevServerInfo, DevServerStartOptions, DevServerStartResult } from './devServers';
+import type { AgentRole, AgentRoleConfig } from './mcp/agentRoles';
+import type { OverseerSpawnRequest, RunningAgentSummary } from './mcp/overseerTools';
+import type { DevServerCommandConfig, OverseerCli } from './ipc/settings';
 import type {
   AuditProgressEvent,
   AuditReport,
@@ -34,6 +38,14 @@ export interface AppSettings {
   uiFrost?: number;
   chatFrost?: number;
   workspaceBgImage?: string;
+  overseerName?: string;
+  overseerIcon?: string;
+  overseerCli?: OverseerCli;
+  devServerCommands?: Record<string, DevServerCommandConfig>;
+  inactiveRoots?: string[];
+  attachedFolders?: Record<string, string[]>;
+  agentRoles?: Record<AgentRole, AgentRoleConfig>;
+  sidePanelWidth?: number;
 }
 
 const backdropArg = process.argv.find((arg) => arg.startsWith('--jscode-backdrop='));
@@ -56,6 +68,15 @@ const api = {
     ipcRenderer.invoke('settings:save', patch),
   pickWallpaper: (): Promise<string | null> => ipcRenderer.invoke('settings:pickWallpaper'),
   clearWallpaper: (): Promise<void> => ipcRenderer.invoke('settings:clearWallpaper'),
+  pickOverseerIcon: (): Promise<AppSettings | null> => ipcRenderer.invoke('settings:pickOverseerIcon'),
+  clearOverseerIcon: (): Promise<AppSettings> => ipcRenderer.invoke('settings:clearOverseerIcon'),
+  onSettingsUpdated: (callback: (settings: AppSettings) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: AppSettings) => {
+      callback(settings);
+    };
+    ipcRenderer.on('settings:updated', listener);
+    return () => ipcRenderer.removeListener('settings:updated', listener);
+  },
 
   // Filesystem
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('fs:pickDirectory'),
@@ -189,6 +210,10 @@ const api = {
   killChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:kill', id),
   getChatModels: (cliKind: ChatCliKind): Promise<CliModelCatalog> =>
     ipcRenderer.invoke('chat:getModels', cliKind),
+  getChatCommands: (cliKind: ChatCliKind, cwd: string): Promise<SlashCommand[]> =>
+    ipcRenderer.invoke('chat:getCommands', cliKind, cwd),
+  getChatHistory: (opts: { id: string; cliKind: ChatCliKind; cwd: string }): Promise<ChatHistoryMessage[]> =>
+    ipcRenderer.invoke('chat:getHistory', opts),
   onChatEvent: (callback: (event: ChatTurnEvent) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: ChatTurnEvent) => {
       callback(payload);
@@ -256,6 +281,59 @@ const api = {
     };
     ipcRenderer.on('graph:progress', listener);
     return () => ipcRenderer.removeListener('graph:progress', listener);
+  },
+
+  // Dev servers
+  listDevServers: (): Promise<DevServerInfo[]> => ipcRenderer.invoke('devServers:list'),
+  startDevServer: (opts: DevServerStartOptions): Promise<DevServerStartResult> =>
+    ipcRenderer.invoke('devServers:start', opts),
+  stopDevServer: (id: string): Promise<boolean> => ipcRenderer.invoke('devServers:stop', id),
+  removeDevServer: (id: string): Promise<boolean> => ipcRenderer.invoke('devServers:remove', id),
+  restartDevServer: (
+    id: string
+  ): Promise<{ ok: boolean; server?: DevServerInfo; error?: string }> =>
+    ipcRenderer.invoke('devServers:restart', id),
+  getDevServerLogs: (id: string, lines?: number): Promise<string> =>
+    ipcRenderer.invoke('devServers:getLogs', id, lines),
+  openDevServerUrl: (url: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('devServers:openUrl', url),
+  onDevServersUpdate: (callback: (servers: DevServerInfo[]) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, servers: DevServerInfo[]) => {
+      callback(servers);
+    };
+    ipcRenderer.on('devServers:update', listener);
+    return () => ipcRenderer.removeListener('devServers:update', listener);
+  },
+  onDevServerLog: (callback: (payload: { id: string; chunk: string }) => void): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { id: string; chunk: string }
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('devServers:log', listener);
+    return () => ipcRenderer.removeListener('devServers:log', listener);
+  },
+
+  // Overseer
+  syncOverseerAgents: (agents: RunningAgentSummary[]): void => {
+    ipcRenderer.send('overseer:syncAgents', agents);
+  },
+  onOverseerSpawn: (callback: (payload: OverseerSpawnRequest) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: OverseerSpawnRequest) => callback(payload);
+    ipcRenderer.on('overseer:spawn', listener);
+    return () => ipcRenderer.removeListener('overseer:spawn', listener);
+  },
+  onOverseerPrompt: (callback: (payload: { agentId: string; text: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { agentId: string; text: string }) =>
+      callback(payload);
+    ipcRenderer.on('overseer:prompt', listener);
+    return () => ipcRenderer.removeListener('overseer:prompt', listener);
+  },
+  onOverseerClose: (callback: (payload: { agentId: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { agentId: string }) => callback(payload);
+    ipcRenderer.on('overseer:close', listener);
+    return () => ipcRenderer.removeListener('overseer:close', listener);
   },
 };
 

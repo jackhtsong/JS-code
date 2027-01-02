@@ -1,14 +1,31 @@
 import { execFile } from 'child_process';
+import { agyUsage } from '../usage';
 import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog, CliModelOption } from '../types';
 
 function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-function summarizeInput(input: unknown): string {
+export function summarizeInput(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const obj = input as Record<string, unknown>;
-  for (const key of ['Path', 'path', 'file_path', 'CommandLine', 'command', 'query', 'Query']) {
+  for (const key of [
+    'Path',
+    'AbsolutePath',
+    'TargetFile',
+    'DirectoryPath',
+    'SearchPath',
+    'path',
+    'file_path',
+    'CommandLine',
+    'command',
+    'Pattern',
+    'pattern',
+    'Query',
+    'query',
+    'Url',
+    'url',
+  ]) {
     if (typeof obj[key] === 'string' && obj[key]) return String(obj[key]).slice(0, 140);
   }
   const raw = JSON.stringify(obj);
@@ -88,10 +105,14 @@ export const agyAdapter: AgentChatAdapter = {
   },
 
   buildCommand(opts: AgentTurnOptions): { command: string } {
+    const prompt =
+      opts.systemPrompt && !opts.sessionId
+        ? `<instructions>\n${opts.systemPrompt}\n</instructions>\n\n${opts.prompt}`
+        : opts.prompt;
     const parts = [
       'agy',
       '-p',
-      shQuote(opts.prompt),
+      shQuote(prompt),
       '--output-format',
       'stream-json',
     ];
@@ -99,6 +120,7 @@ export const agyAdapter: AgentChatAdapter = {
     if (opts.effort) parts.push('--effort', shQuote(opts.effort));
     if (opts.mode) parts.push('--mode', shQuote(opts.mode));
     if (opts.sessionId) parts.push('--resume', shQuote(opts.sessionId));
+    if (opts.mcp?.agySettingsPath) parts.push('--settings', shQuote(opts.mcp.agySettingsPath));
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
     }
@@ -150,31 +172,53 @@ export const agyAdapter: AgentChatAdapter = {
       ) {
         events.push({ id, type: 'assistant_delta', text: su.text_delta });
       }
+      const usage = agyUsage(su.usage as Record<string, unknown> | undefined);
+      if (usage) events.push({ id, type: 'usage', usage });
       const stepType = typeof su.step_type === 'string' ? su.step_type : '';
       const stepState = typeof su.state === 'string' ? su.state : '';
-      if (stepType && stepType !== 'user_input' && stepType !== 'agent_response') {
+      if (
+        stepType &&
+        stepType !== 'user_input' &&
+        stepType !== 'agent_response' &&
+        stepType !== 'error_message' &&
+        stepType !== 'system_message' &&
+        stepType !== 'thinking' &&
+        stepType !== 'thought'
+      ) {
+        const toolInfo =
+          su.tool_info && typeof su.tool_info === 'object'
+            ? (su.tool_info as Record<string, unknown>)
+            : undefined;
         const toolId = `agy-step-${String(su.step_index ?? Date.now())}`;
-        const name = (typeof su.tool_name === 'string' && su.tool_name) || stepType;
+        const name =
+          (typeof su.tool_name === 'string' && su.tool_name) ||
+          (typeof toolInfo?.name === 'string' && toolInfo.name) ||
+          stepType;
         if (stepState === 'ACTIVE' || stepState === 'RUNNING') {
           events.push({
             id,
             type: 'tool_use',
             toolId,
             name,
-            inputSummary: summarizeInput(su.input ?? su.tool_input),
+            inputSummary: summarizeInput(
+              su.input ?? su.tool_input ?? toolInfo?.parameters ?? toolInfo?.args
+            ),
           });
         } else if (stepState === 'DONE' || stepState === 'ERROR' || stepState === 'FAILED') {
+          const out =
+            (typeof su.output === 'string' && su.output) ||
+            (typeof toolInfo?.output === 'string' && toolInfo.output) ||
+            '';
+          const err =
+            (typeof su.error === 'string' && su.error) ||
+            (typeof toolInfo?.error === 'string' && toolInfo.error) ||
+            '';
           events.push({
             id,
             type: 'tool_result',
             toolId,
             ok: stepState === 'DONE',
-            outputSummary:
-              typeof su.output === 'string'
-                ? su.output.slice(0, 400)
-                : typeof su.error === 'string'
-                  ? su.error.slice(0, 400)
-                  : '',
+            outputSummary: (out || err).slice(0, 400),
           });
         }
       }
@@ -193,13 +237,11 @@ export const agyAdapter: AgentChatAdapter = {
           'agy turn failed';
         events.push({ id, type: 'error', message: errText });
       }
-      const usage = res.usage as { input_tokens?: number; output_tokens?: number } | undefined;
       events.push({
         id,
         type: 'turn_done',
-        usage: usage
-          ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }
-          : undefined,
+        usage: agyUsage(res.usage as Record<string, unknown> | undefined),
+        usageIsTotal: true,
       });
       return events;
     }

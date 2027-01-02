@@ -1,5 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Check, AlertCircle, Wrench } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Check, AlertCircle, Wrench, Copy, RotateCcw } from 'lucide-react';
+import { ChatImages } from './ChatImages';
+import { imagePathsIn, splitAttachedImages, toolImages } from './imagePaths';
+import { withoutRole } from './rolePrompt';
+import { MarkdownContent } from './markdown';
 
 export interface ChatToolCall {
   toolId: string;
@@ -17,47 +21,6 @@ export interface ChatTurnMessage {
   thinking?: string;
   tools?: ChatToolCall[];
   streaming?: boolean;
-}
-
-interface Segment {
-  kind: 'text' | 'code';
-  content: string;
-  lang?: string;
-}
-
-function splitMarkdownBlocks(raw: string): Segment[] {
-  const segments: Segment[] = [];
-  const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = fenceRe.exec(raw)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ kind: 'text', content: raw.slice(lastIndex, match.index) });
-    }
-    segments.push({ kind: 'code', lang: match[1] || undefined, content: match[2] });
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < raw.length) {
-    segments.push({ kind: 'text', content: raw.slice(lastIndex) });
-  }
-  return segments;
-}
-
-function renderInline(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code key={idx} className="chat-inline-code">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
 }
 
 const ToolRow: React.FC<{ tool: ChatToolCall }> = ({ tool }) => {
@@ -95,11 +58,43 @@ const ToolRow: React.FC<{ tool: ChatToolCall }> = ({ tool }) => {
   );
 };
 
-export const ChatMessageView: React.FC<{ message: ChatTurnMessage }> = ({ message }) => {
+interface ChatMessageViewProps {
+  message: ChatTurnMessage;
+  cwd?: string;
+  onCopy?: (text: string) => void;
+  onRetry?: () => void;
+  onOpenFile?: (path: string) => void;
+  onOpenUrl?: (url: string) => void;
+  onOpenImages?: (paths: string[], index: number) => void;
+}
+
+export const ChatMessageView: React.FC<ChatMessageViewProps> = ({
+  message,
+  cwd,
+  onCopy,
+  onRetry,
+  onOpenFile,
+  onOpenUrl,
+  onOpenImages,
+}) => {
+  const images = useMemo(() => {
+    if (message.role !== 'assistant' || !cwd) return [];
+    const named = message.streaming ? [] : imagePathsIn(message.text, cwd);
+    return [...new Set([...toolImages(message.tools?.filter((t) => t.done), cwd), ...named])];
+  }, [message, cwd]);
   const isThinkingActive = Boolean(message.streaming && !message.text);
   const [userToggledThinking, setUserToggledThinking] = useState(false);
   const [thinkingOpen, setThinkingOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const thinkingBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const handleCopy = () => {
+    if (!message.text) return;
+    if (onCopy) onCopy(message.text);
+    else void navigator.clipboard?.writeText(message.text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
+  };
 
   // Auto-open while thinking traces stream in; auto-collapse once the answer begins (unless user toggled).
   useEffect(() => {
@@ -119,53 +114,68 @@ export const ChatMessageView: React.FC<{ message: ChatTurnMessage }> = ({ messag
   }, [message.thinking, thinkingOpen, isThinkingActive]);
 
   if (message.role === 'user') {
+    const sent = splitAttachedImages(withoutRole(message.text));
     return (
       <div className="chat-msg chat-msg-user">
-        <div className="chat-user-bubble">{message.text}</div>
+        <ChatImages paths={sent.images} nameMissing onOpenInPane={onOpenImages} />
+        {sent.text && <div className="chat-user-bubble">{sent.text}</div>}
+        <div className="chat-msg-actions user">
+          <button
+            type="button"
+            className="chat-msg-action-btn"
+            onClick={handleCopy}
+            title="Copy message"
+          >
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
       </div>
     );
   }
 
   if (message.role === 'error') {
     return (
-      <div className="chat-msg chat-msg-error">
-        <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-        <span>{message.text}</span>
+      <div className="chat-msg chat-msg-error-wrap">
+        <div className="chat-msg-error">
+          <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{message.text}</span>
+        </div>
+        {onRetry && (
+          <div className="chat-msg-actions">
+            <button type="button" className="chat-msg-action-btn" onClick={onRetry} title="Retry">
+              <RotateCcw size={11} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
 
-  const segments = splitMarkdownBlocks(message.text);
-  const showThinking = isThinkingActive || Boolean(message.thinking);
+  // Until something arrives, ChatWorkingRow says that the agent is thinking.
+  if (!message.text && !message.thinking && !message.tools?.length && !onRetry) return null;
 
   return (
     <div className="chat-msg chat-msg-assistant">
-      {showThinking && (
+      {message.thinking && (
         <div className={`chat-thinking${isThinkingActive ? ' is-thinking' : ''}`}>
           <button
             type="button"
             className="chat-thinking-toggle"
             onClick={() => {
-              if (!message.thinking) return;
               setUserToggledThinking(true);
               setThinkingOpen((v) => !v);
             }}
-            disabled={!message.thinking}
           >
-            {message.thinking ? (
-              thinkingOpen ? (
-                <ChevronDown size={12} />
-              ) : (
-                <ChevronRight size={12} />
-              )
-            ) : null}
+            {thinkingOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             {isThinkingActive ? (
-              <span className="chat-thinking-shimmer">Thinking...</span>
+              <span className="chat-thinking-shimmer">Thinking</span>
             ) : (
               <span>Thought process</span>
             )}
           </button>
-          {thinkingOpen && message.thinking && (
+          {thinkingOpen && (
             <div ref={thinkingBodyRef} className="chat-thinking-body">
               {message.thinking}
             </div>
@@ -182,26 +192,35 @@ export const ChatMessageView: React.FC<{ message: ChatTurnMessage }> = ({ messag
       )}
 
       {message.text && (
-        <div className="chat-prose">
-          {segments.map((seg, i) =>
-            seg.kind === 'code' ? (
-              <pre key={i} className="chat-code-block">
-                {seg.lang && <span className="chat-code-lang">{seg.lang}</span>}
-                <code>{seg.content}</code>
-              </pre>
-            ) : (
-              <div key={i} className="chat-text-block">
-                {seg.content.split('\n').map((line, li) =>
-                  line.trim() === '' ? (
-                    <div key={li} className="chat-spacer" />
-                  ) : (
-                    <p key={li} className="chat-paragraph">
-                      {renderInline(line)}
-                    </p>
-                  )
-                )}
-              </div>
-            )
+        <MarkdownContent
+          text={message.text}
+          cwd={cwd}
+          onCopy={onCopy}
+          onOpenFile={onOpenFile}
+          onOpenUrl={onOpenUrl}
+        />
+      )}
+
+      <ChatImages paths={images} onOpenInPane={onOpenImages} />
+
+      {!message.streaming && (message.text || onRetry) && (
+        <div className="chat-msg-actions">
+          {message.text && (
+            <button
+              type="button"
+              className="chat-msg-action-btn"
+              onClick={handleCopy}
+              title="Copy response"
+            >
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
+          {onRetry && (
+            <button type="button" className="chat-msg-action-btn" onClick={onRetry} title="Retry">
+              <RotateCcw size={11} />
+              <span>Retry</span>
+            </button>
           )}
         </div>
       )}

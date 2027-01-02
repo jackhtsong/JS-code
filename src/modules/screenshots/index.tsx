@@ -29,13 +29,12 @@ export function createScreenshotsModule(ws: WorkspaceController<WorkspacePane>):
         Badge,
         tooltip: 'See the images agents open',
         order: 7,
-        render: ({ onClose }) => (
+        render: () => (
           <ScreenshotsPanel
             store={store}
             onOpenImage={(paths, index) =>
               api.commands.execute<OpenImagePayload>('image:open', { paths, index })
             }
-            onClose={onClose}
           />
         ),
       });

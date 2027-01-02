@@ -66,6 +66,9 @@ export interface HandoffApiLike {
       handler: (payload: TPayload) => TResult
     ): () => void;
   };
+  readonly events: {
+    emit(event: 'chat:prompt', payload: { paneId: string; text: string; draft?: boolean }): void;
+  };
   readonly host: {
     readonly clipboard: {
       write: (text: string) => Promise<void> | void;
@@ -265,8 +268,7 @@ function isEligibleAgentTerminal(pane: HandoffPaneLike): boolean {
   return (
     pane.kind === 'terminal' &&
     pane.status === 'running' &&
-    (pane.cliKind === 'claude' || pane.cliKind === 'codex' || pane.cliKind === 'agy') &&
-    pane.viewMode !== 'chat'
+    (pane.cliKind === 'claude' || pane.cliKind === 'codex' || pane.cliKind === 'agy')
   );
 }
 
@@ -319,7 +321,12 @@ export function registerAgentHandoff(
         ws.focusedIdRef.current
       );
       if (target) {
-        api.host.pty.write(target.id, prompt);
+        // Either way it waits for the user to send it.
+        if (target.viewMode === 'chat') {
+          api.events.emit('chat:prompt', { paneId: target.id, text: prompt, draft: true });
+        } else {
+          api.host.pty.write(target.id, prompt);
+        }
         ws.focusExistingPane(target.id);
         return { delivered: 'terminal', targetLabel: target.label };
       }

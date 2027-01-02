@@ -13,11 +13,20 @@ const DEFAULTS = {
   sidebarCollapsed: false,
   showHiddenFiles: false,
   keybindings: {},
-  cliViewMode: 'terminal',
+  cliViewMode: 'chat',
   optionAsMeta: false,
   uiBgColor: '#141416',
   uiFrost: 60,
   chatFrost: 40,
+  overseerName: 'Overseer',
+  overseerCli: 'claude',
+  devServerCommands: {},
+  inactiveRoots: [],
+  attachedFolders: {},
+  agentRoles: Object.fromEntries(
+    ['planner', 'implementer', 'reviewer', 'tester', 'security', 'docs'].map((r) => [r, { cli: 'claude', model: '' }])
+  ),
+  sidePanelWidth: 340,
 };
 
 // The real handlers over a stubbed electron whose userData is an empty temp folder.
@@ -78,12 +87,12 @@ test('settings: a first run gets the defaults', async (t) => {
 test('settings: saving one key keeps the others, on disk too', async (t) => {
   const { call } = await setup(t);
   await call('settings:save', { pinnedRoots: ['/a', '/b'], keybindings: { newTab: 'Meta+T' } });
-  await call('settings:save', { cliViewMode: 'chat' });
+  await call('settings:save', { cliViewMode: 'terminal' });
   const expected = {
     ...DEFAULTS,
     pinnedRoots: ['/a', '/b'],
     keybindings: { newTab: 'Meta+T' },
-    cliViewMode: 'chat',
+    cliViewMode: 'terminal',
   };
   assert.deepEqual(plain(await call('settings:save', { showHiddenFiles: false })), expected);
   assert.deepEqual(plain(await call('settings:get')), expected);
@@ -174,4 +183,35 @@ test('wallpaper: a stored path cannot read or delete a file outside userData', a
     await call('settings:clearWallpaper');
     assert.equal(await fs.readFile(outside, 'utf8'), 'secret');
   }
+});
+
+test('settings: the old terminal default becomes chat once, and a later choice of terminal stays', async (t) => {
+  const { call, settingsFile } = await setup(t);
+  await fs.writeFile(settingsFile, JSON.stringify({ cliViewMode: 'terminal', pinnedRoots: ['/a'] }));
+  assert.equal((await call('settings:get')).cliViewMode, 'chat');
+  await call('settings:save', { sidebarWidth: 300 });
+  assert.equal((await call('settings:get')).cliViewMode, 'chat');
+  await call('settings:save', { cliViewMode: 'terminal' });
+  const saved = await call('settings:get');
+  assert.equal(saved.cliViewMode, 'terminal');
+  assert.deepEqual(saved.pinnedRoots, ['/a']);
+});
+
+test('settings: projects, roles and the panel width are read defensively', async (t) => {
+  const { call, settingsFile } = await setup(t);
+  await fs.writeFile(
+    settingsFile,
+    JSON.stringify({
+      inactiveRoots: ['/a', 7, '/a'],
+      attachedFolders: { '/a': ['/x', null, '/x'], '/b': [], '/c': 'nope' },
+      agentRoles: { reviewer: { cli: 'codex', model: ' m ' }, tester: { cli: 'vim', model: 'x' } },
+      sidePanelWidth: 9999,
+    })
+  );
+  const s = await call('settings:get');
+  assert.deepEqual(s.inactiveRoots, ['/a']);
+  assert.deepEqual(s.attachedFolders, { '/a': ['/x'] });
+  assert.deepEqual(s.agentRoles.reviewer, { cli: 'codex', model: 'm' });
+  assert.deepEqual(s.agentRoles.tester, { cli: 'claude', model: '' });
+  assert.equal(s.sidePanelWidth, 720);
 });

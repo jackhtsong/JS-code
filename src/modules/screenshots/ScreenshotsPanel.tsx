@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { X } from 'lucide-react';
 import { CliIcon } from '../../components/CliIcons';
 import { useImage } from '../images/useImage';
 import type { Screenshot, ScreenshotStore } from './screenshotStore';
@@ -76,10 +75,9 @@ const ScreenshotItem: React.FC<ScreenshotItemProps> = ({ screenshot, listRef, on
 interface ScreenshotsPanelProps {
   store: ScreenshotStore;
   onOpenImage: (paths: string[], index: number) => void;
-  onClose: () => void;
 }
 
-export const ScreenshotsPanel: React.FC<ScreenshotsPanelProps> = ({ store, onOpenImage, onClose }) => {
+export const ScreenshotsPanel: React.FC<ScreenshotsPanelProps> = ({ store, onOpenImage }) => {
   const screenshots = useSyncExternalStore(store.subscribe, store.list);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -90,12 +88,6 @@ export const ScreenshotsPanel: React.FC<ScreenshotsPanelProps> = ({ store, onOpe
 
   return (
     <aside className="gh-panel screenshots-panel" aria-label="Screenshots">
-      <div className="screenshots-header">
-        <span>Screenshots</span>
-        <button className="icon-btn" onClick={onClose} title="Close screenshots">
-          <X size={13} />
-        </button>
-      </div>
       {screenshots.length > 0 ? (
         <div ref={listRef} className="screenshots-list">
           {screenshots.map((screenshot, index) => (

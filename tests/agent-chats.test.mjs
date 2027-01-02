@@ -23,12 +23,43 @@ test('claude reports the message it works on and its current step', async (t) =>
   assert.equal(last().step, null);
 });
 
-test('agy reports its conversation title', async (t) => {
+test('agy reports its conversation title and tool hooks', async (t) => {
   const { chats, last } = await launch('agy');
   t.after(() => chats.forget('p'));
   chats.onAgyState('p', { agent_state: 'working', conversation_title: 'Fix login' });
   assert.equal(last().task, 'Fix login');
   assert.equal(last().idle, false);
+  chats.onAgyHook('p', {
+    hookEventName: 'PreToolUse',
+    lastUserInput: 'Fix login',
+    toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'npm test' } },
+  });
+  assert.deepEqual(last().step, { tool: 'run_command', detail: 'npm test' });
+  chats.onAgyHook('p', { hookEventName: 'PostToolUse', toolCall: { id: 't1', name: 'run_command' } });
+  assert.equal(last().step, null);
+});
+
+test('codex reports lifecycle hooks and enables hook trust automatically', async (t) => {
+  const states = [];
+  const chats = new AgentChats((_id, state) => states.push(state));
+  const cmd = await chats.launch('p', 'codex', '/repo', 'codex --add-dir /x', 'codex', async () => true);
+  t.after(() => chats.forget('p'));
+  assert.equal(cmd, 'codex --dangerously-bypass-hook-trust --add-dir /x');
+  chats.onCodexHook('p', { hook_event_name: 'SessionStart', session_id: '11111111-1111-1111-1111-111111111111' });
+  assert.equal(states.at(-1).resumable, false);
+  chats.onCodexHook('p', { hook_event_name: 'UserPromptSubmit', prompt: 'fix tests\nmore' });
+  assert.equal(states.at(-1).task, 'fix tests');
+  assert.equal(states.at(-1).idle, false);
+  chats.onCodexHook('p', {
+    hook_event_name: 'PreToolUse',
+    tool_name: 'apply_patch',
+    tool_input: { input: '*** Begin Patch\n*** Update File: src/app.ts\n@@' },
+  });
+  assert.deepEqual(states.at(-1).step, { tool: 'apply_patch', detail: 'src/app.ts' });
+  chats.onCodexHook('p', { hook_event_name: 'PostToolUse', tool_name: 'apply_patch' });
+  assert.equal(states.at(-1).step, null);
+  chats.onCodexHook('p', { hook_event_name: 'Stop' });
+  assert.equal(states.at(-1).step, null);
 });
 
 test('claude subagents are named, followed and removed on their own', async (t) => {

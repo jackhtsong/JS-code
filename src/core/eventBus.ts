@@ -3,6 +3,10 @@ export interface AppEventMap {
   'fs:trashed': { path: string };
   'fs:saved': { path: string };
   'fs:refresh': undefined;
+  /** A message for an agent in chat mode, queued while it works. A draft is left for the user to send. */
+  'chat:prompt': { paneId: string; text: string; draft?: boolean };
+  /** A pane was opened or focused, so anything covering the workspace should go away. */
+  'workspace:reveal': undefined;
   'pane:focused': { paneId: string; kind: string; cwd?: string };
 }
 

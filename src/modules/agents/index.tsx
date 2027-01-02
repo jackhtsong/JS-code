@@ -16,8 +16,8 @@ export function createAgentsModule(ws: WorkspaceController<WorkspacePane>): Feat
         tooltip: 'See what each agent is doing',
         order: 5,
         // The app renders the panel again when any pane changes, so this list is current.
-        render: ({ onClose }) => (
-          <AgentsPanel panes={ws.panesRef.current} onOpenAgent={ws.focusExistingPane} onClose={onClose} />
+        render: () => (
+          <AgentsPanel panes={ws.panesRef.current} onOpenAgent={ws.focusExistingPane} />
         ),
       });
     },

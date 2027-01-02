@@ -6,6 +6,21 @@ import { randomBytes } from 'crypto';
 import type { PtyManager } from '../ptyManager';
 import { McpHttpServer } from './server';
 import { AgentTools, type AgentToolsSink } from './tools';
+import type { OverseerTools } from './overseerTools';
+
+export interface OverseerMcpConfig {
+  url: string;
+  claudeConfigPath: string;
+  agySettingsPath: string;
+  agyWorkspace: string;
+}
+
+/**
+ * agy has no per-session MCP flag and rejects `mcpServers` in `--settings`. It does read
+ * `<workspace>/.agents/mcp_config.json`, so the overseer's agy runs in this private folder: only
+ * sessions started here see the jscode tools, never the user's other agy sessions.
+ */
+export const OVERSEER_AGY_WORKSPACE = path.join(os.homedir(), '.js-code', 'overseer-agy');
 
 export interface OverlordSink extends AgentToolsSink {
   started: (paneId: string) => void;
@@ -13,6 +28,8 @@ export interface OverlordSink extends AgentToolsSink {
   /** A hook event from a claude terminal launched by JS Code (see agentChats.ts). */
   claudeHook: (paneId: string, payload: Record<string, unknown>) => void;
   agyState: (paneId: string, payload: Record<string, unknown>) => void;
+  agyHook: (paneId: string, payload: Record<string, unknown>) => void;
+  codexHook: (paneId: string, payload: Record<string, unknown>) => void;
 }
 
 interface OverlordSession {
@@ -68,6 +85,8 @@ exit $status
 
 export class OverlordService {
   readonly secret = randomBytes(24).toString('hex');
+  private readonly overseerToken = randomBytes(24).toString('hex');
+  private overseerMcpCache: { port: number; config: OverseerMcpConfig } | null = null;
   private byToken = new Map<string, OverlordSession>();
   private byOverlord = new Map<string, OverlordSession>();
   /** Starts still waiting on I/O. `end` removes the entry, which cancels the start. */
@@ -77,11 +96,18 @@ export class OverlordService {
 
   constructor(
     private ptys: PtyManager,
-    private sink: OverlordSink
+    private sink: OverlordSink,
+    private overseerTools?: OverseerTools
   ) {
     this.tools = new AgentTools(ptys, sink);
     this.server = new McpHttpServer({
       endpoint: (token) => {
+        if (token === this.overseerToken && this.overseerTools) {
+          return {
+            tools: this.overseerTools.tools,
+            call: (name, args) => this.overseerTools!.call(name, args),
+          };
+        }
         const session = this.byToken.get(token);
         if (!session) return undefined;
         return { tools: this.tools.tools, call: (name, args) => this.tools.call(session, name, args) };
@@ -91,6 +117,8 @@ export class OverlordService {
         '/overlord/stop': (req, body) => this.control(req, 'stop', body),
         '/claude/hook': (req, body) => this.agentReport(req, body, this.sink.claudeHook),
         '/agy/state': (req, body) => this.agentReport(req, body, this.sink.agyState),
+        '/agy/hook': (req, body) => this.agentReport(req, body, this.sink.agyHook),
+        '/codex/hook': (req, body) => this.agentReport(req, body, this.sink.codexHook),
       },
     });
     ptys.onEnd((id) => this.end(id));
@@ -101,7 +129,43 @@ export class OverlordService {
   }
 
   dispose(): void {
+    this.overseerMcpCache = null;
     this.server.dispose();
+  }
+
+  async getOverseerMcp(): Promise<OverseerMcpConfig> {
+    const port = await this.listen();
+    if (this.overseerMcpCache && this.overseerMcpCache.port === port) {
+      return this.overseerMcpCache.config;
+    }
+    const url = `http://127.0.0.1:${port}/mcp/${this.overseerToken}`;
+    const runDir = path.join(os.homedir(), '.js-code', 'run');
+    await fsp.mkdir(runDir, { recursive: true });
+
+    const agyConfigDir = path.join(OVERSEER_AGY_WORKSPACE, '.agents');
+    await fsp.mkdir(agyConfigDir, { recursive: true });
+
+    const claudeConfigPath = path.join(runDir, 'overseer-claude-mcp.json');
+    const agySettingsPath = path.join(runDir, 'overseer-agy-settings.json');
+    const claudeConfig = JSON.stringify({ mcpServers: { jscode: { type: 'http', url } } }, null, 2);
+    const agyMcpConfig = JSON.stringify({ mcpServers: { jscode: { serverUrl: url } } }, null, 2);
+    // Headless agy denies MCP calls it cannot ask about, so allow the jscode tools for this session only.
+    const agySettings = JSON.stringify({ permissions: { allow: ['mcp(jscode/*)'] } }, null, 2);
+
+    await Promise.all([
+      fsp.writeFile(claudeConfigPath, claudeConfig, { mode: 0o600 }),
+      fsp.writeFile(path.join(agyConfigDir, 'mcp_config.json'), agyMcpConfig, { mode: 0o600 }),
+      fsp.writeFile(agySettingsPath, agySettings, { mode: 0o600 }),
+    ]);
+
+    const config: OverseerMcpConfig = {
+      url,
+      claudeConfigPath,
+      agySettingsPath,
+      agyWorkspace: OVERSEER_AGY_WORKSPACE,
+    };
+    this.overseerMcpCache = { port, config };
+    return config;
   }
 
   /** Synchronous, so nothing can end the terminal between the caller's checks and this. */

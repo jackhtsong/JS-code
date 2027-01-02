@@ -329,7 +329,7 @@ test('pickTargetAgentTerminal: prefers focused running agent in active tab and f
   assert.equal(pickTargetAgentTerminal(panes, 'tab-1', 'term-agy')?.id, 'term-codex');
 });
 
-test('pickTargetAgentTerminal: ignores shell, custom, exited, minimized, chat-mode, non-terminal, and other-tab panes', () => {
+test('pickTargetAgentTerminal: ignores shell, custom, exited, minimized, non-terminal, and other-tab panes', () => {
   const ineligiblePanes = [
     {
       kind: 'terminal',
@@ -372,16 +372,6 @@ test('pickTargetAgentTerminal: ignores shell, custom, exited, minimized, chat-mo
       minimized: true,
     },
     {
-      kind: 'terminal',
-      id: 'p-chat',
-      tabId: 'tab-1',
-      label: 'Claude chat',
-      status: 'running',
-      cliKind: 'claude',
-      viewMode: 'chat',
-      minimized: false,
-    },
-    {
       kind: 'editor',
       id: 'p-editor',
       tabId: 'tab-1',
@@ -404,7 +394,6 @@ test('pickTargetAgentTerminal: ignores shell, custom, exited, minimized, chat-mo
   assert.equal(pickTargetAgentTerminal(ineligiblePanes, 'tab-1', 'p-shell'), null);
   assert.equal(pickTargetAgentTerminal(ineligiblePanes, 'tab-1', 'p-custom'), null);
   assert.equal(pickTargetAgentTerminal(ineligiblePanes, 'tab-1', 'p-exited'), null);
-  assert.equal(pickTargetAgentTerminal(ineligiblePanes, 'tab-1', 'p-chat'), null);
   assert.equal(pickTargetAgentTerminal(ineligiblePanes, 'tab-1', 'p-other-tab'), null);
 });
 

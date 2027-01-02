@@ -1,7 +1,36 @@
-import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog } from '../types';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { codexUsage } from '../usage';
+import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog, CliModelOption } from '../types';
 
 function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+function fileChangePaths(changes: unknown): string {
+  if (!Array.isArray(changes)) return '';
+  return changes
+    .map((c) => (c && typeof c === 'object' ? String((c as { path?: unknown }).path ?? '') : ''))
+    .filter(Boolean)
+    .join(', ');
+}
+
+function summarizeArgs(args: unknown): string {
+  if (!args || typeof args !== 'object') return typeof args === 'string' ? args.slice(0, 140) : '';
+  const obj = args as Record<string, unknown>;
+  for (const key of ['file_path', 'path', 'command', 'pattern', 'query', 'url']) {
+    if (typeof obj[key] === 'string' && obj[key]) return String(obj[key]).slice(0, 140);
+  }
+  const raw = JSON.stringify(obj);
+  return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
+}
+
+function mcpToolName(item: Record<string, unknown>): string {
+  const server = typeof item.server === 'string' ? item.server : '';
+  const tool = typeof item.tool === 'string' ? item.tool : '';
+  if (server && tool) return `mcp__${server}__${tool}`;
+  return tool || server || 'mcp';
 }
 
 const CODEX_CATALOG: CliModelCatalog = {
@@ -29,21 +58,69 @@ const CODEX_CATALOG: CliModelCatalog = {
   defaultMode: 'workspace-write',
 };
 
+async function loadCachedCodexModels(): Promise<CliModelOption[] | null> {
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const cachePath = path.join(codexHome, 'models_cache.json');
+  try {
+    const raw = JSON.parse(await fs.promises.readFile(cachePath, 'utf8')) as {
+      models?: unknown;
+    } | null;
+    if (!raw || !Array.isArray(raw.models)) return null;
+
+    const seen = new Set<string>();
+    const models: CliModelOption[] = [];
+    for (const entry of raw.models) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as {
+        slug?: unknown;
+        display_name?: unknown;
+        visibility?: unknown;
+      };
+      if (item.visibility === 'hide') continue;
+      const slug = typeof item.slug === 'string' ? item.slug.trim() : '';
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      const label =
+        typeof item.display_name === 'string' && item.display_name.trim()
+          ? item.display_name.trim()
+          : slug;
+      models.push({ id: slug, label });
+    }
+
+    if (models.length === 0) return null;
+    return [{ id: '', label: 'Default' }, ...models];
+  } catch {
+    return null;
+  }
+}
+
 export const codexAdapter: AgentChatAdapter = {
   kind: 'codex',
 
   async getModels(): Promise<CliModelCatalog> {
-    return CODEX_CATALOG;
+    const models = await loadCachedCodexModels();
+    return models ? { ...CODEX_CATALOG, models } : CODEX_CATALOG;
   },
 
   buildCommand(opts: AgentTurnOptions): { command: string } {
+    const prompt =
+      opts.systemPrompt && !opts.sessionId
+        ? `<instructions>\n${opts.systemPrompt}\n</instructions>\n\n${opts.prompt}`
+        : opts.prompt;
     const parts = ['codex', 'exec', '--json'];
     if (opts.model) parts.push('--model', shQuote(opts.model));
-    if (opts.effort) parts.push('-c', shQuote(`model_reasoning_effort=${opts.effort}`));
+    if (opts.effort) parts.push('--effort', shQuote(opts.effort));
     if (opts.mode === 'full-auto') {
-      parts.push('--full-auto');
+      parts.push('--approve-for-me');
     } else if (opts.mode) {
       parts.push('-s', shQuote(opts.mode));
+    }
+    // Codex refuses folders without Git, where edits can't be undone. Read-only makes none.
+    if (opts.mode === 'read-only') parts.push('--skip-git-repo-check');
+    if (opts.mcp?.url) {
+      parts.push('-c', shQuote(`mcp_servers.jscode.url="${opts.mcp.url}"`));
+      // `codex exec` cannot ask, so without this it cancels every call to the jscode tools.
+      parts.push('-c', shQuote('mcp_servers.jscode.default_tools_approval_mode="approve"'));
     }
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
@@ -51,7 +128,7 @@ export const codexAdapter: AgentChatAdapter = {
     // `resume` rejects -s and --add-dir, so it comes after the options of `exec`.
     if (opts.sessionId) parts.push('resume', shQuote(opts.sessionId));
     // After `--`, a prompt that starts with a dash is not read as an option.
-    parts.push('--', shQuote(opts.prompt));
+    parts.push('--', shQuote(prompt));
     return { command: parts.join(' ') };
   },
 
@@ -72,13 +149,46 @@ export const codexAdapter: AgentChatAdapter = {
 
     if (msg.type === 'item.started' && msg.item && typeof msg.item === 'object') {
       const item = msg.item as Record<string, unknown>;
+      const toolId = typeof item.id === 'string' ? item.id : `${String(item.type ?? 'tool')}-${Date.now()}`;
       if (item.type === 'command_execution' && typeof item.command === 'string') {
         events.push({
           id,
           type: 'tool_use',
-          toolId: typeof item.id === 'string' ? item.id : `cmd-${Date.now()}`,
+          toolId,
           name: 'Shell',
           inputSummary: item.command.slice(0, 140),
+        });
+      } else if (item.type === 'file_change') {
+        events.push({
+          id,
+          type: 'tool_use',
+          toolId,
+          name: 'Edit',
+          inputSummary: fileChangePaths(item.changes).slice(0, 140),
+        });
+      } else if (item.type === 'mcp_tool_call') {
+        events.push({
+          id,
+          type: 'tool_use',
+          toolId,
+          name: mcpToolName(item),
+          inputSummary: summarizeArgs(item.arguments),
+        });
+      } else if (item.type === 'web_search') {
+        events.push({
+          id,
+          type: 'tool_use',
+          toolId,
+          name: 'WebSearch',
+          inputSummary: typeof item.query === 'string' ? item.query.slice(0, 140) : '',
+        });
+      } else if (item.type === 'todo_list') {
+        events.push({
+          id,
+          type: 'tool_use',
+          toolId,
+          name: 'TodoWrite',
+          inputSummary: '',
         });
       }
       return events;
@@ -102,29 +212,59 @@ export const codexAdapter: AgentChatAdapter = {
           outputSummary: output.slice(0, 400),
         });
       } else if (item.type === 'file_change' && Array.isArray(item.changes)) {
-        const paths = item.changes
-          .map((c) => (c && typeof c === 'object' ? String((c as { path?: unknown }).path ?? '') : ''))
-          .filter(Boolean)
-          .join(', ');
+        const toolId = typeof item.id === 'string' ? item.id : `file-${Date.now()}`;
+        const paths = fileChangePaths(item.changes);
         events.push({
           id,
           type: 'tool_use',
-          toolId: typeof item.id === 'string' ? item.id : `file-${Date.now()}`,
+          toolId,
           name: 'Edit',
           inputSummary: paths.slice(0, 140),
+        });
+        events.push({
+          id,
+          type: 'tool_result',
+          toolId,
+          ok: item.status !== 'failed',
+          outputSummary: '',
+        });
+      } else if (item.type === 'mcp_tool_call') {
+        const toolId = typeof item.id === 'string' ? item.id : `mcp-${Date.now()}`;
+        const errObj = item.error as { message?: unknown } | string | undefined;
+        const errMsg =
+          typeof errObj === 'string'
+            ? errObj
+            : errObj && typeof errObj.message === 'string'
+              ? errObj.message
+              : '';
+        const res = item.result;
+        const out = typeof res === 'string' ? res : res !== undefined ? JSON.stringify(res) : '';
+        events.push({
+          id,
+          type: 'tool_result',
+          toolId,
+          ok: item.status !== 'failed' && !errMsg,
+          outputSummary: (errMsg || out).slice(0, 400),
+        });
+      } else if (item.type === 'web_search' || item.type === 'todo_list') {
+        const toolId = typeof item.id === 'string' ? item.id : `${item.type}-${Date.now()}`;
+        events.push({
+          id,
+          type: 'tool_result',
+          toolId,
+          ok: true,
+          outputSummary: '',
         });
       }
       return events;
     }
 
     if (msg.type === 'turn.completed') {
-      const usage = msg.usage as { input_tokens?: number; output_tokens?: number } | undefined;
       events.push({
         id,
         type: 'turn_done',
-        usage: usage
-          ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }
-          : undefined,
+        usage: codexUsage(msg.usage as Record<string, unknown> | undefined),
+        usageIsTotal: true,
       });
       return events;
     }

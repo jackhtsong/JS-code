@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useModuleApi, type BasePane } from '../../core';
 import type { DropZone, WorkspaceTab } from '../../types';
+import { moveTab } from './moveTab';
 
 export const MAX_VISIBLE_PANES = 4;
 const INITIAL_TAB_ID = 'tab_1';
@@ -72,6 +73,9 @@ export interface WorkspaceController<TPane extends BasePane = BasePane> {
   handleRenamePane: (id: string, nextLabel: string) => void;
   handleClose: (id: string) => void;
   createTabWithTitle: (title: string, opts?: AddOptions) => string;
+  tabsRef: React.MutableRefObject<WorkspaceTab[]>;
+  selectTab: (tabId: string) => void;
+  renameTab: (tabId: string, title: string) => void;
 }
 
 export function useWorkspace<TPane extends BasePane>() {
@@ -150,6 +154,10 @@ export function useWorkspace<TPane extends BasePane>() {
     const trimmed = title.trim();
     if (!trimmed) return;
     setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, title: trimmed } : t)));
+  }, []);
+
+  const reorderTab = useCallback((tabId: string, beforeId: string | null) => {
+    setTabs((prev) => moveTab(prev, tabId, beforeId));
   }, []);
 
   const addPane = useCallback((newPane: TPane, opts?: AddOptions) => {
@@ -469,8 +477,11 @@ export function useWorkspace<TPane extends BasePane>() {
       handleRenamePane,
       handleClose,
       createTabWithTitle,
+      tabsRef,
+      selectTab,
+      renameTab,
     }),
-    [addPane, focusExistingPane, replacePane, handleRenamePane, handleClose, createTabWithTitle]
+    [addPane, focusExistingPane, replacePane, handleRenamePane, handleClose, createTabWithTitle, selectTab, renameTab]
   );
 
   return {
@@ -499,6 +510,7 @@ export function useWorkspace<TPane extends BasePane>() {
     createTabWithTitle,
     selectTab,
     renameTab,
+    reorderTab,
     requestCloseTab,
     cancelCloseTab,
     confirmCloseTab,

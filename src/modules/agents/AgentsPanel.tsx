@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import type { WorkspacePane } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { AgentDiagram } from './AgentDiagram';
@@ -18,19 +18,12 @@ const WaitTime: React.FC<{ since: number }> = ({ since }) => {
 interface AgentsPanelProps {
   panes: WorkspacePane[];
   onOpenAgent: (id: string) => void;
-  onClose: () => void;
 }
 
-export const AgentsPanel: React.FC<AgentsPanelProps> = ({ panes, onOpenAgent, onClose }) => {
+export const AgentsPanel: React.FC<AgentsPanelProps> = ({ panes, onOpenAgent }) => {
   const agents = runningAgents(panes);
   return (
     <aside className="gh-panel agents-panel" aria-label="Agents">
-      <div className="agents-header">
-        <span>Agents</span>
-        <button className="icon-btn" onClick={onClose} title="Close agents">
-          <X size={13} />
-        </button>
-      </div>
       {agents.length > 0 ? (
         <div className="agents-list">
           {agents.map(({ session, state, label, task, step, subagents }) => {

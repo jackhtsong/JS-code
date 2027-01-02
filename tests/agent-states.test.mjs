@@ -33,7 +33,8 @@ const CASES = [
   ['with an open question', { chatState: report(false, true) }, 'feedback', 'Feedback', 'Editing login.ts'],
   ['done, with no current step', { chatState: report(true, false) }, 'idle', 'Idle', null],
   ['between steps', { chatState: report(false, false, { step: null }) }, 'working', 'Thinking', null],
-  ['of agy at work', { cliKind: 'agy', chatState: report(false, false, { step: null }) }, 'working', 'Working', null],
+  ['of agy at work', { cliKind: 'agy', chatState: report(false, false, { step: null }) }, 'working', 'Thinking', null],
+  ['of codex at work', { cliKind: 'codex', chatState: report(false, false, { step: { tool: 'apply_patch', detail: '/repo/src/login.ts' } }) }, 'working', 'Implementing', 'Editing login.ts'],
   ['waiting for subagents', { chatState: report(false, false, { step: null, subagents }) }, 'working', 'Delegating', null],
   ['in chat mode before any message', chat(undefined), 'idle', 'Idle', null],
   ['in chat mode during a reply', chat({ replying: true, ...work }), 'working', 'Implementing', 'Editing login.ts'],
@@ -67,8 +68,11 @@ test('each step is labelled with its kind of work', () => {
     ['Bash', 'npm install react', 'Running'],
     ['Read', '/a.ts', 'Investigating'],
     ['Write', '/a.ts', 'Implementing'],
+    ['apply_patch', '/a.ts', 'Implementing'],
     ['TodoWrite', '{}', 'Planning'],
+    ['update_steps', '{}', 'Planning'],
     ['Agent', '{}', 'Delegating'],
+    ['invoke_subagent', '{}', 'Delegating'],
     ['mcp__linear__search', '{}', 'Working'],
   ];
   for (const [tool, detail, expected] of steps) {
@@ -94,6 +98,8 @@ test('steps read as plain activities', () => {
     ['mcp__linear__search_issues', '{"q":"x"}', 'Using linear search_issues'],
     ['TodoWrite', '{"todos":[]}', 'Using TodoWrite'],
     ['Agent', '{"description":"x"}', 'Starting a subagent'],
+    ['invoke_subagent', '{"Role":"Researcher"}', 'Starting a subagent'],
+    ['apply_patch', '/a/b/App.tsx', 'Editing App.tsx'],
   ];
   for (const [tool, detail, expected] of steps) assert.equal(describeStep({ tool, detail }), expected);
 });

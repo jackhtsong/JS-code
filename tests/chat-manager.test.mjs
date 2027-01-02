@@ -76,7 +76,8 @@ function setup(t, waitForPtyExit = async () => true) {
 const say = (...messages) => messages.map((m) => `printf '%s\\n' '${JSON.stringify(m)}'`).join('\n');
 const thread = (thread_id) => ({ type: 'thread.started', thread_id });
 const message = (text) => ({ type: 'item.completed', item: { type: 'agent_message', text } });
-const DONE = { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 5 } };
+const done = (input_tokens, output_tokens) => ({ type: 'turn.completed', usage: { input_tokens, output_tokens } });
+const DONE = done(3, 5);
 // Gives up after a while, so that a failing test leaves no process behind.
 const loopWhile = (condition) => `n=0; while ${condition} && [ $n -lt 400 ]; do n=$((n+1)); sleep 0.02; done`;
 const UNTIL_RELEASED = loopWhile('[ ! -e release ]');
@@ -86,7 +87,8 @@ const ID_2 = '22222222-2222-4222-8222-222222222222';
 test('every event carries the turn that caused it, and a turn is done once', async (t) => {
   const { send, exited, events } = setup(t);
   for (const turn of [7, 8]) {
-    await send(turn, say(thread(ID_1), message(`answer ${turn}`), DONE));
+    // Codex reports the whole thread.
+    await send(turn, say(thread(ID_1), message(`answer ${turn}`), turn === 7 ? DONE : done(6, 10)));
     await exited(turn);
   }
   assert.deepEqual(
@@ -253,4 +255,92 @@ test('closing a pane ends a CLI that ignores interrupts, and silences it', async
   manager.kill('p');
   assert.equal(await agentChats.waitForChatExit('p', 5000), true);
   assert.deepEqual(events, []);
+});
+
+test('codex deduplicates identical error and turn.failed messages in a turn, omits stderr fallback, and keeps distinct errors', async (t) => {
+  const { send, exited, turnEvents } = setup(t);
+  await send(
+    1,
+    `echo 'codex startup banner' >&2
+${say(
+  { type: 'error', message: 'Rate limited' },
+  { type: 'turn.failed', error: { message: 'Rate limited' } }
+)}
+exit 1`
+  );
+  await exited(1);
+  assert.deepEqual(turnEvents(1), [
+    { id: 'p', type: 'error', message: 'Rate limited', turn: 1 },
+    { id: 'p', type: 'turn_done', turn: 1 },
+    { id: 'p', type: 'exit', exitCode: 1, turn: 1 },
+  ]);
+
+  await send(
+    2,
+    say(
+      { type: 'error', message: 'Rate limited' },
+      { type: 'turn.failed', error: { message: 'Rate limited' } },
+      { type: 'error', message: 'Connection closed' }
+    )
+  );
+  await exited(2);
+  assert.deepEqual(
+    turnEvents(2).filter((e) => e.type === 'error'),
+    [
+      { id: 'p', type: 'error', message: 'Rate limited', turn: 2 },
+      { id: 'p', type: 'error', message: 'Connection closed', turn: 2 },
+    ]
+  );
+});
+
+const usageOf = (events) => events.find((e) => e.type === 'turn_done')?.usage;
+
+test('tokens of a stopped codex turn make the next count an estimate, and only that one', async (t) => {
+  const { send, exited, turnEvents, manager, agentChats, log } = setup(t);
+  await send(1, say(thread(ID_1), done(10, 2)));
+  await exited(1);
+  assert.deepEqual(usageOf(turnEvents(1)), { inputTokens: 10, outputTokens: 2 });
+  await send(2, `${say(thread(ID_1))}\necho up >> log\n${UNTIL_RELEASED}`);
+  await until(() => log().length > 0, 'the second turn');
+  manager.abort('p');
+  await agentChats.waitForChatExit('p', 5000);
+  await send(3, say(thread(ID_1), done(40, 8)));
+  await exited(3);
+  assert.deepEqual(usageOf(turnEvents(3)), { inputTokens: 30, outputTokens: 6, estimated: true });
+  await send(4, say(thread(ID_1), done(45, 9)));
+  await exited(4);
+  assert.deepEqual(usageOf(turnEvents(4)), { inputTokens: 5, outputTokens: 1 });
+});
+
+test('agy turns count the steps of the turn, not the conversation total', async (t) => {
+  const { send, exited, turnEvents } = setup(t);
+  const step = (i, input_tokens, output_tokens, cache_read_tokens = 0) => ({
+    event: 'step_update',
+    step_update: {
+      step_index: i,
+      step_type: 'agent_response',
+      state: 'DONE',
+      usage: { input_tokens, output_tokens, cache_read_tokens },
+    },
+  });
+  await send(
+    1,
+    say(step(1, 100, 10), step(2, 20, 5, 80), {
+      event: 'result',
+      result: { conversation_id: ID_1, status: 'SUCCESS', usage: { input_tokens: 999, output_tokens: 999 } },
+    }),
+    { cliKind: 'agy' }
+  );
+  await exited(1);
+  assert.deepEqual(usageOf(turnEvents(1)), { inputTokens: 200, cachedInputTokens: 80, outputTokens: 15 });
+  assert.ok(!turnEvents(1).some((e) => e.type === 'usage'));
+});
+
+test('the transcript holds both sides of a chat until it is closed', async (t) => {
+  const { send, exited, manager } = setup(t);
+  await send(1, say(message('the answer'), DONE));
+  await exited(1);
+  assert.match(manager.transcript('p'), /the answer/);
+  manager.kill('p');
+  assert.equal(manager.transcript('p'), undefined);
 });

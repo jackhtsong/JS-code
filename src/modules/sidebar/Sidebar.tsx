@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Folder,
   FolderPlus,
@@ -17,12 +17,32 @@ import {
   Pencil,
   PanelLeftClose,
   Workflow,
+  Bot,
+  Play,
+  RotateCcw,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Unlink,
 } from 'lucide-react';
 import { useModuleApi } from '../../core';
-import { ActiveTerminalScope, CliKind, DirEntry, GitChangedFile } from '../../types';
+import {
+  ActiveTerminalScope,
+  CliKind,
+  DevServerCommandConfig,
+  DevServerInfo,
+  DirEntry,
+  GitChangedFile,
+  TerminalSession,
+  CLI_PRESETS,
+  displayCliKind,
+} from '../../types';
+import { describeAgent, isRunningAgent } from '../agents/agentStates';
+import { agentsOnScope } from '../terminal/launchPlan';
 import { CliIcon } from '../../components/CliIcons';
 import { UsageBar } from './UsageBar';
-import { basename, dirname, trimTrailingSep } from '../../paths';
+import { basename, dirname } from '../../paths';
+import { IS_MAC } from '../../keybindings';
 import { useScrollHover } from '../../hooks/useScrollHover';
 
 interface SidebarProps {
@@ -30,7 +50,21 @@ interface SidebarProps {
   pinnedRoots: string[];
   showHiddenFiles: boolean;
   activeTerminalScope: ActiveTerminalScope | null;
-  cliCountByDir: Record<string, number>;
+  /** Every terminal and agent, oldest first. */
+  sessions: TerminalSession[];
+  inactiveRoots: string[];
+  /** Extra folders of each pinned root. */
+  attachedFolders: Record<string, string[]>;
+  onSetRootActive: (rootPath: string, active: boolean) => void;
+  /** Resolves to whether a folder was attached. */
+  onAttachFolder: (rootPath: string) => Promise<boolean>;
+  onDetachFolder: (rootPath: string, folder: string) => void;
+  onOpenSession: (id: string) => void;
+  overseerName: string;
+  overseerIcon?: string;
+  overseerOpen: boolean;
+  devServers: DevServerInfo[];
+  devServerCommands: Record<string, DevServerCommandConfig>;
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onPinRoot: () => void;
@@ -39,6 +73,10 @@ interface SidebarProps {
   onOpenCustomCmd: (targetPath: string, opts?: { isFile?: boolean }) => void;
   onOpenNewFolder: (parentDir: string) => void;
   onCollapse: () => void;
+  onToggleOverseer: () => void;
+  onStartDevServer: (rootPath: string) => void;
+  onOpenDevServerUrl: (url: string) => void;
+  onRedetectDevServer: (rootPath: string) => void;
 }
 
 interface ContextMenuState {
@@ -48,7 +86,13 @@ interface ContextMenuState {
   isDirectory: boolean;
   isRoot: boolean;
   isEmptySpace?: boolean;
+  /** The pinned root this folder is attached to. */
+  attachedTo?: string;
 }
+
+type AgentCli = 'agy' | 'claude' | 'codex';
+const AGENT_CLIS: AgentCli[] = ['agy', 'claude', 'codex'];
+const isAgentCli = (kind: CliKind): kind is AgentCli => AGENT_CLIS.includes(kind as AgentCli);
 
 interface InlineCreateState {
   parentPath: string;
@@ -122,7 +166,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pinnedRoots,
   showHiddenFiles,
   activeTerminalScope,
-  cliCountByDir,
+  sessions,
+  inactiveRoots,
+  attachedFolders,
+  onSetRootActive,
+  onAttachFolder,
+  onDetachFolder,
+  onOpenSession,
+  overseerName,
+  overseerIcon,
+  overseerOpen,
+  devServers,
+  devServerCommands,
   onWidthChange,
   onWidthCommit,
   onPinRoot,
@@ -131,6 +186,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCustomCmd,
   onOpenNewFolder,
   onCollapse,
+  onToggleOverseer,
+  onStartDevServer,
+  onOpenDevServerUrl,
+  onRedetectDevServer,
 }) => {
   const api = useModuleApi();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -138,6 +197,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const [inlineRename, setInlineRename] = useState<InlineRenameState | null>(null);
+  /** Projects with attached folders, which open and close apart from their root folder. */
+  const [openProjects, setOpenProjects] = useState<Record<string, boolean>>({});
+  const [showInactive, setShowInactive] = useState(false);
   const [draggingResize, setDraggingResize] = useState(false);
 
   const [fileGitMap, setFileGitMap] = useState<Map<string, FileGitMeta>>(() => new Map());
@@ -149,13 +211,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useScrollHover(treeRef, '.tree-row:not(.inline-create-row):not(:has(.tree-inline-input))');
 
-  const onLaunchCli = (targetPath: string, cliKind: CliKind, opts?: { isFile?: boolean }) => {
-    api.commands.execute(
-      'terminal:launch',
-      opts?.isFile
-        ? { cwd: dirname(targetPath), cliKind, initialFile: targetPath }
-        : { cwd: targetPath, cliKind }
+  const onLaunchCli = (
+    targetPath: string,
+    cliKind: CliKind,
+    opts?: { isFile?: boolean; fresh?: boolean }
+  ) => {
+    if (isAgentCli(cliKind)) {
+      api.commands.execute('agent:launch', { path: targetPath, cliKind, ...opts });
+    } else {
+      api.commands.execute(
+        'terminal:launch',
+        opts?.isFile
+          ? { cwd: dirname(targetPath), cliKind, initialFile: targetPath }
+          : { cwd: targetPath, cliKind }
+      );
+    }
+  };
+
+  /** The CLIs a click would take the user back to, instead of starting a new session. */
+  const openClisOn = (targetPath: string): AgentCli[] => {
+    const open = agentsOnScope(sessions, normalizePath(targetPath)).filter(
+      (p) => p.lineage.kind !== 'overseer'
     );
+    return AGENT_CLIS.filter((cli) => open.some((p) => p.cliKind === cli));
   };
   const onOpenFile = (filePath: string) => api.files.open(filePath);
   const onOpenDiff = (repoRoot: string, file: GitChangedFile) =>
@@ -176,16 +254,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [api, showHiddenFiles]
   );
 
+  const allRoots = useMemo(
+    () => [...new Set([...pinnedRoots, ...pinnedRoots.flatMap((root) => attachedFolders[root] ?? [])])],
+    [pinnedRoots, attachedFolders]
+  );
+
   const loadGitStatuses = useCallback(async () => {
     const seq = ++gitSeqRef.current;
-    if (pinnedRoots.length === 0) {
+    if (allRoots.length === 0) {
       setFileGitMap(new Map());
       setDirGitMap(new Map());
       return;
     }
     {
       const results = await Promise.all(
-        pinnedRoots.map((root) => api.host.git.getChanges(root).catch(() => null))
+        allRoots.map((root) => api.host.git.getChanges(root).catch(() => null))
       );
       const nextFiles = new Map<string, FileGitMeta>();
       const nextDirs = new Map<string, GitChangedFile['status']>();
@@ -214,7 +297,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setFileGitMap(nextFiles);
       setDirGitMap(nextDirs);
     }
-  }, [api, pinnedRoots]);
+  }, [api, allRoots]);
 
   useEffect(() => {
     const dirsToRefresh = new Set<string>();
@@ -225,7 +308,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       loadDir(dir);
     });
     loadGitStatuses();
-  }, [pinnedRoots, showHiddenFiles, loadDir, loadGitStatuses]);
+  }, [allRoots, showHiddenFiles, loadDir, loadGitStatuses]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -260,8 +343,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Watch .git directories for pinned roots so commits/pushes/checkouts refresh automatically
   useEffect(() => {
-    void api.host.git.watchRoots(pinnedRoots);
-  }, [api, pinnedRoots]);
+    void api.host.git.watchRoots(allRoots);
+  }, [api, allRoots]);
 
   useEffect(() => {
     return () => {
@@ -337,26 +420,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderFolderLaunchers = (targetPath: string, isDirectory = true) => {
     const launchOpts = isDirectory ? undefined : { isFile: true };
     const scopeHint = isDirectory ? '' : ' for this file';
+    const open = openClisOn(targetPath);
+    const agentTitle = (cli: AgentCli) =>
+      open.includes(cli)
+        ? `Go to the open ${cli} session${scopeHint}. ${IS_MAC ? 'Option' : 'Alt'}-click starts a new one`
+        : `Launch ${cli}${scopeHint}`;
     return (
       <div className="folder-launchers" onClick={(e) => e.stopPropagation()}>
         <button
           className="cli-mini-btn agy"
-          title={`Launch agy${scopeHint}`}
-          onClick={() => onLaunchCli(targetPath, 'agy', launchOpts)}
+          title={agentTitle('agy')}
+          onClick={(e) => onLaunchCli(targetPath, 'agy', { ...launchOpts, fresh: e.altKey })}
         >
           <CliIcon kind="agy" size={13} />
         </button>
         <button
           className="cli-mini-btn claude"
-          title={`Launch claude${scopeHint}`}
-          onClick={() => onLaunchCli(targetPath, 'claude', launchOpts)}
+          title={agentTitle('claude')}
+          onClick={(e) => onLaunchCli(targetPath, 'claude', { ...launchOpts, fresh: e.altKey })}
         >
-          <CliIcon kind="claude" size={12} />
+          <CliIcon kind="claude" size={13} />
         </button>
         <button
           className="cli-mini-btn codex"
-          title={`Launch codex${scopeHint}`}
-          onClick={() => onLaunchCli(targetPath, 'codex', launchOpts)}
+          title={agentTitle('codex')}
+          onClick={(e) => onLaunchCli(targetPath, 'codex', { ...launchOpts, fresh: e.altKey })}
         >
           <CliIcon kind="codex" size={13} />
         </button>
@@ -483,6 +571,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
+  /** The sessions on a folder or file. A closed folder also answers for everything inside it. */
+  const renderSessions = (targetPath: string, depth: number, includeInside: boolean) => {
+    const norm = normalizePath(targetPath);
+    const shown = sessions.filter((p) => {
+      const scope = p.permittedPaths[0]?.path;
+      return scope === norm || (includeInside && scope?.startsWith(`${norm}/`));
+    });
+    return shown.map((p) => {
+      const agent = isRunningAgent(p) ? describeAgent(p) : null;
+      const kind = displayCliKind(p);
+      const label = agent?.label || (p.status === 'running' ? 'Open' : 'Exited');
+      return (
+        <button
+          key={p.id}
+          type="button"
+          className="tree-session"
+          style={{ paddingLeft: 8 + depth * 14 }}
+          data-state={agent?.state ?? undefined}
+          onClick={() => onOpenSession(p.id)}
+          onContextMenu={(e) => e.stopPropagation()}
+          title={[`Go to ${p.label}`, agent?.task, agent?.step].filter(Boolean).join('\n')}
+        >
+          <span className="tree-session-icon" style={{ color: CLI_PRESETS[kind].accent }}>
+            <CliIcon kind={kind} size={12} />
+          </span>
+          <span className="tree-session-name">{p.label}</span>
+          <span className="tree-session-state">{label}</span>
+          <ArrowUpRight size={12} className="tree-session-go" />
+        </button>
+      );
+    });
+  };
+
   const renderInlineCreateRow = (parentPath: string, depth: number) => {
     if (!inlineCreate || inlineCreate.parentPath !== parentPath) return null;
     const paddingLeft = 8 + depth * 14;
@@ -520,7 +641,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const content = (
       <>
         {renderInlineCreateRow(parentPath, depth)}
-        {renderChildren(parentPath, depth)}
+        {renderEntries(childrenMap[parentPath] || [], depth)}
       </>
     );
     const role = getPermittedRole(parentPath);
@@ -540,16 +661,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return content;
   };
 
-  const renderChildren = (parentPath: string, depth: number) => {
-    const entries = childrenMap[parentPath] || [];
-    return entries.map((entry) => {
+  const renderEntries = (entries: DirEntry[], depth: number, attachedTo?: string) =>
+    entries.map((entry) => {
       const paddingLeft = 8 + depth * 14;
       if (entry.isDirectory) {
         const isOpen = Boolean(expanded[entry.path]);
         const dirStatus = dirGitMap.get(entry.path);
         const role = getPermittedRole(entry.path);
         const locked = role !== null;
-        const cliCount = cliCountByDir[trimTrailingSep(entry.path) || entry.path] || 0;
         const row = (
           <div
             className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
@@ -567,7 +686,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 y: e.clientY,
                 path: entry.path,
                 isDirectory: true,
-                isRoot: false,
+                isRoot: entry.path === attachedTo,
+                attachedTo: entry.path === attachedTo ? undefined : attachedTo,
               });
             }}
           >
@@ -610,11 +730,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {entry.name}
               </span>
             )}
-            {cliCount > 0 && (
-              <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
-                {cliCount}
-              </span>
-            )}
             {dirStatus && (
               <span
                 className="tree-git-dot"
@@ -633,6 +748,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               style={getAccentStyle({})}
             >
               {row}
+              {renderSessions(entry.path, depth + 1, false)}
               {renderSubtree(entry.path, depth + 1)}
             </div>
           );
@@ -640,6 +756,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return (
           <React.Fragment key={entry.path}>
             {row}
+            {renderSessions(entry.path, depth + 1, !isOpen)}
             {isOpen && renderSubtree(entry.path, depth + 1)}
           </React.Fragment>
         );
@@ -648,10 +765,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const fileMeta = fileGitMap.get(entry.path);
       const fileRole = getPermittedRole(entry.path);
       const lockedFile = fileRole !== null;
-      const cliCount = cliCountByDir[normalizePath(entry.path)] || 0;
       return (
+        <React.Fragment key={entry.path}>
         <div
-          key={entry.path}
           className={`tree-row file-row${lockedFile ? ' cli-locked' : ''}${fileRole === 'added' ? ' cli-added' : ''}`}
           style={
             lockedFile
@@ -712,11 +828,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {entry.name}
             </span>
           )}
-          {cliCount > 0 && (
-            <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} active here`}>
-              {cliCount}
-            </span>
-          )}
           {fileMeta && (
             <span
               className="tree-git-dot file-dot"
@@ -730,11 +841,155 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
           {inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path, false)}
         </div>
+          {renderSessions(entry.path, depth + 1, false)}
+        </React.Fragment>
       );
     });
+
+  const renderRoot = (rootPath: string) => {
+    const attached = attachedFolders[rootPath] ?? [];
+    // With attached folders, the project lists its root folder next to them.
+    const isGroup = attached.length > 0;
+    const isOpen = Boolean(isGroup ? openProjects[rootPath] : expanded[rootPath]);
+    const rootStatus = dirGitMap.get(rootPath);
+    const role = isGroup && isOpen ? null : getPermittedRole(rootPath);
+    const locked = role !== null;
+    const rootRow = (
+      <div
+        className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+        style={
+          locked
+            ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
+            : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
+        }
+        onClick={() =>
+          isGroup
+            ? setOpenProjects((prev) => ({ ...prev, [rootPath]: !isOpen }))
+            : toggleExpand(rootPath)
+        }
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            path: rootPath,
+            isDirectory: true,
+            isRoot: true,
+          });
+        }}
+      >
+        {renderLeadingIcon(
+          rootPath,
+          true,
+          isOpen ? (
+            <OpenFolderIcon color="#ffffff" size={14} />
+          ) : (
+            <ClosedFolderIcon color="#9a9aa8" size={14} />
+          ),
+          isGroup && isOpen
+        )}
+        <span className="tree-name" title={rootPath}>
+          {basename(rootPath)}
+        </span>
+        {rootStatus && (
+          <span
+            className="tree-git-dot"
+            style={{ background: statusDotColor(rootStatus) }}
+            title={rootStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
+          />
+        )}
+        {!(isGroup && isOpen) && renderFolderLaunchers(rootPath)}
+      </div>
+    );
+    const attachRow = isOpen && (
+      <button
+        type="button"
+        className="tree-attach"
+        onClick={() =>
+          void onAttachFolder(rootPath).then((added) => {
+            if (added) setOpenProjects((prev) => ({ ...prev, [rootPath]: true }));
+          })
+        }
+      >
+        <Plus size={12} />
+        Attach folder
+      </button>
+    );
+    return (
+      <div className="root-section" key={rootPath}>
+        {isGroup ? (
+          <>
+            {rootRow}
+            {isOpen
+              ? renderEntries(
+                  [rootPath, ...attached].map((path) => ({
+                    name: basename(path) || path,
+                    path,
+                    isDirectory: true,
+                  })),
+                  1,
+                  rootPath
+                )
+              : [rootPath, ...attached].map((path) => (
+                  <React.Fragment key={path}>{renderSessions(path, 1, true)}</React.Fragment>
+                ))}
+          </>
+        ) : locked && isOpen ? (
+          <div
+            className={`cli-scope-block${role === 'added' ? ' cli-added' : ''}`}
+            style={getAccentStyle({})}
+          >
+            {rootRow}
+            {renderSessions(rootPath, 1, false)}
+            {renderSubtree(rootPath, 1)}
+          </div>
+        ) : (
+          <>
+            {rootRow}
+            {renderSessions(rootPath, 1, !isOpen)}
+            {isOpen && renderSubtree(rootPath, 1)}
+          </>
+        )}
+        {attachRow}
+      </div>
+    );
   };
 
+  /** Launching goes back to an open session, so offer a new one next to it. */
+  const renderNewSessionItems = (targetPath: string, isFile: boolean) =>
+    openClisOn(targetPath).map((cli) => (
+      <button
+        key={cli}
+        className="context-menu-item"
+        onClick={() => {
+          onLaunchCli(targetPath, cli, { isFile, fresh: true });
+          setContextMenu(null);
+        }}
+      >
+        <span style={{ color: CLI_PRESETS[cli].accent, display: 'inline-flex' }}>
+          <CliIcon kind={cli} size={13} />
+        </span>
+        New {cli} session
+      </button>
+    ));
+
+  const inactive = pinnedRoots.filter((r) => inactiveRoots.includes(r));
+
   const contextFileMeta = contextMenu && !contextMenu.isDirectory ? fileGitMap.get(contextMenu.path) : undefined;
+  const contextRootServer =
+    contextMenu && contextMenu.isRoot
+      ? devServers.find((s) => normalizePath(s.projectRoot) === normalizePath(contextMenu.path))
+      : undefined;
+  const contextRootHasCachedCmd = Boolean(
+    contextMenu &&
+      contextMenu.isRoot &&
+      (devServerCommands[contextMenu.path] || devServerCommands[normalizePath(contextMenu.path)])
+  );
+  const contextRootServerActive = Boolean(
+    contextRootServer &&
+      (contextRootServer.status === 'running' || contextRootServer.status === 'starting')
+  );
 
   return (
     <aside
@@ -769,6 +1024,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
+      <div className="sidebar-overseer-section">
+        <button
+          type="button"
+          className={`sidebar-overseer-btn${overseerOpen ? ' active' : ''}`}
+          onClick={onToggleOverseer}
+          title={`Toggle ${overseerName}`}
+        >
+          <span className="sidebar-overseer-icon">
+            {overseerIcon ? (
+              <img src={overseerIcon} alt="" className="sidebar-overseer-icon-img" />
+            ) : (
+              <Bot size={15} />
+            )}
+          </span>
+          <span className="sidebar-overseer-name">{overseerName}</span>
+        </button>
+      </div>
+
       <div
         ref={treeRef}
         className="sidebar-tree"
@@ -794,79 +1067,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         ) : (
-          pinnedRoots.map((rootPath) => {
-            const isOpen = Boolean(expanded[rootPath]);
-            const rootStatus = dirGitMap.get(rootPath);
-            const role = getPermittedRole(rootPath);
-            const locked = role !== null;
-            const cliCount = cliCountByDir[trimTrailingSep(rootPath) || rootPath] || 0;
-            const rootRow = (
-              <div
-                className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-                style={
-                  locked
-                    ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
-                    : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
-                }
-                onClick={() => toggleExpand(rootPath)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setContextMenu({
-                    x: e.clientX,
-                    y: e.clientY,
-                    path: rootPath,
-                    isDirectory: true,
-                    isRoot: true,
-                  });
-                }}
-              >
-                {renderLeadingIcon(
-                  rootPath,
-                  true,
-                  isOpen ? (
-                    <OpenFolderIcon color="#ffffff" size={14} />
-                  ) : (
-                    <ClosedFolderIcon color="#9a9aa8" size={14} />
-                  )
-                )}
-                <span className="tree-name" title={rootPath}>
-                  {basename(rootPath)}
-                </span>
-                {cliCount > 0 && (
-                  <span className="tree-cli-count" title={`${cliCount} CLI${cliCount > 1 ? 's' : ''} open here`}>
-                    {cliCount}
-                  </span>
-                )}
-                {rootStatus && (
-                  <span
-                    className="tree-git-dot"
-                    style={{ background: statusDotColor(rootStatus) }}
-                    title={rootStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
-                  />
-                )}
-                {renderFolderLaunchers(rootPath)}
-              </div>
-            );
-            return (
-              <div className="root-section" key={rootPath}>
-                {locked && isOpen ? (
-                  <div
-                    className={`cli-scope-block${role === 'added' ? ' cli-added' : ''}`}
-                    style={getAccentStyle({})}
-                  >
-                    {rootRow}
-                    {renderSubtree(rootPath, 1)}
-                  </div>
-                ) : (
-                  <>
-                    {rootRow}
-                    {isOpen && renderSubtree(rootPath, 1)}
-                  </>
-                )}
-              </div>
-            );
-          })
+          <>
+            {pinnedRoots.filter((r) => !inactiveRoots.includes(r)).map(renderRoot)}
+            {inactive.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="tree-inactive-toggle"
+                  aria-expanded={showInactive}
+                  onClick={() => setShowInactive((v) => !v)}
+                >
+                  {showInactive ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  Inactive projects
+                  <span>{inactive.length}</span>
+                </button>
+                {showInactive && inactive.map(renderRoot)}
+              </>
+            )}
+          </>
         )}
       </div>
 
@@ -986,6 +1204,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           ) : contextMenu.isDirectory ? (
             <>
+              {contextMenu.isRoot && (
+                <>
+                  {contextRootServerActive && contextRootServer?.url ? (
+                    <button
+                      className="context-menu-item"
+                      onClick={() => {
+                        onOpenDevServerUrl(contextRootServer.url!);
+                        setContextMenu(null);
+                      }}
+                    >
+                      <span className="context-server-dot running" />
+                      Open Dev Server
+                    </button>
+                  ) : (
+                    <button
+                      className="context-menu-item"
+                      onClick={() => {
+                        onStartDevServer(contextMenu.path);
+                        setContextMenu(null);
+                      }}
+                    >
+                      {contextRootServerActive ? (
+                        <span className="context-server-dot starting" />
+                      ) : (
+                        <Play size={12} style={{ color: '#4ade80' }} />
+                      )}
+                      {contextRootServerActive ? 'Dev Server Starting...' : 'Start Dev Server'}
+                    </button>
+                  )}
+                  {(contextRootHasCachedCmd || contextRootServer) && (
+                    <button
+                      className="context-menu-item"
+                      onClick={() => {
+                        onRedetectDevServer(contextMenu.path);
+                        setContextMenu(null);
+                      }}
+                    >
+                      <RotateCcw size={12} style={{ color: '#a1a1aa' }} />
+                      Reset / Re-detect Dev Server
+                    </button>
+                  )}
+                  <div className="context-menu-sep" />
+                </>
+              )}
               <button
                 className="context-menu-item"
                 onClick={() => {
@@ -1056,6 +1318,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 Launch codex
               </button>
+              {renderNewSessionItems(contextMenu.path, false)}
               <button
                 className="context-menu-item"
                 onClick={() => {
@@ -1139,6 +1402,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 Launch codex
               </button>
+              {renderNewSessionItems(contextMenu.path, true)}
               <button
                 className="context-menu-item"
                 onClick={() => {
@@ -1213,7 +1477,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           )}
 
-          {!contextMenu.isEmptySpace && !contextMenu.isRoot && (
+          {contextMenu.attachedTo && (
+            <>
+              <div className="context-menu-sep" />
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onDetachFolder(contextMenu.attachedTo!, contextMenu.path);
+                  setContextMenu(null);
+                }}
+              >
+                <Unlink size={12} style={{ color: '#a1a1aa' }} />
+                Detach from {basename(contextMenu.attachedTo)}
+              </button>
+            </>
+          )}
+
+          {!contextMenu.isEmptySpace && !contextMenu.isRoot && !contextMenu.attachedTo && (
             <>
               <div className="context-menu-sep" />
               <button
@@ -1249,6 +1529,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {contextMenu.isRoot && (
             <>
               <div className="context-menu-sep" />
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  onSetRootActive(contextMenu.path, inactiveRoots.includes(contextMenu.path));
+                  setContextMenu(null);
+                }}
+              >
+                {inactiveRoots.includes(contextMenu.path) ? (
+                  <Eye size={12} style={{ color: '#a1a1aa' }} />
+                ) : (
+                  <EyeOff size={12} style={{ color: '#a1a1aa' }} />
+                )}
+                {inactiveRoots.includes(contextMenu.path) ? 'Mark as active' : 'Mark as inactive'}
+              </button>
               <button
                 className="context-menu-item danger"
                 onClick={() => {

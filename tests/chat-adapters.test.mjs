@@ -73,7 +73,18 @@ test('each CLI gets its permission mode in its own flag', async () => {
   assert.deepEqual(valuesOf(argv('claude', { mode: 'acceptEdits' }), '--permission-mode'), ['acceptEdits']);
   assert.deepEqual(valuesOf(argv('agy', { mode: 'plan' }), '--mode'), ['plan']);
   assert.deepEqual(valuesOf(argv('codex', { mode: 'read-only' }), '-s'), ['read-only']);
-  assert.deepEqual(valuesOf(argv('codex', { mode: 'full-auto' }), '-s'), [], 'full-auto is not a sandbox name');
+  assert.ok(argv('codex', { mode: 'read-only' }).includes('--skip-git-repo-check'));
+  assert.ok(!argv('codex', { mode: 'workspace-write' }).includes('--skip-git-repo-check'));
+  const codexAuto = argv('codex', { mode: 'full-auto' });
+  assert.ok(codexAuto.includes('--approve-for-me'));
+  assert.ok(!codexAuto.includes('--full-auto'));
+  assert.deepEqual(valuesOf(codexAuto, '-s'), [], 'full-auto is not a sandbox name');
+  const codexAutoResume = argv('codex', { mode: 'full-auto', sessionId: 'abc-1' });
+  const resumeIdx = codexAutoResume.indexOf('resume');
+  assert.ok(
+    codexAutoResume.includes('--approve-for-me') && codexAutoResume.indexOf('--approve-for-me') < resumeIdx,
+    codexAutoResume.join(' ')
+  );
   // AGENTS.md: Claude must not start in auto mode.
   assert.equal((await getAgentAdapter('claude').getModels()).defaultMode, 'acceptEdits');
 });
@@ -81,7 +92,9 @@ test('each CLI gets its permission mode in its own flag', async () => {
 test('each CLI gets its effort', () => {
   assert.deepEqual(valuesOf(argv('claude', { effort: 'high' }), '--effort'), ['high']);
   assert.deepEqual(valuesOf(argv('agy', { effort: 'high' }), '--effort'), ['high']);
-  assert.deepEqual(valuesOf(argv('codex', { effort: 'high' }), '-c'), ['model_reasoning_effort=high']);
+  const codexEffort = argv('codex', { effort: 'high' });
+  assert.deepEqual(valuesOf(codexEffort, '--effort'), ['high']);
+  assert.deepEqual(valuesOf(codexEffort, '-c'), []);
 });
 
 test('a conversation is resumed by its ID, and only when there is one', () => {
@@ -178,12 +191,33 @@ test('codex messages become chat events', () => {
       { type: 'tool_result', toolId: 't2', ok: true, outputSummary: 'a.ts' },
     ],
     [
+      { type: 'item.started', item: { id: 't3', type: 'file_change', changes: [{ path: 'a.ts' }] } },
+      { type: 'tool_use', toolId: 't3', name: 'Edit', inputSummary: 'a.ts' },
+    ],
+    [
       completed({ id: 't3', type: 'file_change', changes: [{ path: 'a.ts' }, { path: 'b.ts' }] }),
       { type: 'tool_use', toolId: 't3', name: 'Edit', inputSummary: 'a.ts, b.ts' },
+      { type: 'tool_result', toolId: 't3', ok: true, outputSummary: '' },
+    ],
+    [
+      { type: 'item.started', item: { id: 't4', type: 'mcp_tool_call', server: 'linear', tool: 'search', arguments: { query: 'bug' } } },
+      { type: 'tool_use', toolId: 't4', name: 'mcp__linear__search', inputSummary: 'bug' },
+    ],
+    [
+      completed({ id: 't4', type: 'mcp_tool_call', server: 'linear', tool: 'search', result: 'found' }),
+      { type: 'tool_result', toolId: 't4', ok: true, outputSummary: 'found' },
+    ],
+    [
+      { type: 'item.started', item: { id: 't5', type: 'web_search', query: 'codex hooks' } },
+      { type: 'tool_use', toolId: 't5', name: 'WebSearch', inputSummary: 'codex hooks' },
+    ],
+    [
+      completed({ id: 't5', type: 'web_search', query: 'codex hooks' }),
+      { type: 'tool_result', toolId: 't5', ok: true, outputSummary: '' },
     ],
     [
       { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 5 } },
-      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 } },
+      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 }, usageIsTotal: true },
     ],
     [{ type: 'turn.failed', error: { message: 'Rate limited' } }, { type: 'error', message: 'Rate limited' }],
     [{ type: 'error', message: 'Stream lost' }, { type: 'error', message: 'Stream lost' }],
@@ -195,11 +229,31 @@ test('agy messages become chat events', () => {
   checkMessages('agy', [
     [{ event: 'init', conversation_id: 's1' }, { type: 'session', sessionId: 's1' }],
     [step({ step_type: 'agent_response', text_delta: 'Hi' }), { type: 'assistant_delta', text: 'Hi' }],
-    [step({ step_type: 'thinking', text_delta: 'Hm' }), { type: 'thinking_delta', text: 'Hm' }],
+    [step({ step_type: 'thinking', state: 'ACTIVE', text_delta: 'Hm' }), { type: 'thinking_delta', text: 'Hm' }],
     [step({ step_type: 'user_input', state: 'DONE' })],
     [
       step({ step_type: 'tool', step_index: 4, state: 'ACTIVE', tool_name: 'run_command', input: { CommandLine: 'ls' } }),
       { type: 'tool_use', toolId: 'agy-step-4', name: 'run_command', inputSummary: 'ls' },
+    ],
+    [
+      step({
+        step_type: 'tool',
+        step_index: 6,
+        state: 'ACTIVE',
+        tool_name: 'run_command',
+        tool_info: { name: 'run_command', parameters: { CommandLine: 'npm test' } },
+      }),
+      { type: 'tool_use', toolId: 'agy-step-6', name: 'run_command', inputSummary: 'npm test' },
+    ],
+    [
+      step({
+        step_type: 'tool',
+        step_index: 6,
+        state: 'DONE',
+        tool_name: 'run_command',
+        tool_info: { name: 'run_command', output: 'all pass' },
+      }),
+      { type: 'tool_result', toolId: 'agy-step-6', ok: true, outputSummary: 'all pass' },
     ],
     [
       step({ step_type: 'tool', step_index: 4, state: 'ERROR', error: 'denied' }),
@@ -212,7 +266,7 @@ test('agy messages become chat events', () => {
     [
       { event: 'result', result: { conversation_id: 's1', status: 'SUCCESS', usage: { input_tokens: 3, output_tokens: 5 } } },
       { type: 'session', sessionId: 's1' },
-      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 } },
+      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 }, usageIsTotal: true },
     ],
   ]);
   const failed = parse('agy', { event: 'result', result: { status: 'ERROR', error: 'Quota used up' } });
@@ -253,4 +307,144 @@ test('an empty agy model list is asked for again', async () => {
   };
   assert.ok((await answer('echo "Fetching models..."')).length > 1);
   assert.deepEqual(await answer('echo neon-high'), ['', 'neon-high']);
+});
+
+test('codex reads visible models from CODEX_HOME/models_cache.json', async (t) => {
+  const savedCodexHome = process.env.CODEX_HOME;
+  t.after(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = savedCodexHome;
+  });
+
+  const codexHome = fs.mkdtempSync(path.join(temp, 'codex-home-'));
+  process.env.CODEX_HOME = codexHome;
+  fs.writeFileSync(
+    path.join(codexHome, 'models_cache.json'),
+    JSON.stringify({
+      models: [
+        { slug: 'gpt-5.4', display_name: '  GPT-5.4  ', visibility: 'list' },
+        { slug: 'gpt-5.3-codex', display_name: '   ' },
+        { slug: '  custom-model  ' },
+        { slug: 'hidden-model', display_name: 'Hidden', visibility: 'hide' },
+        { slug: 'gpt-5.4', display_name: 'Duplicate', visibility: 'list' },
+        { slug: '', display_name: 'Empty' },
+        { slug: '   ', display_name: 'Blank' },
+        { slug: 42, display_name: 'Number' },
+        null,
+        'not-an-object',
+      ],
+    })
+  );
+
+  const { models } = await getAgentAdapter('codex').getModels();
+  assert.deepEqual(models, [
+    { id: '', label: 'Default' },
+    { id: 'gpt-5.4', label: 'GPT-5.4' },
+    { id: 'gpt-5.3-codex', label: 'gpt-5.3-codex' },
+    { id: 'custom-model', label: 'custom-model' },
+  ]);
+});
+
+test('codex falls back to the built-in catalog when models_cache.json is unusable', async (t) => {
+  const savedCodexHome = process.env.CODEX_HOME;
+  t.after(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = savedCodexHome;
+  });
+
+  const codexHome = fs.mkdtempSync(path.join(temp, 'codex-fallback-'));
+  process.env.CODEX_HOME = codexHome;
+  const cachePath = path.join(codexHome, 'models_cache.json');
+
+  // Missing file
+  const missing = await getAgentAdapter('codex').getModels();
+  assert.equal(missing.models[0].id, '');
+  assert.ok(missing.models.length > 1);
+  assert.ok(missing.models.some((m) => m.id === 'gpt-5.4'));
+
+  // Malformed JSON
+  fs.writeFileSync(cachePath, '{not json');
+  assert.deepEqual(await getAgentAdapter('codex').getModels(), missing);
+
+  // No listable models
+  fs.writeFileSync(
+    cachePath,
+    JSON.stringify({
+      models: [
+        { slug: 'hidden-only', visibility: 'hide' },
+        { slug: '   ' },
+      ],
+    })
+  );
+  assert.deepEqual(await getAgentAdapter('codex').getModels(), missing);
+});
+
+test('claude emits --mcp-config and --append-system-prompt when mcp and systemPrompt are passed', () => {
+  const args = argv('claude', {
+    prompt: 'check servers',
+    mcp: { claudeConfigPath: '/tmp/jscode-mcp.json', agySettingsPath: '/tmp/agy.json', url: 'http://127.0.0.1:4321/mcp' },
+    systemPrompt: 'You are the Overseer.',
+  });
+  assert.deepEqual(valuesOf(args, '--mcp-config'), ['/tmp/jscode-mcp.json']);
+  assert.deepEqual(valuesOf(args, '--append-system-prompt'), ['You are the Overseer.']);
+  assert.deepEqual(valuesOf(args, '--allowedTools'), ['mcp__jscode']);
+  assert.deepEqual(valuesOf(args, '--disallowedTools'), ['Edit,Write,NotebookEdit']);
+  assert.deepEqual(args.slice(-2), ['--', 'check servers']);
+
+  const plain = argv('claude', { prompt: 'hello' });
+  assert.deepEqual(valuesOf(plain, '--mcp-config'), []);
+  assert.deepEqual(valuesOf(plain, '--append-system-prompt'), []);
+});
+
+test('agy emits --settings when mcp is passed and prepends <instructions> only on first turn', () => {
+  const mcp = { claudeConfigPath: '/tmp/mcp.json', agySettingsPath: '/tmp/agy-settings.json', url: 'http://127.0.0.1:4321/mcp' };
+
+  const firstTurn = argv('agy', {
+    prompt: 'hello overseer',
+    mcp,
+    systemPrompt: 'Stay read-only.',
+  });
+  assert.deepEqual(valuesOf(firstTurn, '--settings'), ['/tmp/agy-settings.json']);
+  assert.deepEqual(valuesOf(firstTurn, '-p'), ['<instructions>\nStay read-only.\n</instructions>\n\nhello overseer']);
+
+  const resumed = argv('agy', {
+    prompt: 'follow up',
+    sessionId: 'conv-1',
+    mcp,
+    systemPrompt: 'Stay read-only.',
+  });
+  assert.deepEqual(valuesOf(resumed, '--settings'), ['/tmp/agy-settings.json']);
+  assert.deepEqual(valuesOf(resumed, '--resume'), ['conv-1']);
+  assert.deepEqual(valuesOf(resumed, '-p'), ['follow up']);
+});
+
+test('codex emits -c mcp_servers.jscode.url before resume and prepends <instructions> only on first turn', () => {
+  const mcp = { claudeConfigPath: '/tmp/mcp.json', agySettingsPath: '/tmp/agy.json', url: 'http://127.0.0.1:4321/mcp' };
+
+  const firstTurn = argv('codex', {
+    prompt: 'hello overseer',
+    mcp,
+    systemPrompt: 'Stay read-only.',
+  });
+  assert.deepEqual(valuesOf(firstTurn, '-c'), [
+    'mcp_servers.jscode.url="http://127.0.0.1:4321/mcp"',
+    'mcp_servers.jscode.default_tools_approval_mode="approve"',
+  ]);
+  assert.deepEqual(firstTurn.slice(-2), ['--', '<instructions>\nStay read-only.\n</instructions>\n\nhello overseer']);
+
+  const resumed = argv('codex', {
+    prompt: 'follow up',
+    sessionId: 'thread-1',
+    mcp,
+    systemPrompt: 'Stay read-only.',
+  });
+  assert.deepEqual(valuesOf(resumed, '-c'), [
+    'mcp_servers.jscode.url="http://127.0.0.1:4321/mcp"',
+    'mcp_servers.jscode.default_tools_approval_mode="approve"',
+  ]);
+  const cIdx = resumed.indexOf('-c');
+  const resumeIdx = resumed.indexOf('resume');
+  assert.ok(cIdx !== -1 && resumeIdx !== -1 && cIdx < resumeIdx, resumed.join(' '));
+  assert.equal(resumed[resumeIdx + 1], 'thread-1');
+  assert.deepEqual(resumed.slice(-2), ['--', 'follow up']);
 });

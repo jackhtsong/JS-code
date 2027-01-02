@@ -111,6 +111,8 @@ async function overlords(t) {
     ended: (id) => events.push(['ended', id]),
     claudeHook: (id, payload) => events.push(['hook', id, payload]),
     agyState: (id, payload) => events.push(['agy', id, payload]),
+    agyHook: (id, payload) => events.push(['agyHook', id, payload]),
+    codexHook: (id, payload) => events.push(['codexHook', id, payload]),
   });
   t.after(async () => {
     ptys.killAll();
@@ -148,6 +150,8 @@ test('the control and report routes refuse a missing or wrong secret', async (t)
     assert.equal((await stop(headers)).status, 403);
     assert.equal((await post(`${origin}/claude/hook`, {}, headers)).status, 403);
     assert.equal((await post(`${origin}/agy/state`, {}, headers)).status, 403);
+    assert.equal((await post(`${origin}/agy/hook`, {}, headers)).status, 403);
+    assert.equal((await post(`${origin}/codex/hook`, {}, headers)).status, 403);
   }
   assert.deepEqual(events, []);
 });
@@ -220,8 +224,15 @@ test('a claude hook and an agy state reach the terminal that sent them', async (
   const headers = { ...auth, 'X-JSCode-Pty': 'p1' };
   assert.equal((await post(`${origin}/claude/hook`, { a: 1 }, headers)).status, 200);
   assert.equal((await post(`${origin}/agy/state`, { b: 2 }, headers)).status, 200);
+  assert.equal((await post(`${origin}/agy/hook`, { c: 3 }, headers)).status, 200);
+  assert.equal((await post(`${origin}/codex/hook`, { d: 4 }, headers)).status, 200);
   assert.equal((await post(`${origin}/claude/hook`, '{', headers)).status, 400);
-  assert.deepEqual(events, [['hook', 'p1', { a: 1 }], ['agy', 'p1', { b: 2 }]]);
+  assert.deepEqual(events, [
+    ['hook', 'p1', { a: 1 }],
+    ['agy', 'p1', { b: 2 }],
+    ['agyHook', 'p1', { c: 3 }],
+    ['codexHook', 'p1', { d: 4 }],
+  ]);
 });
 
 test('the installed overlord script runs claude as an overlord of its folder, then ends it', async (t) => {

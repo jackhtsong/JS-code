@@ -2,7 +2,10 @@ import { ChildProcess, spawn } from 'child_process';
 import * as os from 'os';
 import { AgentChats } from '../agentChats';
 import { getAgentAdapter } from './agents';
-import { ChatCliKind, ChatEvent, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './types';
+import { loadChatHistory } from './history';
+import { knownCommands, rememberClaudeCommands } from './slashCommands';
+import { addUsage, UsageTotals } from './usage';
+import { TurnUsage, SlashCommand, ChatCliKind, ChatEvent, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './types';
 
 interface ActiveChatProcess {
   proc: ChildProcess;
@@ -12,7 +15,13 @@ interface ActiveChatProcess {
   stderrBuf: string;
   sawTurnDone: boolean;
   aborted: boolean;
+  lastError?: string;
+  sessionId?: string;
+  /** Added up from the parts of the turn, for CLIs that report them. */
+  usage?: TurnUsage;
 }
+
+const MAX_TRANSCRIPT = 100_000;
 
 /** How long an interrupted CLI gets to save its chat and exit. */
 const EXIT_WAIT_MS = 3000;
@@ -23,6 +32,16 @@ export class ChatManager {
   private sends = new Map<string, symbol>();
   /** Codex conversations. AgentChats keeps the ones of claude and agy, which terminals share. */
   private codexSessions = new Map<string, { cwd: string; sessionId: string }>();
+  /** Overseer conversations, keyed by `${id}:${cliKind}` so switching CLIs never collides with AgentChats. */
+  private overseerSessions = new Map<string, { cwd: string; sessionId: string }>();
+
+  private usageTotals = new UsageTotals();
+  /** The text of each pane's chat, for the overseer's read_agent_output. */
+  private transcripts = new Map<string, string>();
+
+  private isOverseerPane(id: string, isOverseer?: boolean): boolean {
+    return Boolean(isOverseer) || id === 'overseer';
+  }
 
   constructor(
     private onEvent: (event: ChatTurnEvent) => void,
@@ -32,6 +51,34 @@ export class ChatManager {
 
   async getModels(cliKind: ChatCliKind): Promise<CliModelCatalog> {
     return getAgentAdapter(cliKind).getModels();
+  }
+
+  getCommands(cliKind: ChatCliKind, cwd: string): Promise<SlashCommand[]> {
+    return knownCommands(cliKind, cwd);
+  }
+
+  /** What was said in this pane's chat since it opened, or undefined before its first message. */
+  transcript(id: string): string | undefined {
+    return this.transcripts.get(id);
+  }
+
+  private record(id: string, text: string): void {
+    this.transcripts.set(id, ((this.transcripts.get(id) ?? '') + text).slice(-MAX_TRANSCRIPT));
+  }
+
+  async getHistory(id: string, cliKind: ChatCliKind, cwd: string): Promise<ChatHistoryMessage[]> {
+    if (this.isOverseerPane(id)) {
+      const overseer = this.overseerSessions.get(`${id}:${cliKind}`);
+      const sessionId = overseer?.cwd === cwd ? overseer.sessionId : null;
+      if (!sessionId) return [];
+      return loadChatHistory(cliKind, sessionId, null);
+    }
+    const info = this.agentChats.sessionInfo(id, cliKind, cwd);
+    const codex = cliKind === 'codex' ? this.codexSessions.get(id) : undefined;
+    const sessionId = info?.sessionId ?? (codex?.cwd === cwd ? codex.sessionId : null);
+    const transcriptPath = info?.transcriptPath ?? null;
+    if (!sessionId && !transcriptPath) return [];
+    return loadChatHistory(cliKind, sessionId, transcriptPath);
   }
 
   /** Wait until nothing else has this pane's conversation open, stopping a turn that still runs. */
@@ -47,6 +94,10 @@ export class ChatManager {
   }
 
   private async resumeId(opts: ChatSendOptions): Promise<string | undefined> {
+    if (this.isOverseerPane(opts.id, opts.isOverseer)) {
+      const last = this.overseerSessions.get(`${opts.id}:${opts.cliKind}`);
+      return last?.cwd === opts.cwd ? last.sessionId : undefined;
+    }
     if (opts.cliKind === 'codex') {
       const last = this.codexSessions.get(opts.id);
       return last?.cwd === opts.cwd ? last.sessionId : undefined;
@@ -64,6 +115,8 @@ export class ChatManager {
     const sessionId = await this.resumeId(opts);
     if (this.sends.get(opts.id) !== token) return { ok: true };
 
+    this.record(opts.id, `\n\n> ${opts.prompt}\n\n`);
+
     const emit = (event: ChatEvent) => this.onEvent({ ...event, turn: opts.turn });
 
     const { command, stdinLine } = adapter.buildCommand({
@@ -74,6 +127,8 @@ export class ChatManager {
       mode: opts.mode,
       extraDirs: opts.extraDirs,
       sessionId,
+      systemPrompt: opts.systemPrompt,
+      mcp: opts.mcp,
     });
 
     const shell =
@@ -126,8 +181,25 @@ export class ChatManager {
         if (!line) return;
         const events = adapter.parseLine(line, opts.id);
         for (const ev of events) {
+          if (ev.type === 'usage') {
+            entry.usage = addUsage(entry.usage, ev.usage);
+            continue;
+          }
+          if (ev.type === 'commands') {
+            rememberClaudeCommands(opts.cwd, ev.names);
+            continue;
+          }
+          if (ev.type === 'assistant_delta') this.record(opts.id, ev.text);
+          if (ev.type === 'tool_use') this.record(opts.id, `\n[${ev.name}] ${ev.inputSummary}\n`);
+          if (ev.type === 'error') this.record(opts.id, `\n[error] ${ev.message}\n`);
           if (ev.type === 'session') {
-            if (opts.cliKind === 'codex') {
+            entry.sessionId = ev.sessionId;
+            if (this.isOverseerPane(opts.id, opts.isOverseer)) {
+              this.overseerSessions.set(`${opts.id}:${opts.cliKind}`, {
+                cwd: opts.cwd,
+                sessionId: ev.sessionId,
+              });
+            } else if (opts.cliKind === 'codex') {
               this.codexSessions.set(opts.id, { cwd: opts.cwd, sessionId: ev.sessionId });
             } else {
               this.agentChats.rememberSession(opts.id, opts.cliKind, opts.cwd, ev.sessionId);
@@ -136,6 +208,18 @@ export class ChatManager {
           }
           if (ev.type === 'turn_done') {
             entry.sawTurnDone = true;
+            const { usageIsTotal, usage, ...done } = ev;
+            let turnUsage = usage;
+            if (usage && usageIsTotal && entry.sessionId) {
+              const fromTotal = this.usageTotals.turn(entry.sessionId, usage, Boolean(sessionId));
+              turnUsage = entry.usage ?? fromTotal;
+            }
+            emit(turnUsage ? { ...done, usage: turnUsage } : done);
+            continue;
+          }
+          if (ev.type === 'error') {
+            if (ev.message === entry.lastError) continue;
+            entry.lastError = ev.message;
           }
           emit(ev);
         }
@@ -173,8 +257,9 @@ export class ChatManager {
           entry.stdoutBuf = '';
         }
         this.active.delete(opts.id);
+        if (!entry.sawTurnDone && entry.sessionId) this.usageTotals.missed(entry.sessionId);
         const exitCode = code ?? 0;
-        if (!entry.aborted && exitCode !== 0 && !entry.sawTurnDone) {
+        if (!entry.aborted && exitCode !== 0 && !entry.sawTurnDone && !entry.lastError) {
           const stderrText = entry.stderrBuf.trim();
           emit({
             id: opts.id,
@@ -213,12 +298,21 @@ export class ChatManager {
     this.abort(id);
     this.active.get(id)?.proc.kill('SIGTERM');
     this.active.delete(id);
+    const codexSession = this.codexSessions.get(id);
+    if (codexSession) this.usageTotals.forget(codexSession.sessionId);
     this.codexSessions.delete(id);
+    this.transcripts.delete(id);
+    for (const key of this.overseerSessions.keys()) {
+      if (key.startsWith(`${id}:`)) this.overseerSessions.delete(key);
+    }
     this.agentChats.forget(id);
   }
 
   killAll(): void {
     for (const id of new Set([...this.active.keys(), ...this.sends.keys()])) this.kill(id);
     this.codexSessions.clear();
+    this.overseerSessions.clear();
+    this.usageTotals.clear();
+    this.transcripts.clear();
   }
 }

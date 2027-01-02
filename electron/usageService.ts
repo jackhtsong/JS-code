@@ -3,11 +3,26 @@ import * as path from 'path';
 import * as os from 'os';
 import { execFile } from 'child_process';
 
+export interface CliUsageGroup {
+  name: string;
+  pct5h: number | null;
+  resets5h: string | null;
+  pctWk: number | null;
+  resetsWk: string | null;
+}
+
 export interface CliUsageSummary {
   kind: 'agy' | 'claude' | 'codex';
   /** Null when the CLI's usage could not be looked up. */
   pct5h: number | null;
   pctWk: number | null;
+  resets5h?: string | null;
+  resetsWk?: string | null;
+  meta?: string;
+  groups?: CliUsageGroup[];
+  /** The percentages are guesses from token counts, not reported by the CLI. */
+  estimated5h?: boolean;
+  estimatedWk?: boolean;
   primaryText: string;
   detailTooltip: string;
   active: boolean;
@@ -316,6 +331,9 @@ async function getClaudeUsage(now: number, force = false): Promise<CliUsageSumma
       kind: 'claude',
       pct5h,
       pctWk,
+      resets5h: reset5h ? null : live.resets5h,
+      resetsWk: resetWk ? null : live.resetsWk,
+      meta: freshness,
       primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
       detailTooltip: `Claude Code — 5h: ${part(live.pct5h, live.resets5h, reset5h)} | 7d: ${part(live.pctWk, live.resetsWk, resetWk)} (${freshness})`,
       active: true,
@@ -325,6 +343,7 @@ async function getClaudeUsage(now: number, force = false): Promise<CliUsageSumma
     kind: 'claude',
     pct5h: null,
     pctWk: null,
+    meta: st.lastError ?? 'unavailable',
     primaryText: '—',
     detailTooltip: `Claude Code — usage unavailable${st.lastError ? `: ${st.lastError}` : ''}`,
     active: false,
@@ -340,6 +359,8 @@ interface CodexLimit {
 interface CodexRecord {
   ts: number;
   tok: number;
+  /** Tokens of the whole session so far, if reported. */
+  total: number | null;
   primary: CodexLimit | null;
   secondary: CodexLimit | null;
 }
@@ -374,6 +395,7 @@ function parseCodexLine(line: string): CodexRecord | null {
         type?: string;
         info?: {
           last_token_usage?: { total_tokens?: number };
+          total_token_usage?: { total_tokens?: number };
         } | null;
         rate_limits?: {
           primary?: { used_percent?: number; resets_at?: number; resets_in_seconds?: number; window_minutes?: number };
@@ -388,6 +410,7 @@ function parseCodexLine(line: string): CodexRecord | null {
     return {
       ts,
       tok: p.info?.last_token_usage?.total_tokens || 0,
+      total: p.info?.total_token_usage?.total_tokens ?? null,
       primary: toCodexLimit(p.rate_limits?.primary ?? undefined, ts, 5 * 60 * 60 * 1000),
       secondary: toCodexLimit(p.rate_limits?.secondary ?? undefined, ts, 7 * 24 * 60 * 60 * 1000),
     };
@@ -412,9 +435,13 @@ async function getCodexUsage(now: number): Promise<CliUsageSummary> {
 
   for (const file of files) {
     const records = await readJsonlRecords(codexCache, file, parseCodexLine);
+    let lastTotal: number | null = null;
     for (const r of records) {
+      // Codex repeats the last count when only its rate limits changed.
+      const repeated: boolean = r.total !== null && r.total === lastTotal;
+      lastTotal = r.total ?? lastTotal;
       if (r.ts < weekAgo) continue;
-      if (r.tok > 0) {
+      if (r.tok > 0 && !repeated) {
         tokensWk += r.tok;
         turnsWk += 1;
         if (r.ts >= fiveHoursAgo) tokens5h += r.tok;
@@ -437,12 +464,25 @@ async function getCodexUsage(now: number): Promise<CliUsageSummary> {
   const pct5h = livePrimary !== null ? livePrimary : toPct(tokens5h, CODEX_5H_TOKEN_LIMIT);
   const pctWk = liveSecondary !== null ? liveSecondary : toPct(tokensWk, CODEX_WK_TOKEN_LIMIT);
 
+  const resets5h =
+    livePrimary !== null && latestPrimary ? new Date(latestPrimary.limit.resetsAtMs).toISOString() : null;
+  const resetsWk =
+    liveSecondary !== null && latestSecondary ? new Date(latestSecondary.limit.resetsAtMs).toISOString() : null;
+
+  const about5h = livePrimary === null && pct5h > 0 ? '~' : '';
+  const aboutWk = liveSecondary === null && pctWk > 0 ? '~' : '';
+
   return {
     kind: 'codex',
     pct5h,
     pctWk,
-    primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
-    detailTooltip: `Codex — 5h: ${pct5h}% | 7d: ${pctWk}%${turnsWk > 0 ? ` (${formatTokens(tokensWk)} tok, ${turnsWk} turns)` : ''}`,
+    resets5h,
+    resetsWk,
+    estimated5h: livePrimary === null,
+    estimatedWk: liveSecondary === null,
+    meta: turnsWk > 0 ? `${formatTokens(tokensWk)} tok · ${turnsWk} turns` : undefined,
+    primaryText: `${about5h}${pct5h}% 5h · ${aboutWk}${pctWk}% wk`,
+    detailTooltip: `Codex — 5h: ${about5h}${pct5h}% | 7d: ${aboutWk}${pctWk}%${turnsWk > 0 ? ` (${formatTokens(tokensWk)} tok, ${turnsWk} turns)` : ''}`,
     active: pct5h > 0 || pctWk > 0,
   };
 }
@@ -533,17 +573,33 @@ async function getAgyUsage(now: number, force = false): Promise<CliUsageSummary>
     };
   }
 
-  const maxUsed = (window: AgyBucket['window']) =>
-    buckets.filter((b) => b.window === window).reduce((max, b) => Math.max(max, b.usedPct), 0);
-  const pct5h = maxUsed('5h');
-  const pctWk = maxUsed('weekly');
+  const maxBucket = (window: AgyBucket['window']) =>
+    buckets
+      .filter((b) => b.window === window)
+      .reduce<AgyBucket | null>((best, b) => (!best || b.usedPct > best.usedPct ? b : best), null);
+  const top5h = maxBucket('5h');
+  const topWk = maxBucket('weekly');
+  const pct5h = top5h?.usedPct ?? 0;
+  const pctWk = topWk?.usedPct ?? 0;
 
-  const groups = [...new Set(buckets.map((b) => b.group))];
+  const groupNames = [...new Set(buckets.map((b) => b.group))];
+  const groups: CliUsageGroup[] = groupNames.map((name) => {
+    const b5h = buckets.find((x) => x.group === name && x.window === '5h');
+    const bWk = buckets.find((x) => x.group === name && x.window === 'weekly');
+    return {
+      name,
+      pct5h: b5h ? b5h.usedPct : null,
+      resets5h: b5h?.resetsAt ?? null,
+      pctWk: bWk ? bWk.usedPct : null,
+      resetsWk: bWk?.resetsAt ?? null,
+    };
+  });
+
   const describe = (group: string, window: AgyBucket['window'], label: string) => {
     const b = buckets.find((x) => x.group === group && x.window === window);
     return b ? `${label}: ${b.usedPct}%${formatReset(b.resetsAt)}` : `${label}: —`;
   };
-  const detail = groups
+  const detail = groupNames
     .map((g) => `${g} ${describe(g, '5h', '5h')} | ${describe(g, 'weekly', 'wk')}`)
     .join(' · ');
 
@@ -551,6 +607,9 @@ async function getAgyUsage(now: number, force = false): Promise<CliUsageSummary>
     kind: 'agy',
     pct5h,
     pctWk,
+    resets5h: top5h?.resetsAt ?? null,
+    resetsWk: topWk?.resetsAt ?? null,
+    groups,
     primaryText: `${pct5h}% 5h · ${pctWk}% wk`,
     detailTooltip: `Antigravity — ${detail}`,
     active: true,

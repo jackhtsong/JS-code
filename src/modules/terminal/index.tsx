@@ -16,6 +16,8 @@ import { basename, dirname, trimTrailingSep } from '../../paths';
 import { makeWorkspaceId, type WorkspaceController } from '../workspace';
 import { TerminalPane } from './TerminalPane';
 import { ChatPane } from '../chat';
+import { clearCachedChat } from '../chat/chatStore';
+import { planAgentLaunch, projectOf, type AgentLaunchRequest } from './launchPlan';
 import { OverlordStrip } from '../overlord/OverlordStrip';
 
 export { TerminalPane } from './TerminalPane';
@@ -34,6 +36,18 @@ export interface LaunchTerminalPayload {
   customLabel?: string;
   targetTabId?: string;
   initialFile?: string;
+  /** Overrides the user's default. */
+  viewMode?: CliViewMode;
+  model?: string;
+  mode?: string;
+  /** Sent as the first message. Chat mode only. */
+  initialPrompt?: string;
+}
+
+export interface LaunchAgentPayload extends Omit<AgentLaunchRequest, 'scope'> {
+  path: string;
+  isFile?: boolean;
+  label?: string;
 }
 
 export interface AddContextPathPayload {
@@ -51,6 +65,8 @@ export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
   getDefaultViewMode?: () => CliViewMode;
   getOptionAsMeta?: () => boolean;
+  /** The pinned roots and attached folders. */
+  getProjects?: () => string[];
 }
 
 function normalizePath(p: string): string {
@@ -187,6 +203,10 @@ export function createTerminalModule(
     customLabel,
     targetTabId,
     initialFile,
+    viewMode,
+    model,
+    mode,
+    initialPrompt,
   }: LaunchTerminalPayload) => {
     const destTabId = targetTabId || ws.activeTabIdRef.current;
     const command =
@@ -196,7 +216,7 @@ export function createTerminalModule(
     const normFile = initialFile ? normalizePath(initialFile) : null;
     const normCwd = normFile ? normalizePath(dirname(normFile)) : normalizePath(cwd);
     const defaultViewMode: CliViewMode =
-      supportsAddDirCli(cliKind) && options.getDefaultViewMode?.() === 'chat'
+      supportsAddDirCli(cliKind) && (viewMode ?? options.getDefaultViewMode?.()) === 'chat'
         ? 'chat'
         : 'terminal';
     const newSession: TerminalSession = {
@@ -217,15 +237,61 @@ export function createTerminalModule(
       restartCount: 0,
       lineage,
       viewMode: defaultViewMode,
+      model,
+      mode,
+      initialPrompt: defaultViewMode === 'chat' ? initialPrompt : undefined,
     };
 
-    options.onLastCliKindChange?.(cliKind);
+    if (!background) options.onLastCliKindChange?.(cliKind);
     ws.addPane(newSession, { background });
   };
 
   return {
     id: 'terminal',
     register(api) {
+      const launch = (payload: LaunchTerminalPayload) => {
+        launchTerminal(payload);
+        if (!payload.background) api.events.emit('workspace:reveal');
+      };
+
+      const launchAgent = ({ path, isFile, label, cliKind, fresh }: LaunchAgentPayload) => {
+        const scope = normalizePath(path);
+        const projects = options.getProjects?.() ?? [];
+        const plan = planAgentLaunch(
+          ws.panesRef.current,
+          ws.tabsRef.current,
+          ws.activeTabIdRef.current,
+          projects,
+          { scope, cliKind, fresh }
+        );
+        if (plan.kind === 'focus') {
+          ws.focusExistingPane(plan.paneId);
+          api.events.emit('workspace:reveal');
+          return;
+        }
+        const cwd = isFile ? normalizePath(dirname(scope)) : scope;
+        // The tab holds every agent of the project, so it has the project's name.
+        const project = projectOf(cwd, projects);
+        const tabTitle = basename(project) || project;
+        let targetTabId: string;
+        if (plan.kind === 'new_tab') {
+          targetTabId = ws.createTabWithTitle(tabTitle);
+        } else {
+          targetTabId = plan.tabId;
+          if (plan.rename) ws.renameTab(plan.tabId, tabTitle);
+          ws.selectTab(plan.tabId);
+        }
+        launch({ cwd, cliKind, targetTabId, customLabel: label, initialFile: isFile ? scope : undefined });
+      };
+
+      const clearInitialPrompt = (id: string) => {
+        ws.setPanes((prev) =>
+          prev.map((p) =>
+            p.kind === 'terminal' && p.id === id ? { ...p, initialPrompt: undefined } : p
+          )
+        );
+      };
+
       const addContextPath = ({ sessionId, targetPath, isDirectory }: AddContextPathPayload) => {
         const normPath = normalizePath(targetPath);
         const target = ws.panesRef.current.find(
@@ -378,6 +444,7 @@ export function createTerminalModule(
         layoutPreference: 'horizontal',
         isRunning: (pane) => pane.status === 'running',
         onClose: (pane) => {
+          clearCachedChat(pane.id);
           api.host.pty.kill(pane.id);
           void api.host.chat.kill(pane.id);
         },
@@ -418,6 +485,10 @@ export function createTerminalModule(
                 onSwitchViewMode={switchViewMode}
                 onUpdateModelConfig={updateModelConfig}
                 onTurnChange={setChatTurn}
+                onInitialPromptTaken={clearInitialPrompt}
+                onOpenImages={(paths, index) =>
+                  api.commands.execute('image:open', { paths, index })
+                }
                 onDragStartPane={props.onDragStartPane}
                 onDragEndPane={props.onDragEndPane}
                 strip={stripNode}
@@ -484,9 +555,13 @@ export function createTerminalModule(
       const unsubLaunch = api.commands.register<LaunchTerminalPayload>(
         'terminal:launch',
         (payload) => {
-          if (payload) launchTerminal(payload);
+          if (payload) launch(payload);
         }
       );
+
+      const unsubLaunchAgent = api.commands.register<LaunchAgentPayload>('agent:launch', (payload) => {
+        if (payload) launchAgent(payload);
+      });
 
       const unsubAddCtx = api.commands.register<AddContextPathPayload>(
         'terminal:addContext',
@@ -613,6 +688,7 @@ export function createTerminalModule(
         unsubPtyAccess();
         unsubRemoveCtx();
         unsubAddCtx();
+        unsubLaunchAgent();
         unsubLaunch();
         unsubPane();
       };

@@ -43,9 +43,7 @@ export function describeAgent(agent: AgentSession): AgentActivity {
   const chat = agent.chatState;
   if (!chat) return { state: null, label: '', task: null, step: null, subagents: [] };
   if (chat.askingSince !== null) return activity('feedback', chat);
-  // agy never reports steps, so having none says nothing about what it does.
-  const noStep = agent.cliKind === 'agy' ? STATE_LABELS.working : 'Thinking';
-  return activity(chat.idle ? 'idle' : 'working', chat, noStep);
+  return activity(chat.idle ? 'idle' : 'working', chat);
 }
 
 function activity(
@@ -81,9 +79,9 @@ const COMMAND_LABELS: [command: RegExp, label: string][] = [
 ];
 
 const TOOL_LABELS: [tool: RegExp, label: string][] = [
-  [/^(agent|task)$/i, 'Delegating'],
-  [/todo|plan|^task/i, 'Planning'],
-  [/edit|write|replace/i, 'Implementing'],
+  [/^(agent|task|invoke_subagent|spawn_agent)$/i, 'Delegating'],
+  [/todo|plan|^task|update_steps/i, 'Planning'],
+  [/edit|write|replace|apply_patch/i, 'Implementing'],
   [/read|view|grep|glob|search|find|fetch/i, 'Investigating'],
 ];
 
@@ -103,7 +101,7 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 /** The CLIs name their tools differently, so these match on what the names have in common. */
 const STEP_WORDING: [tool: RegExp, wording: (detail: string) => string][] = [
-  [/edit|write|replace/i, (file) => `Editing ${fileName(file)}`],
+  [/edit|write|replace|apply_patch/i, (file) => `Editing ${fileName(file)}`],
   [COMMAND_TOOL, (command) => `Running ${command.split('\n', 1)[0]}`],
   [/grep|glob|search|find/i, (query) => `Searching for ${query}`],
   [/fetch/i, (url) => `Reading ${url}`],
@@ -111,7 +109,7 @@ const STEP_WORDING: [tool: RegExp, wording: (detail: string) => string][] = [
 ];
 
 export function describeStep({ tool, detail }: AgentStep): string {
-  if (/^(agent|task)$/i.test(tool)) return 'Starting a subagent';
+  if (/^(agent|task|invoke_subagent|spawn_agent)$/i.test(tool)) return 'Starting a subagent';
   // Input without a file, command or search arrives as JSON.
   const wording =
     detail && !detail.startsWith('{') && !tool.startsWith('mcp__')

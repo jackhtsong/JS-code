@@ -1,4 +1,5 @@
 export { MinimizedTray } from './MinimizedTray';
+export { SidePanelDock } from './SidePanelDock';
 export { WorkspaceGrid } from './WorkspaceGrid';
 export { WorkspaceTopbar } from './WorkspaceTopbar';
 export {

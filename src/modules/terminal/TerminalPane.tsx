@@ -668,7 +668,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         command: buildLaunchCommand(session),
         // Without the first prompt a spawned agent was launched with: resuming must not send it again.
         chat:
-          session.cliKind === 'claude' || session.cliKind === 'agy'
+          session.cliKind === 'claude' || session.cliKind === 'agy' || session.cliKind === 'codex'
             ? {
                 cli: session.cliKind,
                 resumeCommand: buildLaunchCommand({

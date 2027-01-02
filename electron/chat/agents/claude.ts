@@ -1,3 +1,4 @@
+import { claudeUsage } from '../usage';
 import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog } from '../types';
 
 function shQuote(s: string): string {
@@ -12,6 +13,11 @@ export function summarizeInput(input: unknown): string {
   }
   const raw = JSON.stringify(obj);
   return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
+}
+
+function describeSubagent(input: unknown): string {
+  const description = (input as { description?: unknown } | null | undefined)?.description;
+  return typeof description === 'string' && description ? description.slice(0, 140) : summarizeInput(input);
 }
 
 function summarizeOutput(content: unknown): string {
@@ -71,6 +77,13 @@ export const claudeAdapter: AgentChatAdapter = {
     if (opts.effort) parts.push('--effort', shQuote(opts.effort));
     if (opts.mode) parts.push('--permission-mode', shQuote(opts.mode));
     if (opts.sessionId) parts.push('--resume', shQuote(opts.sessionId));
+    if (opts.mcp?.claudeConfigPath) {
+      // Plan mode refuses MCP tools. Instead the overseer may use its own tools without being asked,
+      // has no edit tools, and everything else that would ask is denied, as nobody can answer.
+      parts.push('--mcp-config', shQuote(opts.mcp.claudeConfigPath));
+      parts.push('--allowedTools', 'mcp__jscode', '--disallowedTools', 'Edit,Write,NotebookEdit');
+    }
+    if (opts.systemPrompt) parts.push('--append-system-prompt', shQuote(opts.systemPrompt));
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
     }
@@ -91,6 +104,15 @@ export const claudeAdapter: AgentChatAdapter = {
 
     if (typeof msg.session_id === 'string' && msg.session_id) {
       events.push({ id, type: 'session', sessionId: msg.session_id });
+    }
+
+    if (msg.type === 'system' && msg.subtype === 'init' && Array.isArray(msg.slash_commands)) {
+      events.push({
+        id,
+        type: 'commands',
+        names: msg.slash_commands.filter((c): c is string => typeof c === 'string'),
+      });
+      return events;
     }
 
     // Streaming delta events (--include-partial-messages)
@@ -120,7 +142,8 @@ export const claudeAdapter: AgentChatAdapter = {
               type: 'tool_use',
               toolId: typeof b.id === 'string' ? b.id : `${b.name}-${Date.now()}`,
               name: b.name,
-              inputSummary: summarizeInput(b.input),
+              inputSummary:
+                b.name === 'Agent' || b.name === 'Task' ? describeSubagent(b.input) : summarizeInput(b.input),
             });
           }
         }
@@ -152,13 +175,10 @@ export const claudeAdapter: AgentChatAdapter = {
       if (msg.is_error && typeof msg.result === 'string') {
         events.push({ id, type: 'error', message: msg.result });
       }
-      const usage = msg.usage as { input_tokens?: number; output_tokens?: number } | undefined;
       events.push({
         id,
         type: 'turn_done',
-        usage: usage
-          ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }
-          : undefined,
+        usage: claudeUsage(msg.usage as Record<string, unknown> | undefined),
       });
     }
 

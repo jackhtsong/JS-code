@@ -16,8 +16,9 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - `src/index.css`: All application styles.
   - `src/core/`: Shared module wiring (`HostClient` wrapper over `window.jscode`, `EventBus`, and registries for panes, file openers, side panels, and commands).
   - `src/modules/`: Feature modules:
-    - `workspace/`: `useWorkspace.ts`, `WorkspaceTopbar.tsx`, `WorkspaceGrid.tsx`, `MinimizedTray.tsx`.
-    - `terminal/`: `TerminalPane.tsx`, `imageLinks.ts` (clickable image paths; prefers a missing link to a wrong one), `CustomCmdModal.tsx`, `NewFolderModal.tsx`, and terminal module registration.
+    - `workspace/`: `useWorkspace.ts`, `WorkspaceTopbar.tsx`, `WorkspaceGrid.tsx`, `MinimizedTray.tsx`, `SidePanelDock.tsx` (the open right-hand panels, stacked; it draws their headers), and `moveTab.ts` (pure).
+    - `terminal/`: `TerminalPane.tsx`, `imageLinks.ts` (clickable image paths; prefers a missing link to a wrong one), `CustomCmdModal.tsx`, `NewFolderModal.tsx`, `launchPlan.ts` (pure: which session or tab a launch goes to), and terminal module registration.
+    - `chat/`: Chat mode. `ChatPane.tsx`, `ChatComposer.tsx`, `ChatMessageView.tsx`, `ChatWorkingRow.tsx` (what the agent is doing now), `ChatImages.tsx` (thumbnails), and `ImageOverlay.tsx` (a clicked image, over the window). `slashMenu.ts`, `imagePaths.ts`, `usageLabel.ts` and `rolePrompt.ts` are pure.
     - `editor/`: `EditorPane.tsx` (CodeMirror 6) and editor pane/file-opener registration.
     - `diff/`: `DiffPane.tsx` (unified Git diff viewer) and diff pane registration.
     - `sidebar/`: `Sidebar.tsx` (pinned folders, file tree, file CRUD, Git status, CLI launchers) and `UsageBar.tsx`.
@@ -25,6 +26,7 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
     - `agents/`: Agents side panel. Shows each running claude, agy, and codex pane as a state diagram: idle, working, or feedback (a question is open), with its task, current step, and kind of work (Implementing, Testing, ...). Running subagents are capsules under Working. `agentStates.ts` (pure) derives them from `chatState` (terminals, reported by `AgentChats`) or `chatTurn` (chat mode). Codex terminals report nothing.
     - `images/`: Image pane (`image:open`, and the file opener for png, jpg, gif and webp). `imageList.ts` is pure. `useImage.ts` loads a file as a blob URL.
     - `screenshots/`: Screenshots side panel. Lists the images claude opens in a terminal, which `AgentChats` reports from the `Read` tool's `PreToolUse` hook. `screenshotStore.ts` is pure and lasts until the app quits. Chat mode, agy and codex report nothing.
+    - `overseer/`: The Overseer chat, its role settings (`AgentRolesMenu.tsx`), and `module.ts`, which opens, prompts and closes the agents it asks for.
     - `overlord/`: Overlord mode (started/ended and spawn/close handlers, child-agent strip).
     - `github/`, `plugins/`, `settings/`: Toggleable right-hand panels registered via `api.panels`.
   - `src/components/`: Shared UI primitives (`CliIcons.tsx`, `ConfirmModal.tsx`).
@@ -35,8 +37,12 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - `electron/ptyManager.ts`: `node-pty` process management, plus a per-session output ring buffer.
   - `electron/mcp/`: Localhost MCP layer for overlords.
     - `server.ts`: HTTP server and MCP JSON-RPC, no SDK.
-    - `tools.ts`: the agent tools and the folder check.
+    - `tools.ts`: the overlord's agent tools and the folder check.
+    - `overseerTools.ts`: the Overseer's tools and instructions. `agentRoles.ts`: the roles it can give an agent.
     - `overlord.ts`: overlord sessions, the `overlord` script, and its start/stop routes.
+  - `electron/chat/`: Chat mode.
+    - `chatManager.ts` runs the turns. `agents/` has one adapter per CLI.
+    - `usage.ts`: what each CLI's token counts mean. `slashCommands.ts`: the commands each CLI takes.
   - `electron/graph/`: Repo Graph engine. Runs in one worker thread per scan.
     - `graphService.ts`: starts, joins, cancels, and caches scans.
     - `graphWorker.ts`: discovers files, runs the analyzers, and assembles the graph.
@@ -57,6 +63,17 @@ JS Code is a lightweight macOS Electron + React + TypeScript desktop app for man
   - The main process owns the conversation: `AgentChats` for claude and agy (shared with the terminal), `ChatManager` for codex. The renderer never holds a session ID.
   - Only one process may have a conversation open, so `ChatManager.send` and `AgentChats.launch` wait for the previous one to exit.
   - Every chat event carries its `turn`, and `ChatPane` drops events of any other turn.
+  - New agents open in chat mode unless the user chose the terminal. Overlord children always open in a terminal, because the overlord's tools read and write it.
+- **Token counts**: The CLIs count differently, so read them only through `electron/chat/usage.ts`.
+  - Input includes cached tokens. Claude and agy leave those out of `input_tokens`; codex counts them in.
+  - Claude reports one turn. Codex reports the whole thread, so a turn is the difference to the last total. agy's steps are added up.
+  - A count that can't be told apart from an earlier, stopped turn is marked `estimated` and shown with `~`. One that was not reported shows as unavailable, never as 0.
+- **Launching agents**: Use the `agent:launch` command, not `terminal:launch`. It goes to the session already open on that folder and CLI unless `fresh` is set, and keeps all agents of a project (pinned root or attached folder) in one tab, named after the project. Subfolders don't get their own.
+- **Projects**: `attachedFolders` holds the extra folders of a pinned root, and `inactiveRoots` the ones the sidebar tucks away. Agents of the Overseer may only start inside pinned roots and attached folders.
+- **Overseer**: A chat with a fixed id (`overseer`) that hands work to agents in their own chat panes. It can't edit files itself.
+  - Each CLI must be told to allow the `jscode` tools without asking, as nobody can answer: claude needs `--allowedTools mcp__jscode` and a mode other than `plan` (which refuses MCP tools), codex needs `default_tools_approval_mode`, and agy gets its settings file and no mode.
+  - `spawn_agent` takes a role. `agentRoles` in the settings maps roles to a CLI and model. Planner, reviewer and security agents are read-only.
+  - An idle agent that the Overseer started for the same folder, CLI, role and model gets the next task, unless `fresh` is set. It can only prompt or close agents it started.
 - **Overlord mode**: An overlord is a `claude` terminal that orchestrates by spawning real terminal panes, not in-process subagents.
   - Each terminal's `lineage` is `solo`, `overlord`, or `spawned` (with its `overlordId`). Derive an overlord's children from `panes`. Never store a second list.
   - Typing `overlord` in a JS Code terminal turns it into an overlord rooted at the shell's current folder. There is no button for it.

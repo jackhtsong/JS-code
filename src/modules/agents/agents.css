@@ -1,12 +1,3 @@
-.agents-header {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  font-size: 13px;
-}
-
 .agents-list {
   flex: 1;
   min-height: 0;
@@ -71,16 +62,14 @@
 }
 
 .agent-diagram {
-  width: 316px;
+  display: grid;
+  /* Equal boxes that fill the panel. In a narrow one, a long label takes room from the others. */
+  grid-template-columns: 1fr 22px 1fr 22px 1fr;
   font-family: var(--font-ui);
 }
 
-.agent-diagram svg {
+.agent-diagram-arrows {
   display: block;
-}
-
-.agent-diagram marker path {
-  fill: #6b6b6b;
 }
 
 .agent-diagram-edge {
@@ -88,32 +77,38 @@
   stroke: #6b6b6b;
 }
 
-.agent-diagram-state rect {
-  fill: none;
-  stroke: var(--border-strong);
+.agent-diagram-head {
+  fill: #6b6b6b;
 }
 
-.agent-diagram-state text {
-  fill: var(--text-muted);
+.agent-diagram-state {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-muted);
   font-size: 12px;
+  line-height: 26px;
+  text-align: center;
+  white-space: nowrap;
 }
 
-.agent-diagram-state.current rect {
-  fill: #e4e4e7;
-  stroke: none;
+.agent-diagram-state.current {
+  border-color: transparent;
+  background: #e4e4e7;
+  background-clip: border-box;
+  color: #141416;
 }
 
-.agent-diagram-state.current text {
-  fill: #141416;
+.agent-diagram-state.feedback.current {
+  background: #fbbf24;
 }
 
-.agent-diagram-state.feedback.current rect {
-  fill: #fbbf24;
-}
-
-/* Branches off the Working box, which spans 114px to 202px in the drawing above. */
+/* Branches off the Working box, in the third column. */
 .agent-diagram-subagents {
-  margin: 0 0 0 126px;
+  grid-column: 3 / -1;
+  min-width: 0;
+  margin: 0 0 0 12px;
   padding: 0;
   list-style: none;
 }

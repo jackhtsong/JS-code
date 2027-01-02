@@ -284,7 +284,10 @@ const GraphBody: React.FC<{
             kind,
             <CliIcon kind={kind} size={13} />,
             kind === 'shell' ? 'Open terminal here' : `Launch ${CLI_PRESETS[kind].name} here`,
-            () => api.commands.execute('terminal:launch', { cwd, cliKind: kind })
+            () =>
+              kind === 'shell'
+                ? api.commands.execute('terminal:launch', { cwd, cliKind: kind })
+                : api.commands.execute('agent:launch', { path: cwd, cliKind: kind })
           )
         )}
       </div>,

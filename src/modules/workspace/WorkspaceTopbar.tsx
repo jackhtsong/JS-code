@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Ellipsis, PanelLeftOpen, Plus, Rocket, X } from 'lucide-react';
+import { Bot, Ellipsis, PanelLeftOpen, Plus, Rocket, X } from 'lucide-react';
 import type { PanelDescriptor } from '../../core';
 import type { CliKind, WorkspaceTab } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -8,55 +8,78 @@ import { formatShortcut, type KeybindingsMap } from '../../keybindings';
 interface WorkspaceTopbarProps {
   tabs: WorkspaceTab[];
   activeTabId: string;
+  overseerOpen: boolean;
+  overseerName: string;
+  overseerIcon?: string;
   tabPaneCounts: Record<string, number>;
   effectiveMaximizedId: string | null;
   panels: PanelDescriptor[];
-  rightPanel: string | null;
+  openPanels: string[];
   sidebarCollapsed: boolean;
   keybindings: KeybindingsMap;
   onToggleSidebar: () => void;
+  onSelectOverseer: () => void;
   onSelectTab: (tabId: string) => void;
   onRenameTab: (tabId: string, title: string) => void;
   onCloseTab: (tabId: string) => void;
   onCreateEmptyTab: () => void;
+  /** Moves a tab in front of another, or to the end for null. */
+  onReorderTab: (tabId: string, beforeId: string | null) => void;
   onMovePaneToTab: (paneId: string, targetTabId: string) => void;
   onDropPaneOnNewTab: (paneId: string) => void;
   onLaunchCliInNewTab: (cliKind: CliKind) => void;
   onRestoreGrid: () => void;
   onOpenNewFolder: () => void;
   onToggleRightPanel: (panelId: string) => void;
+  /** The dev servers button and its popover. */
+  servers?: React.ReactNode;
 }
 
 export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
   tabs,
   activeTabId,
+  overseerOpen,
+  overseerName,
+  overseerIcon,
   tabPaneCounts,
   effectiveMaximizedId,
   panels,
-  rightPanel,
+  openPanels,
   sidebarCollapsed,
   keybindings,
   onToggleSidebar,
+  onSelectOverseer,
   onSelectTab,
   onRenameTab,
   onCloseTab,
   onCreateEmptyTab,
+  onReorderTab,
   onMovePaneToTab,
   onDropPaneOnNewTab,
   onLaunchCliInNewTab,
   onRestoreGrid,
   onOpenNewFolder,
   onToggleRightPanel,
+  servers,
 }) => {
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState('');
   const [dragOverTabTarget, setDragOverTabTarget] = useState<string | null>(null);
+  /** Where the dragged tab would go. */
+  const [tabDrop, setTabDrop] = useState<{ beforeId: string | null } | null>(null);
+  const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     tabsRef.current?.querySelector('.workspace-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
+  }, [activeTabId, overseerOpen]);
+
+  const dropTab = () => {
+    if (draggedTabId && tabDrop) onReorderTab(draggedTabId, tabDrop.beforeId);
+    setTabDrop(null);
+    setDraggedTabId(null);
+  };
 
   const startTabRename = (tab: WorkspaceTab) => {
     setEditingTabId(tab.id);
@@ -85,7 +108,12 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
     <header
       className={`workspace-topbar${dragOverTabTarget === '__new__' ? ' drag-over-new' : ''}`}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('text/jscode-pane')) {
+        if (draggedTabId) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          // Left of the tabs is the overseer, which stays first.
+          setTabDrop({ beforeId: null });
+        } else if (e.dataTransfer.types.includes('text/jscode-pane')) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
           setDragOverTabTarget('__new__');
@@ -94,11 +122,16 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setDragOverTabTarget((prev) => (prev === '__new__' ? null : prev));
+          setTabDrop(null);
         }
       }}
       onDrop={(e) => {
         e.preventDefault();
         setDragOverTabTarget(null);
+        if (draggedTabId) {
+          dropTab();
+          return;
+        }
         const paneId = e.dataTransfer.getData('text/jscode-pane');
         if (paneId) onDropPaneOnNewTab(paneId);
       }}
@@ -116,8 +149,23 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             </button>
           </div>
         )}
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeTabId;
+        <div
+          className={`workspace-tab workspace-tab-overseer${overseerOpen ? ' active' : ''}`}
+          onClick={onSelectOverseer}
+          title={overseerOpen ? `${overseerName} (click to return to workspace)` : `Open ${overseerName}`}
+        >
+          <span className="workspace-tab-overseer-icon" aria-hidden="true">
+            {overseerIcon ? (
+              <img src={overseerIcon} alt="" className="workspace-tab-overseer-img" />
+            ) : (
+              <Bot size={13} />
+            )}
+          </span>
+          <span className="workspace-tab-title">{overseerName}</span>
+        </div>
+
+        {tabs.map((tab, index) => {
+          const isActive = !overseerOpen && tab.id === activeTabId;
           const isDragTarget = dragOverTabTarget === tab.id;
           const count = tabPaneCounts[tab.id] || 0;
           return (
@@ -125,7 +173,19 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
               key={tab.id}
               className={`workspace-tab${isActive ? ' active' : ''}${
                 isDragTarget ? ' drag-over' : ''
-              }`}
+              }${draggedTabId === tab.id ? ' dragging' : ''}${
+                tabDrop?.beforeId === tab.id ? ' insert-before' : ''
+              }${tabDrop?.beforeId === null && index === tabs.length - 1 ? ' insert-after' : ''}`}
+              draggable={editingTabId !== tab.id}
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/jscode-tab', tab.id);
+                e.dataTransfer.effectAllowed = 'move';
+                setDraggedTabId(tab.id);
+              }}
+              onDragEnd={() => {
+                setDraggedTabId(null);
+                setTabDrop(null);
+              }}
               onClick={() => {
                 if (editingTabId !== tab.id) onSelectTab(tab.id);
               }}
@@ -139,7 +199,14 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 startTabRename(tab);
               }}
               onDragOver={(e) => {
-                if (e.dataTransfer.types.includes('text/jscode-pane')) {
+                if (draggedTabId) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'move';
+                  const box = e.currentTarget.getBoundingClientRect();
+                  const inFront = e.clientX < box.left + box.width / 2;
+                  setTabDrop({ beforeId: inFront ? tab.id : (tabs[index + 1]?.id ?? null) });
+                } else if (e.dataTransfer.types.includes('text/jscode-pane')) {
                   e.preventDefault();
                   e.stopPropagation();
                   e.dataTransfer.dropEffect = 'move';
@@ -154,10 +221,14 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
                 e.preventDefault();
                 e.stopPropagation();
                 setDragOverTabTarget(null);
+                if (draggedTabId) {
+                  dropTab();
+                  return;
+                }
                 const paneId = e.dataTransfer.getData('text/jscode-pane');
                 if (paneId) onMovePaneToTab(paneId, tab.id);
               }}
-              title="Double-click or right-click to rename, or drop a pane here"
+              title={`${tab.title}\nDrag to reorder, double-click to rename, or drop a pane here`}
             >
               {editingTabId === tab.id ? (
                 <input
@@ -216,7 +287,12 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             }
             onDrop={(e) => {
               e.preventDefault();
+              e.stopPropagation();
               setDragOverTabTarget(null);
+              if (draggedTabId) {
+                dropTab();
+                return;
+              }
               const paneId = e.dataTransfer.getData('text/jscode-pane');
               if (paneId) onDropPaneOnNewTab(paneId);
             }}
@@ -270,6 +346,7 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             Restore Grid
           </button>
         )}
+        {servers}
         <button
           className="icon-btn"
           onClick={onOpenNewFolder}
@@ -291,11 +368,11 @@ export const WorkspaceTopbar: React.FC<WorkspaceTopbarProps> = ({
             return (
               <button
                 key={panel.id}
-                className={`icon-btn${rightPanel === panel.id ? ' active' : ''}`}
+                className={`icon-btn${openPanels.includes(panel.id) ? ' active' : ''}`}
                 onClick={() => onToggleRightPanel(panel.id)}
                 title={title}
                 aria-label={panel.title}
-                aria-pressed={rightPanel === panel.id}
+                aria-pressed={openPanels.includes(panel.id)}
               >
                 <panel.icon size={15} />
                 {panel.Badge && <panel.Badge />}

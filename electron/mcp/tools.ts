@@ -119,7 +119,7 @@ export function stripAnsi(text: string): string {
     .join('\n');
 }
 
-function isInside(root: string, target: string): boolean {
+export function isInside(root: string, target: string): boolean {
   return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 

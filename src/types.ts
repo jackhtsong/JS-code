@@ -8,6 +8,70 @@ export interface DirEntry {
   isDirectory: boolean;
 }
 
+export interface DevServerCommandConfig {
+  command: string;
+  label?: string;
+}
+
+export type DevServerStatus = 'starting' | 'running' | 'exited';
+
+export interface DevServerInfo {
+  id: string;
+  projectRoot: string;
+  label: string;
+  command: string;
+  status: DevServerStatus;
+  url: string | null;
+  exitCode: number | null;
+  startedAt: number;
+}
+
+export interface DevServerStartOptions {
+  projectRoot: string;
+  command: string;
+  label?: string;
+  autoOpen?: boolean;
+}
+
+export interface DevServerStartResult {
+  ok: boolean;
+  server?: DevServerInfo;
+  alreadyRunning?: boolean;
+  error?: string;
+}
+
+export interface RunningAgentSummary {
+  id: string;
+  label: string;
+  cliKind: string;
+  cwd: string;
+  status: string;
+  viewMode?: CliViewMode;
+  state?: 'idle' | 'working' | 'feedback';
+}
+
+export type AgentRole = 'planner' | 'implementer' | 'reviewer' | 'tester' | 'security' | 'docs';
+
+/** Which CLI and model does this kind of work. An empty model is the CLI's default. */
+export interface AgentRoleConfig {
+  cli: ChatCliKind;
+  model: string;
+}
+
+export type AgentRoles = Record<AgentRole, AgentRoleConfig>;
+
+/** An agent the overseer starts in its own chat pane. */
+export interface OverseerSpawnRequest {
+  agentId: string;
+  cli: ChatCliKind;
+  cwd: string;
+  prompt: string;
+  label: string;
+  role?: AgentRole;
+  model?: string;
+  mode?: string;
+}
+
 export interface AppSettings {
   pinnedRoots: string[];
   sidebarWidth: number;
@@ -20,6 +84,16 @@ export interface AppSettings {
   uiFrost?: number;
   chatFrost?: number;
   workspaceBgImage?: string;
+  overseerName?: string;
+  overseerIcon?: string;
+  overseerCli?: ChatCliKind;
+  devServerCommands?: Record<string, DevServerCommandConfig>;
+  /** Pinned roots the sidebar tucks away. */
+  inactiveRoots?: string[];
+  /** Extra folders shown under a pinned root, by root. */
+  attachedFolders?: Record<string, string[]>;
+  agentRoles?: AgentRoles;
+  sidePanelWidth?: number;
 }
 
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
@@ -60,7 +134,9 @@ export interface ActiveTerminalScope {
 export type TerminalLineage =
   | { kind: 'solo' }
   | { kind: 'overlord' }
-  | { kind: 'spawned'; overlordId: string };
+  | { kind: 'spawned'; overlordId: string }
+  /** Started by the overseer. */
+  | { kind: 'overseer' };
 
 export interface OverlordSpawnRequest {
   overlordId: string;
@@ -103,7 +179,7 @@ export interface TerminalSession {
   /** Added in the sidebar, but not yet accessible: waiting for the CLI's answer, or for a restart (codex). */
   requestedContext?: PermittedContextItem[];
   contextNeedsRestart?: boolean;
-  /** claude and agy only: unset until the CLI first reports. `askingSince` is null without an open question. */
+  /** Agent CLIs only: unset until the CLI first reports. `askingSince` is null without an open question. */
   chatState?: {
     idle: boolean;
     resumable: boolean;
@@ -124,6 +200,25 @@ export interface TerminalSession {
   model?: string;
   effort?: string;
   mode?: string;
+  /** Chat mode: a message to send as soon as the pane is there. */
+  initialPrompt?: string;
+}
+
+/** What one turn used. Missing numbers were not reported. */
+export interface TurnUsage {
+  /** Everything the model read, cached or not. */
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  /** Includes tokens of an earlier turn that could not be told apart. */
+  estimated?: boolean;
+}
+
+/** A command the picker offers. `insert` goes in the message. */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  insert: string;
 }
 
 export interface CliModelOption {
@@ -149,8 +244,27 @@ export interface ChatSendOptions {
   effort?: string;
   mode?: string;
   extraDirs?: string[];
+  systemPrompt?: string;
+  isOverseer?: boolean;
   /** Identifies the turn; its events carry the same number. */
   turn: number;
+}
+
+export interface ChatHistoryToolCall {
+  toolId: string;
+  name: string;
+  inputSummary: string;
+  done: boolean;
+  ok?: boolean;
+  outputSummary?: string;
+}
+
+export interface ChatHistoryMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  text: string;
+  thinking?: string;
+  tools?: ChatHistoryToolCall[];
 }
 
 export type ChatEvent =
@@ -160,7 +274,7 @@ export type ChatEvent =
   | { id: string; type: 'tool_use'; toolId: string; name: string; inputSummary: string }
   | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string }
   | { id: string; type: 'permission_request'; requestId: string; title: string; detail: string }
-  | { id: string; type: 'turn_done'; usage?: { inputTokens?: number; outputTokens?: number } }
+  | { id: string; type: 'turn_done'; usage?: TurnUsage }
   | { id: string; type: 'error'; message: string }
   | { id: string; type: 'exit'; exitCode: number };
 
@@ -388,11 +502,26 @@ export interface PluginsPayload {
   plugins: PluginItem[];
 }
 
+export interface CliUsageGroup {
+  name: string;
+  pct5h: number | null;
+  resets5h: string | null;
+  pctWk: number | null;
+  resetsWk: string | null;
+}
+
 export interface CliUsageSummary {
   kind: 'agy' | 'claude' | 'codex';
   /** Null when the CLI's usage could not be looked up. */
   pct5h: number | null;
   pctWk: number | null;
+  resets5h?: string | null;
+  resetsWk?: string | null;
+  meta?: string;
+  groups?: CliUsageGroup[];
+  /** The percentages are guesses from token counts, not reported by the CLI. */
+  estimated5h?: boolean;
+  estimatedWk?: boolean;
   primaryText: string;
   detailTooltip: string;
   active: boolean;
@@ -604,6 +733,9 @@ export interface JsCodeApi {
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   pickWallpaper: () => Promise<string | null>;
   clearWallpaper: () => Promise<void>;
+  pickOverseerIcon: () => Promise<AppSettings | null>;
+  clearOverseerIcon: () => Promise<AppSettings>;
+  onSettingsUpdated: (callback: (settings: AppSettings) => void) => () => void;
   pickDirectory: () => Promise<string | null>;
   readDir: (dirPath: string, showHidden?: boolean) => Promise<DirEntry[]>;
   createDir: (parentPath: string, folderName: string) => Promise<{ path: string; name: string }>;
@@ -653,8 +785,8 @@ export interface JsCodeApi {
     id: string;
     cwd: string;
     command?: string;
-    /** claude and agy: how to start the CLI when this terminal has a chat to reopen. */
-    chat?: { cli: 'claude' | 'agy'; resumeCommand: string };
+    /** Agent CLIs: how to track state and (for claude/agy) reopen a chat on restart. */
+    chat?: { cli: ChatCliKind; resumeCommand: string };
     run?: number;
     cols?: number;
     rows?: number;
@@ -667,7 +799,7 @@ export interface JsCodeApi {
   onPtyExit: (
     callback: (payload: { id: string; exitCode: number; signal?: number; run?: number }) => void
   ) => () => void;
-  /** claude and agy terminals only: what the CLI is doing, and whether a restart keeps its chat. */
+  /** Agent terminals: what the CLI is doing, and whether a restart keeps its chat. */
   onPtyChatState: (
     callback: (payload: {
       id: string;
@@ -685,6 +817,8 @@ export interface JsCodeApi {
   abortChat: (id: string) => Promise<void>;
   killChat: (id: string) => Promise<void>;
   getChatModels: (cliKind: ChatCliKind) => Promise<CliModelCatalog>;
+  getChatHistory: (opts: { id: string; cliKind: ChatCliKind; cwd: string }) => Promise<ChatHistoryMessage[]>;
+  getChatCommands: (cliKind: ChatCliKind, cwd: string) => Promise<SlashCommand[]>;
   onChatEvent: (callback: (event: ChatTurnEvent) => void) => () => void;
   onOverlordSpawn: (callback: (payload: OverlordSpawnRequest) => void) => () => void;
   onOverlordClose: (callback: (payload: { agentId: string }) => void) => () => void;
@@ -699,6 +833,21 @@ export interface JsCodeApi {
   cancelGraph?: (rootDir: string) => Promise<void>;
   getCachedGraph?: (rootDir: string) => Promise<CachedGraph | null>;
   onGraphProgress?: (callback: (payload: GraphProgressEvent) => void) => () => void;
+  listDevServers: () => Promise<DevServerInfo[]>;
+  startDevServer: (opts: DevServerStartOptions) => Promise<DevServerStartResult>;
+  stopDevServer: (id: string) => Promise<boolean>;
+  removeDevServer: (id: string) => Promise<boolean>;
+  restartDevServer: (
+    id: string
+  ) => Promise<{ ok: boolean; server?: DevServerInfo; error?: string }>;
+  getDevServerLogs: (id: string, lines?: number) => Promise<string>;
+  openDevServerUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  onDevServersUpdate: (callback: (servers: DevServerInfo[]) => void) => () => void;
+  onDevServerLog: (callback: (payload: { id: string; chunk: string }) => void) => () => void;
+  syncOverseerAgents: (agents: RunningAgentSummary[]) => void;
+  onOverseerSpawn: (callback: (payload: OverseerSpawnRequest) => void) => () => void;
+  onOverseerPrompt: (callback: (payload: { agentId: string; text: string }) => void) => () => void;
+  onOverseerClose: (callback: (payload: { agentId: string }) => void) => () => void;
 }
 
 declare global {

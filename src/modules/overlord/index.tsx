@@ -47,6 +47,8 @@ export function createOverlordModule(ws: WorkspaceController<WorkspacePane>): Fe
           targetTabId,
           lineage: { kind: 'spawned', overlordId: req.overlordId },
           background: true,
+          // The overlord's tools read and write its children's terminals.
+          viewMode: 'terminal',
         });
       });
 
