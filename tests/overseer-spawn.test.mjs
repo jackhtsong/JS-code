@@ -26,8 +26,7 @@ function setup(t) {
   const tools = new OverseerTools({
     ptys: { output: () => undefined, status: () => ({ status: 'exited' }) },
     devServers: {},
-    getPinnedRoots: () => [project],
-    getAttachedFolders: () => ({ [project]: [attached] }),
+    getPinnedRoots: () => [project, attached],
     getRunningAgents: () => agents,
     getAgentRoles: () => parseAgentRoles({ reviewer: { cli: 'codex', model: 'big' } }),
     getChatTranscript: (id) => (id === agents[0]?.id ? 'said hello' : undefined),

@@ -42,7 +42,7 @@ test('each CLI lists its own commands, in the form it takes them', async () => {
   assert.equal(byName.tidy.description, 'Clean up');
   assert.ok(byName.compact);
   assert.ok(!byName.plot);
-  assert.deepEqual((await knownCommands('codex', cwd)).map((c) => c.insert), ['$only-codex', '$plot']);
+  assert.deepEqual((await knownCommands('codex', cwd)).map((c) => c.insert), ['/compact', '$only-codex', '$plot']);
   assert.deepEqual((await knownCommands('agy', cwd)).map((c) => c.insert), ['/plan', '/plot']);
 });
 

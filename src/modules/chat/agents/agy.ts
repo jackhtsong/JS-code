@@ -27,6 +27,7 @@ export const agyUi: AgentUiSubmodule = {
     ],
     modes: [
       { id: 'accept-edits', label: 'Accept Edits' },
+      { id: 'ask', label: 'Ask' },
       { id: 'auto', label: 'Auto' },
       { id: 'plan', label: 'Plan' },
     ],

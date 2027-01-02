@@ -12,6 +12,7 @@ export interface DevServerCommandConfig {
 }
 
 export interface AppSettings {
+  /** The attached folders of pinned workspaces. Derived, never stored. */
   pinnedRoots: string[];
   sidebarWidth: number;
   sidebarCollapsed: boolean;
@@ -28,15 +29,13 @@ export interface AppSettings {
   overseerIcon?: string;
   overseerCli: OverseerCli;
   devServerCommands: Record<string, DevServerCommandConfig>;
-  /** Pinned roots the sidebar tucks away. */
-  inactiveRoots: string[];
-  /** Extra folders shown under a pinned root, by root. */
-  attachedFolders: Record<string, string[]>;
   agentRoles: Record<AgentRole, AgentRoleConfig>;
   sidePanelWidth: number;
+  /** IDs of pinned workspaces currently collapsed in the sidebar. */
+  collapsedWorkspaces: string[];
 }
 
-interface StoredSettings extends Omit<AppSettings, 'workspaceBgImage' | 'overseerIcon'> {
+interface StoredSettings extends Omit<AppSettings, 'workspaceBgImage' | 'overseerIcon' | 'pinnedRoots'> {
   workspaceBgFile?: string;
   overseerIconFile?: string;
   /** Set once the view mode default became chat: files from before hold the old default. */
@@ -81,23 +80,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   overseerName: 'Overseer',
   overseerCli: 'claude',
   devServerCommands: {},
-  inactiveRoots: [],
-  attachedFolders: {},
   agentRoles: parseAgentRoles(null),
   sidePanelWidth: 340,
+  collapsedWorkspaces: [],
 };
 
 const strings = (raw: unknown): string[] =>
   Array.isArray(raw) ? [...new Set(raw.filter((v): v is string => typeof v === 'string' && v !== ''))] : [];
 
-function parseAttachedFolders(raw: unknown): Record<string, string[]> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  return Object.fromEntries(
-    Object.entries(raw)
-      .map(([root, folders]) => [root, strings(folders)] as const)
-      .filter(([, folders]) => folders.length > 0)
-  );
-}
+/** Keys of the pinned-folder settings that workspaces replaced. They are dropped on the next save. */
+const LEGACY_KEYS = ['pinnedRoots', 'inactiveRoots', 'attachedFolders'];
 
 function parseDevServerCommands(raw: unknown): Record<string, DevServerCommandConfig> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -134,13 +126,23 @@ function readSettingsFile(): string | null {
   return null;
 }
 
+// Agents may start in the attached folders of pinned workspaces.
+let workspaceRoots: (() => string[]) | undefined;
+export function setWorkspaceRoots(getRoots: () => string[]) {
+  workspaceRoots = getRoots;
+}
+
 export function loadSettings(): AppSettings {
+  return { ...readPreferences(), pinnedRoots: workspaceRoots?.() ?? [] };
+}
+
+function readPreferences(): AppSettings {
   const raw = readSettingsFile();
   if (raw === null) return { ...DEFAULT_SETTINGS };
   try {
     const parsed = JSON.parse(raw) as Partial<StoredSettings>;
     return {
-      pinnedRoots: Array.isArray(parsed.pinnedRoots) ? parsed.pinnedRoots : [],
+      pinnedRoots: [],
       sidebarWidth:
         typeof parsed.sidebarWidth === 'number'
           ? Math.max(282, Math.min(520, parsed.sidebarWidth))
@@ -176,13 +178,12 @@ export function loadSettings(): AppSettings {
           ? parsed.overseerCli
           : DEFAULT_SETTINGS.overseerCli,
       devServerCommands: parseDevServerCommands(parsed.devServerCommands),
-      inactiveRoots: strings(parsed.inactiveRoots),
-      attachedFolders: parseAttachedFolders(parsed.attachedFolders),
       agentRoles: parseAgentRoles(parsed.agentRoles),
       sidePanelWidth:
         typeof parsed.sidePanelWidth === 'number' && Number.isFinite(parsed.sidePanelWidth)
           ? Math.max(260, Math.min(720, Math.round(parsed.sidePanelWidth)))
           : DEFAULT_SETTINGS.sidePanelWidth,
+      collapsedWorkspaces: strings(parsed.collapsedWorkspaces),
     };
   } catch (err) {
     // Keep a copy of the unreadable file so the user's pinned roots etc. can be recovered,
@@ -217,7 +218,9 @@ function writeStoredSettings(next: StoredSettings): void {
   fsSync.mkdirSync(path.dirname(target), { recursive: true });
   // Write atomically: a crash mid-write must never leave a truncated settings file.
   const tmp = `${target}.${process.pid}.tmp`;
-  fsSync.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+  const stored: Record<string, unknown> = { ...next };
+  for (const key of LEGACY_KEYS) delete stored[key];
+  fsSync.writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf-8');
   fsSync.renameSync(tmp, target);
 }
 
@@ -232,7 +235,7 @@ function removeUserDataFile(filename?: string): void {
 
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const current = readStoredSettings();
-  const { workspaceBgImage: _ignoredBg, overseerIcon, ...cleanPatch } = patch;
+  const { workspaceBgImage: _ignoredBg, overseerIcon, pinnedRoots: _derived, ...cleanPatch } = patch;
   const next: StoredSettings = { ...current, ...cleanPatch };
   if (overseerIcon === '') {
     removeUserDataFile(current.overseerIconFile);

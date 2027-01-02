@@ -86,7 +86,11 @@ export const SidePanelDock: React.FC<SidePanelDockProps> = ({
             className="side-dock-panel"
             aria-label={panel.title}
             data-panel-id={panel.id}
-            style={{ flexGrow: share(panel.id) }}
+            style={{
+              // Grow factors that add up to less than 1 would leave part of the dock empty.
+              flexGrow: share(panel.id) * 100,
+              minHeight: `min(${MIN_HEIGHT}px, calc(${100 / panels.length}% - 1px))`,
+            }}
             ref={(el) => {
               if (el) frames.current.set(panel.id, el);
               else frames.current.delete(panel.id);

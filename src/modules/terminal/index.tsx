@@ -6,7 +6,6 @@ import {
   type CliViewMode,
   type PermittedContextItem,
   type CliKind,
-  type TerminalLineage,
   type TerminalSession,
   type WorkspacePane,
 } from '../../types';
@@ -15,8 +14,9 @@ import { basename, dirname, trimTrailingSep } from '../../paths';
 import { makeWorkspaceId, type WorkspaceController } from '../workspace';
 import { TerminalPane } from './TerminalPane';
 import { ChatPane } from '../chat';
+import { nextAgentColor } from '../agents/agentColors';
 import { clearCachedChat } from '../chat/chatStore';
-import { planAgentLaunch, projectOf, type AgentLaunchRequest } from './launchPlan';
+import { planAgentLaunch, projectOf, type AgentLaunchRequest, type ProjectFolder } from './launchPlan';
 
 export { TerminalPane } from './TerminalPane';
 export { CustomCmdModal } from './CustomCmdModal';
@@ -26,7 +26,6 @@ export interface LaunchTerminalPayload {
   cwd: string;
   cliKind: CliKind;
   id?: string;
-  lineage?: TerminalLineage;
   background?: boolean;
   customCommand?: string;
   customLabel?: string;
@@ -38,12 +37,21 @@ export interface LaunchTerminalPayload {
   mode?: string;
   /** Sent as the first message. Chat mode only. */
   initialPrompt?: string;
+  /** The workspace this agent was started from. */
+  workspaceId?: string;
+  /** Workspace Robot chat: behaves like the Overseer, started in its workspace folder. */
+  robotId?: string;
+  isOverseer?: boolean;
 }
 
 export interface LaunchAgentPayload extends Omit<AgentLaunchRequest, 'scope'> {
   path: string;
   isFile?: boolean;
   label?: string;
+  id?: string;
+  robotId?: string;
+  isOverseer?: boolean;
+  viewMode?: CliViewMode;
 }
 
 export interface AddContextPathPayload {
@@ -61,8 +69,10 @@ export interface TerminalModuleOptions {
   onLastCliKindChange?: (cliKind: CliKind) => void;
   getDefaultViewMode?: () => CliViewMode;
   getOptionAsMeta?: () => boolean;
-  /** The pinned roots and attached folders. */
-  getProjects?: () => string[];
+  /** The attached folders of pinned workspaces. */
+  getProjects?: () => ProjectFolder[];
+  /** Human-readable name for a workspace ID (used as tab title). */
+  getWorkspaceName?: (id: string) => string | undefined;
 }
 
 function normalizePath(p: string): string {
@@ -154,6 +164,8 @@ export function createTerminalModule(
   ws: WorkspaceController<WorkspacePane>,
   options: TerminalModuleOptions = {}
 ): FeatureModule {
+  let lastColor: string | undefined;
+
   const restartTerminal = (id: string, focus = true) => {
     ws.setPanes((prev) =>
       prev.map((p) =>
@@ -192,7 +204,6 @@ export function createTerminalModule(
     cwd,
     cliKind,
     id,
-    lineage = { kind: 'solo' },
     background,
     customCommand,
     customLabel,
@@ -202,6 +213,9 @@ export function createTerminalModule(
     model,
     mode,
     initialPrompt,
+    workspaceId,
+    robotId,
+    isOverseer,
   }: LaunchTerminalPayload) => {
     const destTabId = targetTabId || ws.activeTabIdRef.current;
     const command = cliKind === 'custom' ? (customCommand ?? '').trim() : CLI_PRESETS[cliKind].command;
@@ -227,12 +241,22 @@ export function createTerminalModule(
       minimized: false,
       createdAt: Date.now(),
       restartCount: 0,
-      lineage,
       viewMode: defaultViewMode,
       model,
       mode,
       initialPrompt: defaultViewMode === 'chat' ? initialPrompt : undefined,
+      workspaceId,
+      robotId,
+      isOverseer,
     };
+    if (supportsAddDirCli(cliKind)) {
+      // `panesRef` follows the next render, so agents started together go by the last color.
+      lastColor = nextAgentColor(
+        lastColor,
+        ws.panesRef.current.map((p) => (p.kind === 'terminal' ? p.color : undefined))
+      );
+      newSession.color = lastColor;
+    }
 
     if (!background) options.onLastCliKindChange?.(cliKind);
     ws.addPane(newSession, { background });
@@ -246,7 +270,7 @@ export function createTerminalModule(
         if (!payload.background) api.events.emit('workspace:reveal');
       };
 
-      const launchAgent = ({ path, isFile, label, cliKind, fresh }: LaunchAgentPayload) => {
+      const launchAgent = ({ path, isFile, label, cliKind, workspaceId, id, robotId, isOverseer, viewMode }: LaunchAgentPayload) => {
         const scope = normalizePath(path);
         const projects = options.getProjects?.() ?? [];
         const plan = planAgentLaunch(
@@ -254,17 +278,15 @@ export function createTerminalModule(
           ws.tabsRef.current,
           ws.activeTabIdRef.current,
           projects,
-          { scope, cliKind, fresh }
+          { scope, cliKind, workspaceId }
         );
-        if (plan.kind === 'focus') {
-          ws.focusExistingPane(plan.paneId);
-          api.events.emit('workspace:reveal');
-          return;
-        }
         const cwd = isFile ? normalizePath(dirname(scope)) : scope;
-        // The tab holds every agent of the project, so it has the project's name.
-        const project = projectOf(cwd, projects);
-        const tabTitle = basename(project) || project;
+        // A tab made for a workspace or project has its name.
+        const project = workspaceId ?? projectOf(cwd, projects);
+        const tabTitle =
+          (workspaceId ? options.getWorkspaceName?.(workspaceId) : options.getWorkspaceName?.(project)) ||
+          basename(project) ||
+          project;
         let targetTabId: string;
         if (plan.kind === 'new_tab') {
           targetTabId = ws.createTabWithTitle(tabTitle);
@@ -273,7 +295,18 @@ export function createTerminalModule(
           if (plan.rename) ws.renameTab(plan.tabId, tabTitle);
           ws.selectTab(plan.tabId);
         }
-        launch({ cwd, cliKind, targetTabId, customLabel: label, initialFile: isFile ? scope : undefined });
+        launch({
+          id,
+          cwd,
+          cliKind,
+          targetTabId,
+          customLabel: label,
+          initialFile: isFile ? scope : undefined,
+          workspaceId,
+          robotId,
+          isOverseer,
+          viewMode,
+        });
       };
 
       const clearInitialPrompt = (id: string) => {

@@ -1,11 +1,11 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { ArrowUp, ChevronDown, Folder, Plus, Shield, SquareSlash, Square, X } from 'lucide-react';
-import type { CliKind, CliModelCatalog, SlashCommand, TurnUsage } from '../../types';
+import type { CliKind, CliModelCatalog, ContextUse, SlashCommand } from '../../types';
 import { isImagePath } from '../../images';
 import { basename } from '../../paths';
 import { useImage } from '../images/useImage';
+import { ContextBar } from './ContextBar';
 import { insertCommand, matchCommands, slashQuery } from './slashMenu';
-import { usageLabel } from './usageLabel';
 
 interface ChatComposerProps {
   cliKind: CliKind;
@@ -21,7 +21,7 @@ interface ChatComposerProps {
   streaming: boolean;
   attachments: string[];
   queued: string[];
-  usage?: TurnUsage;
+  context?: ContextUse;
   accent: string;
   onChange: (next: string) => void;
   onModelChange: (nextModel: string) => void;
@@ -30,6 +30,8 @@ interface ChatComposerProps {
   onAttachFiles: (files: FileList) => void;
   onRemoveAttachment: (path: string) => void;
   onRemoveQueued: (index: number) => void;
+  /** Stops the current reply and sends this message next. */
+  onSendQueuedNow: (index: number) => void;
   onPasteImage: () => void;
   onSend: () => void;
   onAbort: () => void;
@@ -58,7 +60,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   streaming,
   attachments,
   queued,
-  usage,
+  context,
   accent,
   onChange,
   onModelChange,
@@ -67,6 +69,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onAttachFiles,
   onRemoveAttachment,
   onRemoveQueued,
+  onSendQueuedNow,
   onPasteImage,
   onSend,
   onAbort,
@@ -155,6 +158,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           </div>
         )}
 
+        <ContextBar context={context} />
+
         <div className="chat-composer" style={{ ['--cli-accent' as string]: accent }}>
           {queued.length > 0 && (
             <div className="chat-queued-list">
@@ -164,6 +169,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   <span className="chat-queued-text" title={item}>
                     {item.split('\n', 1)[0]}
                   </span>
+                  <button
+                    type="button"
+                    className="chat-queued-send"
+                    onClick={() => onSendQueuedNow(idx)}
+                    title="Stop the current reply and send this message"
+                  >
+                    Send now
+                  </button>
                   <button
                     type="button"
                     className="chat-attachment-remove"
@@ -313,12 +326,6 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </span>
               )}
             </div>
-
-            {usage && (
-                <span className="chat-usage-pill" title={usageLabel(usage).title}>
-                  {usageLabel(usage).text}
-                </span>
-              )}
 
             <div className="chat-composer-right">
               <label className="chat-inline-select" title="Model">

@@ -71,6 +71,8 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
   // response for a previously selected directory can't overwrite the current one.
   const requestSeqRef = useRef(0);
   const lastLoadAtRef = useRef(0);
+  /** The folder `data` is about. */
+  const loadedCwdRef = useRef('');
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useScrollHover(bodyRef, '.gh-item-card');
@@ -98,7 +100,10 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         });
       }
     } finally {
-      if (seq === requestSeqRef.current) setLoading(false);
+      if (seq === requestSeqRef.current) {
+        loadedCwdRef.current = activeCwd;
+        setLoading(false);
+      }
     }
   }, [host, activeCwd]);
 
@@ -248,7 +253,8 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       <div ref={bodyRef} className="gh-body">
         {loading && !data && <div className="gh-status-msg">Loading from GitHub CLI...</div>}
 
-        {!loading && data && !data.ok && (
+        {/* Stays during a refresh, but not while another folder loads. */}
+        {data && !data.ok && (!loading || loadedCwdRef.current === activeCwd) && (
           <div className="gh-status-msg">{data.error || 'Unable to load GitHub data.'}</div>
         )}
 

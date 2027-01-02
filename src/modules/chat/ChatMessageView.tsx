@@ -12,6 +12,12 @@ export interface ChatToolCall {
   done: boolean;
   ok?: boolean;
   outputSummary?: string;
+  /** The call that started the subagent which made this one. */
+  parentToolId?: string;
+  /** Subagents only: the file or folder it was given. */
+  path?: string;
+  /** Background subagents only: whether it is still running. */
+  background?: boolean;
 }
 
 export interface ChatTurnMessage {
@@ -54,6 +60,36 @@ const ToolRow: React.FC<{ tool: ChatToolCall }> = ({ tool }) => {
       {open && tool.outputSummary && (
         <pre className="chat-tool-output">{tool.outputSummary}</pre>
       )}
+    </div>
+  );
+};
+
+const RECENT_TOOLS = 5;
+
+/** The latest commands, with the older ones folded away above them. */
+const ToolList: React.FC<{ tools: ChatToolCall[] }> = ({ tools }) => {
+  const [open, setOpen] = useState(false);
+  const older = tools.slice(0, -RECENT_TOOLS);
+  const failed = older.filter((t) => t.done && t.ok === false).length;
+  return (
+    <div className="chat-tools-list">
+      {older.length > 0 && (
+        <button
+          type="button"
+          className="chat-thinking-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span>
+            {older.length} earlier command{older.length === 1 ? '' : 's'}
+            {failed > 0 && `, ${failed} failed`}
+          </span>
+        </button>
+      )}
+      {(open ? tools : tools.slice(-RECENT_TOOLS)).map((tool) => (
+        <ToolRow key={tool.toolId} tool={tool} />
+      ))}
     </div>
   );
 };
@@ -183,13 +219,7 @@ export const ChatMessageView: React.FC<ChatMessageViewProps> = ({
         </div>
       )}
 
-      {message.tools && message.tools.length > 0 && (
-        <div className="chat-tools-list">
-          {message.tools.map((tool) => (
-            <ToolRow key={tool.toolId} tool={tool} />
-          ))}
-        </div>
-      )}
+      {message.tools && message.tools.length > 0 && <ToolList tools={message.tools} />}
 
       {message.text && (
         <MarkdownContent

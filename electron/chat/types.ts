@@ -16,11 +16,14 @@ export interface CliModelCatalog {
 
 export interface AgentMcpConfig {
   url: string;
+  /** A file, or the JSON itself. */
   claudeConfigPath: string;
   /** Session-only agy settings (`--settings`): permission to call the jscode tools. */
-  agySettingsPath: string;
+  agySettingsPath?: string;
   /** Folder with `.agents/mcp_config.json`; agy loads the jscode server only when started here. */
-  agyWorkspace: string;
+  agyWorkspace?: string;
+  /** Not for the overseer, which never edits files itself. */
+  canEdit?: boolean;
 }
 
 export interface ChatSendOptions {
@@ -39,17 +42,6 @@ export interface ChatSendOptions {
   turn: number;
 }
 
-/** What one turn used. Missing numbers were not reported. */
-export interface TurnUsage {
-  /** Everything the model read, cached or not. */
-  inputTokens?: number;
-  /** The part of `inputTokens` that came from the cache. */
-  cachedInputTokens?: number;
-  outputTokens?: number;
-  /** Includes tokens of an earlier turn that could not be told apart. */
-  estimated?: boolean;
-}
-
 /** A command the picker offers. */
 export interface SlashCommand {
   name: string;
@@ -62,16 +54,45 @@ export type ChatEvent =
   | { id: string; type: 'session'; sessionId: string }
   | { id: string; type: 'assistant_delta'; text: string }
   | { id: string; type: 'thinking_delta'; text: string }
-  | { id: string; type: 'tool_use'; toolId: string; name: string; inputSummary: string }
-  | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string }
-  | { id: string; type: 'permission_request'; requestId: string; title: string; detail: string }
-  | { id: string; type: 'turn_done'; usage?: TurnUsage; usageIsTotal?: boolean }
-  /** A part of the turn. ChatManager adds them up and does not pass them on. */
-  | { id: string; type: 'usage'; usage: TurnUsage }
+  | {
+      id: string;
+      type: 'tool_use';
+      toolId: string;
+      name: string;
+      inputSummary: string;
+      /** The call that started the subagent which makes this one. */
+      parentToolId?: string;
+      /** Subagents only: the file or folder it was given. */
+      path?: string;
+    }
+  | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string; path?: string }
+  /** A subagent that outlives the call that started it, and its end. */
+  | { id: string; type: 'background_task'; toolId: string; running: boolean; path?: string }
+  /** How full the context window is. Adapters may leave the window out; ChatManager adds it. */
+  | { id: string; type: 'context'; used: number; window?: number; model?: string }
+  /** The window size per model. ChatManager keeps them and does not pass them on. */
+  | { id: string; type: 'context_windows'; windows: Record<string, number> }
+  /** The CLI waits for an answer. */
+  | {
+      id: string;
+      type: 'permission_request';
+      requestId: string;
+      title: string;
+      detail: string;
+      /** Identical for the same action. ChatManager keeps it and passes on `canRemember`. */
+      rememberKey?: string;
+      canRemember?: boolean;
+    }
+  /** It was answered, or the CLI no longer asks. */
+  | { id: string; type: 'permission_resolved'; requestId: string }
+  | { id: string; type: 'turn_done' }
   /** The commands the CLI says it has. ChatManager keeps them for the picker. */
   | { id: string; type: 'commands'; names: string[] }
   | { id: string; type: 'error'; message: string }
   | { id: string; type: 'exit'; exitCode: number };
+
+/** `chat` also allows the same action for the rest of the pane's conversation. */
+export type PermissionAnswer = 'allow' | 'chat' | 'deny';
 
 export type ChatTurnEvent = ChatEvent & { turn: number };
 
@@ -102,6 +123,24 @@ export interface AgentTurnOptions {
   sessionId?: string;
   systemPrompt?: string;
   mcp?: AgentMcpConfig;
+  /** Start the CLI so that it can ask for permission, for `liveTurn`. */
+  live?: boolean;
+}
+
+export interface LiveIo {
+  send: (message: object) => void;
+  /** Close the CLI's input, which ends it. */
+  end: () => void;
+}
+
+/** A turn whose CLI keeps its input open, so it can ask for permission. */
+export interface LiveTurn {
+  start(): void;
+  parse(line: string): ChatEvent[];
+  answer(requestId: string, allow: boolean): void;
+  /** Without it, the CLI is interrupted with a signal. */
+  stop?(): void;
+  closed?(): void;
 }
 
 export interface AgentChatAdapter {
@@ -109,6 +148,7 @@ export interface AgentChatAdapter {
   getModels(): Promise<CliModelCatalog>;
   buildCommand(opts: AgentTurnOptions): { command: string; stdinLine?: string };
   parseLine(line: string, id: string): ChatEvent[];
-  /** Reserved for Phase 2 interactive permission popups. */
-  respondPermission?(id: string, requestId: string, allow: boolean): void;
+  /** The modes in which it asks for permission. In the others, it denies what it would ask. */
+  readonly askModes: readonly string[];
+  liveTurn(opts: AgentTurnOptions, io: LiveIo, id: string): LiveTurn;
 }

@@ -1,6 +1,14 @@
+import { inputPath } from '../workerPath';
 import { execFile } from 'child_process';
-import { agyUsage } from '../usage';
+import { agyContext } from '../context';
+import { agyLiveTurn } from './agyLive';
 import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog, CliModelOption } from '../types';
+
+function workerFields(parent: unknown, input: unknown) {
+  if (typeof parent !== 'string' || !parent) return {};
+  const path = inputPath(input);
+  return { parentToolId: parent, ...(path ? { path } : {}) };
+}
 
 function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -25,6 +33,7 @@ export function summarizeInput(input: unknown): string {
     'query',
     'Url',
     'url',
+    'Role',
   ]) {
     if (typeof obj[key] === 'string' && obj[key]) return String(obj[key]).slice(0, 140);
   }
@@ -54,6 +63,7 @@ const AGY_EFFORTS: CliModelOption[] = [
 
 const AGY_MODES: CliModelOption[] = [
   { id: 'accept-edits', label: 'Accept Edits' },
+  { id: 'ask', label: 'Ask' },
   { id: 'auto', label: 'Auto' },
   { id: 'plan', label: 'Plan' },
 ];
@@ -91,6 +101,8 @@ function discoverAgyModels(): Promise<CliModelOption[]> {
 
 export const agyAdapter: AgentChatAdapter = {
   kind: 'agy',
+  // Auto asks too, before what can't be undone.
+  askModes: ['accept-edits', 'ask', 'auto'],
 
   async getModels(): Promise<CliModelCatalog> {
     const models = await discoverAgyModels();
@@ -105,6 +117,7 @@ export const agyAdapter: AgentChatAdapter = {
   },
 
   buildCommand(opts: AgentTurnOptions): { command: string } {
+    if (opts.live) return { command: 'agy acp' };
     const prompt =
       opts.systemPrompt && !opts.sessionId
         ? `<instructions>\n${opts.systemPrompt}\n</instructions>\n\n${opts.prompt}`
@@ -126,6 +139,8 @@ export const agyAdapter: AgentChatAdapter = {
     }
     return { command: parts.join(' ') };
   },
+
+  liveTurn: (opts, io, id) => agyLiveTurn(opts, io, id, summarizeInput),
 
   parseLine(line: string, id: string): ChatEvent[] {
     let msg: Record<string, unknown>;
@@ -172,8 +187,8 @@ export const agyAdapter: AgentChatAdapter = {
       ) {
         events.push({ id, type: 'assistant_delta', text: su.text_delta });
       }
-      const usage = agyUsage(su.usage as Record<string, unknown> | undefined);
-      if (usage) events.push({ id, type: 'usage', usage });
+      const used = agyContext(su.usage as Record<string, unknown> | undefined);
+      if (used) events.push({ id, type: 'context', used });
       const stepType = typeof su.step_type === 'string' ? su.step_type : '';
       const stepState = typeof su.state === 'string' ? su.state : '';
       if (
@@ -189,7 +204,10 @@ export const agyAdapter: AgentChatAdapter = {
           su.tool_info && typeof su.tool_info === 'object'
             ? (su.tool_info as Record<string, unknown>)
             : undefined;
-        const toolId = `agy-step-${String(su.step_index ?? Date.now())}`;
+        const parent = su.parent_tool_use_id ?? msg.parent_tool_use_id ??
+          (su.parent_step_index != null ? `agy-step-${su.parent_step_index}` : undefined);
+        const toolId = `${parent ? parent + ':' : ''}agy-step-${String(su.step_index ?? Date.now())}`;
+        const input = su.input ?? su.tool_input ?? toolInfo?.parameters ?? toolInfo?.args;
         const name =
           (typeof su.tool_name === 'string' && su.tool_name) ||
           (typeof toolInfo?.name === 'string' && toolInfo.name) ||
@@ -200,9 +218,8 @@ export const agyAdapter: AgentChatAdapter = {
             type: 'tool_use',
             toolId,
             name,
-            inputSummary: summarizeInput(
-              su.input ?? su.tool_input ?? toolInfo?.parameters ?? toolInfo?.args
-            ),
+            inputSummary: summarizeInput(input),
+            ...workerFields(parent, input),
           });
         } else if (stepState === 'DONE' || stepState === 'ERROR' || stepState === 'FAILED') {
           const out =
@@ -237,12 +254,7 @@ export const agyAdapter: AgentChatAdapter = {
           'agy turn failed';
         events.push({ id, type: 'error', message: errText });
       }
-      events.push({
-        id,
-        type: 'turn_done',
-        usage: agyUsage(res.usage as Record<string, unknown> | undefined),
-        usageIsTotal: true,
-      });
+      events.push({ id, type: 'turn_done' });
       return events;
     }
 
@@ -292,6 +304,7 @@ export const agyAdapter: AgentChatAdapter = {
               toolId: typeof b.id === 'string' ? b.id : `${b.name}-${Date.now()}`,
               name: b.name,
               inputSummary: summarizeInput(b.input),
+              ...workerFields(b.parent_tool_use_id ?? msg.parent_tool_use_id, b.input),
             });
           }
         }
@@ -306,6 +319,7 @@ export const agyAdapter: AgentChatAdapter = {
         toolId: typeof msg.id === 'string' ? msg.id : `${msg.name}-${Date.now()}`,
         name: msg.name,
         inputSummary: summarizeInput(msg.input),
+        ...workerFields(msg.parent_tool_use_id, msg.input),
       });
       return events;
     }

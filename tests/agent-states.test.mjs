@@ -6,6 +6,7 @@ import {
   describeStep,
   formatWait,
   isRunningAgent,
+  steadyDelay,
 } from '../src/modules/agents/agentStates.ts';
 
 const agent = (patch) => ({
@@ -38,6 +39,8 @@ const CASES = [
   ['waiting for subagents', { chatState: report(false, false, { step: null, subagents }) }, 'working', 'Delegating', null],
   ['in chat mode before any message', chat(undefined), 'idle', 'Idle', null],
   ['in chat mode during a reply', chat({ replying: true, ...work }), 'working', 'Implementing', 'Editing login.ts'],
+  ['in chat mode that waits for permission', chat({ replying: true, asking: true, ...work }), 'feedback', 'Feedback', 'Editing login.ts'],
+  ['with a plan to approve', { ...chat({ replying: false, ...work }), teamPlan: {} }, 'feedback', 'Feedback', 'Editing login.ts'],
   ['in chat mode after a reply', chat({ replying: false, ...work }), 'idle', 'Idle', null],
 ];
 
@@ -102,6 +105,14 @@ test('steps read as plain activities', () => {
     ['apply_patch', '/a/b/App.tsx', 'Editing App.tsx'],
   ];
   for (const [tool, detail, expected] of steps) assert.equal(describeStep({ tool, detail }), expected);
+});
+
+test('a step stays long enough to read, and through the short gap to the next one', () => {
+  assert.equal(steadyDelay(100, null), 500, 'the next step waits for this one');
+  assert.equal(steadyDelay(5000, null), 0);
+  assert.equal(steadyDelay(5000, 0), 1200, 'a gap shows only once it lasts');
+  assert.equal(steadyDelay(5000, 1200), 0);
+  assert.equal(steadyDelay(0, 1000), 600);
 });
 
 test('waiting time reads as seconds, then minutes, then hours and minutes', () => {

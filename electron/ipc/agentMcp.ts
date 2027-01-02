@@ -1,5 +1,6 @@
 import { AgentMcpService } from '../mcp/agentMcp';
 import type { OverseerTools } from '../mcp/overseerTools';
+import type { TeamService } from '../mcp/team';
 import { installAgentHooks } from '../agentHooks';
 import type { PtyManager } from '../ptyManager';
 import type { AgentChats } from '../agentChats';
@@ -7,7 +8,8 @@ import type { AgentChats } from '../agentChats';
 export function startAgentMcp(
   ptyManager: PtyManager,
   agentChats: AgentChats,
-  overseerTools?: OverseerTools
+  overseerTools?: OverseerTools,
+  team?: TeamService
 ): AgentMcpService {
   const service = new AgentMcpService(
     {
@@ -16,7 +18,8 @@ export function startAgentMcp(
       agyHook: (paneId, payload) => agentChats.onAgyHook(paneId, payload),
       codexHook: (paneId, payload) => agentChats.onCodexHook(paneId, payload),
     },
-    overseerTools
+    overseerTools,
+    team
   );
 
   ptyManager.extraEnv = service.listen().then((port) => ({

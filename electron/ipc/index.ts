@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { registerWorkspaceIpc } from './workspaces';
 import { registerSettingsIpc } from './settings';
 import { registerFsIpc } from './fs';
 import { registerPtyIpc } from './pty';
@@ -28,14 +29,17 @@ export interface IpcHandle {
 
 export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerSettingsIpc(ctx);
-  registerFsIpc(ctx);
+  registerFsIpc(ctx, registerWorkspaceIpc());
   const pty = registerPtyIpc(ctx);
   const devServers = registerDevServersIpc(ctx);
-  const overseer = registerOverseerIpc(ctx, pty.ptyManager, devServers.manager, (id) => chat.transcript(id));
-  const agentMcp = startAgentMcp(pty.ptyManager, pty.agentChats, overseer.overseerTools);
-  const chat = registerChatIpc(ctx, pty.agentChats, pty.ptyManager, () =>
-    agentMcp.getOverseerMcp()
-  );
+  const overseer = registerOverseerIpc(ctx, pty.ptyManager, devServers.manager, (id) => chat.transcript(id), (id) => chat.abort(id));
+  const { overseerTools, team } = overseer;
+  const agentMcp = startAgentMcp(pty.ptyManager, pty.agentChats, overseerTools, team);
+  const chat = registerChatIpc(ctx, pty.agentChats, pty.ptyManager, () => agentMcp.getOverseerMcp(), {
+    service: team,
+    queue: overseer.dispatcher.queue,
+    getMcp: (paneId) => agentMcp.getTeamMcp(paneId),
+  });
   const disposeGit = registerGitIpc(ctx);
   const disposeAudit = registerAuditIpc(ctx);
   const disposeGraph = registerGraphIpc(ctx);
@@ -46,6 +50,7 @@ export function registerAllIpc(ctx: IpcContext): IpcHandle {
   registerImagesIpc();
 
   const endSessions = () => {
+    overseer.dispatcher.pause();
     pty.dispose();
     chat.dispose();
     disposeGit();

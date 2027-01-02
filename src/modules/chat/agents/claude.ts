@@ -31,6 +31,7 @@ export const claudeUi: AgentUiSubmodule = {
     ],
     modes: [
       { id: 'acceptEdits', label: 'Accept Edits' },
+      { id: 'auto', label: 'Auto' },
       { id: 'default', label: 'Ask' },
       { id: 'plan', label: 'Plan' },
     ],

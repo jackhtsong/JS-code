@@ -1,3 +1,4 @@
+import type { TaskDispatcher } from '../tasks/taskDispatcher';
 import { randomBytes } from 'crypto';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
@@ -46,11 +47,12 @@ export interface OverseerSink {
 }
 
 export interface OverseerToolsDeps {
+  dispatcher?: TaskDispatcher;
+  abortTask?: (agentId: string) => void;
   ptys: PtyManager;
   devServers: DevServerManager;
+  /** The attached folders of pinned workspaces. */
   getPinnedRoots: () => string[];
-  /** Folders the user attached to pinned projects. */
-  getAttachedFolders?: () => Record<string, string[]>;
   getRunningAgents: () => RunningAgentSummary[];
   getAgentRoles?: () => Record<AgentRole, AgentRoleConfig>;
   /** What was said in a pane that is in chat mode. */
@@ -74,6 +76,7 @@ export function OVERSEER_SYSTEM_PROMPT(pinnedRoots: string[]): string {
     '- spawn_agent: start an agent in its own chat, in any pinned project, on claude, codex or agy. Only do this when the user asks for work to be done. Give it a role when one fits:',
     ...AGENT_ROLES.map((role) => `    - ${role}: ${ROLE_DEFINITIONS[role].summary}`),
     '  The user chose a CLI and model for each role, so leave cli and model out unless they ask for a specific one. An idle agent you started for the same project, CLI and role gets the task as a follow-up; pass fresh: true for a clean chat.',
+    '- For a new instance use fresh: true and a unique requestId. Reuse that ID on retries. New instances report back automatically. End your turn instead of polling. Use list_tasks / get_task to recover results.',
     '- send_to_agent / close_agent: talk to or close agents you started. They work in the background, so check on them with list_running_agents and read_agent_output.',
     '- start_dev_server / stop_dev_server / list_dev_servers / read_server_output / open_server_url: manage dev servers for pinned projects.',
     'When asked to start a dev server for a project, read its docs and config (package.json, README.md, AGENTS.md, etc.) to determine the exact dev command, then start it with start_dev_server (which caches the command for instant reuse).',
@@ -109,6 +112,16 @@ const TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'list_tasks',
+    description: 'List the latest 100 Overseer handoffs, newest first.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  ...['get_task', 'cancel_task'].map(name => ({
+    name,
+    description: name === 'get_task' ? 'Read a handoff and its saved result.' : 'Cancel a pending handoff or stop its current turn.',
+    inputSchema: { type: 'object' as const, properties: { taskId: { type: 'string' } }, required: ['taskId'] },
+  })),
+  {
     name: 'spawn_agent',
     description:
       'Start an agent on a task in its own chat pane, in a tab named after its folder. Returns its agentId, and reused: true if an idle agent you started before took the task.',
@@ -121,6 +134,7 @@ const TOOLS: McpTool[] = [
         cli: { type: 'string', enum: ['claude', 'codex', 'agy'], description: "Overrides the role's CLI." },
         model: { type: 'string', description: "Overrides the role's model." },
         label: { type: 'string', description: 'Short name shown on the pane.' },
+        requestId: { type: 'string', description: 'Unique handoff ID. Reuse only for retries. Implies fresh.' },
         fresh: { type: 'boolean', description: 'Start a new chat even if an idle one could continue (default false).' },
       },
       required: ['cwd', 'prompt'],
@@ -232,7 +246,7 @@ export class OverseerTools {
     } catch {
       return { error: `cwd "${requested}" does not exist.` };
     }
-    const roots = [...this.deps.getPinnedRoots(), ...Object.values(this.deps.getAttachedFolders?.() ?? {}).flat()];
+    const roots = this.deps.getPinnedRoots();
     const real = await Promise.all(roots.map((root) => fsp.realpath(root).catch(() => null)));
     if (real.some((root) => root !== null && isInside(root, dir))) return { dir };
     return { error: `cwd "${requested}" is outside the pinned projects.` };
@@ -261,7 +275,8 @@ export class OverseerTools {
     if ('error' in allowed) return { text: allowed.error, isError: true };
     const cwd = allowed.dir;
 
-    if (args.fresh !== true) {
+    const requestId = optionalString(args.requestId);
+    if (!requestId && args.fresh !== true) {
       const idle = this.findIdle({ cli, cwd, role, model });
       if (idle) {
         if (!sink.prompt({ agentId: idle, text: prompt })) return NO_WINDOW;
@@ -270,8 +285,9 @@ export class OverseerTools {
       }
     }
 
-    const agentId = `term_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
-    const delivered = sink.spawn({
+    const dispatcher = this.deps.dispatcher;
+    const agentId = `${dispatcher ? 'task' : 'term'}_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
+    const request = {
       agentId,
       cli,
       cwd,
@@ -280,16 +296,38 @@ export class OverseerTools {
       role,
       model: model || undefined,
       mode: permissionMode(cli, role),
-    });
-    if (!delivered) return NO_WINDOW;
+    };
+    if (dispatcher) {
+      try {
+        const task = dispatcher.queue.enqueue(request, requestId);
+        dispatcher.wake();
+        return { text: JSON.stringify({ taskId: task.id, agentId: task.request.agentId, cli, reused: false, status: task.status }) };
+      } catch (error) {
+        return { text: String(error), isError: true };
+      }
+    }
+    if (!sink.spawn(request)) return NO_WINDOW;
     this.spawned.set(agentId, { cli, cwd, role, model, promptedAt: Date.now() });
     return { text: JSON.stringify({ agentId, cli, reused: false }) };
+  }
+
+  async permitted(cwd: string) {
+    const result = await this.allowedDir(cwd);
+    return 'dir' in result && result.dir === cwd;
+  }
+
+  launchQueued(request: OverseerSpawnRequest) {
+    if (!this.deps.sink?.spawn(request)) return false;
+    const { cli, cwd, role, model } = request;
+    this.spawned.set(request.agentId, { cli, cwd, role, model: model ?? '', promptedAt: Date.now() });
+    return true;
   }
 
   private findIdle(want: Omit<SpawnedAgent, 'promptedAt'>): string | undefined {
     for (const agent of this.deps.getRunningAgents()) {
       const mine = this.spawned.get(agent.id);
       if (!mine || agent.viewMode !== 'chat' || agent.state !== 'idle') continue;
+      if (this.deps.dispatcher?.queue.running(agent.id)) continue;
       if (Date.now() - mine.promptedAt < REPORT_DELAY_MS) continue;
       if (mine.cli === want.cli && mine.cwd === want.cwd && mine.role === want.role && mine.model === want.model) {
         return agent.id;
@@ -314,7 +352,6 @@ export class OverseerTools {
         const projects = this.deps.getPinnedRoots().map((root) => ({
           path: root,
           name: path.basename(root),
-          attachedFolders: this.deps.getAttachedFolders?.()[root],
         }));
         return { text: JSON.stringify(projects, null, 2) };
       }
@@ -347,6 +384,20 @@ export class OverseerTools {
         return { text: stripAnsi(output).trimEnd().split('\n').slice(-lines).join('\n') };
       }
 
+      case 'list_tasks':
+      case 'get_task':
+      case 'cancel_task': {
+        const queue = this.deps.dispatcher?.queue;
+        if (!queue) return { text: 'Queue unavailable', isError: true };
+        if (name === 'list_tasks') return { text: JSON.stringify(queue.list()) };
+        const task = queue.get(String(args.taskId));
+        if (!task) return { text: 'Unknown task', isError: true };
+        if (name === 'cancel_task') {
+          queue.finish(task.id, 'cancelled', 'Cancelled by Overseer');
+          if (task.status === 'running') this.deps.abortTask?.(task.request.agentId);
+        }
+        return { text: JSON.stringify(queue.get(task.id)) };
+      }
       case 'spawn_agent':
         return this.spawnAgent(args);
 

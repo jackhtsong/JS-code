@@ -72,6 +72,30 @@ export interface OverseerSpawnRequest {
   mode?: string;
 }
 
+/** One folder's part of a plan. */
+export interface TeamAssignment {
+  folder: string;
+  /** The folder as seen from the agent that made the plan. */
+  name: string;
+  task: string;
+  cli: ChatCliKind;
+  /** No agent works in this folder yet. */
+  isNew: boolean;
+}
+
+/** Work an agent wants to hand to agents of its subfolders, waiting for the user. */
+export interface TeamPlan {
+  agentId: string;
+  assignments: TeamAssignment[];
+}
+
+/** How full an agent's context window is. */
+export interface ContextUse {
+  used: number;
+  /** Missing until the CLI says how big the window is, which agy never does. */
+  window?: number;
+}
+
 export interface AppSettings {
   pinnedRoots: string[];
   sidebarWidth: number;
@@ -88,12 +112,10 @@ export interface AppSettings {
   overseerIcon?: string;
   overseerCli?: ChatCliKind;
   devServerCommands?: Record<string, DevServerCommandConfig>;
-  /** Pinned roots the sidebar tucks away. */
-  inactiveRoots?: string[];
-  /** Extra folders shown under a pinned root, by root. */
-  attachedFolders?: Record<string, string[]>;
   agentRoles?: AgentRoles;
   sidePanelWidth?: number;
+  /** IDs of pinned workspaces currently collapsed in the sidebar. */
+  collapsedWorkspaces?: string[];
 }
 
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
@@ -131,11 +153,6 @@ export interface ActiveTerminalScope {
   addBlocker: string | null;
 }
 
-export type TerminalLineage =
-  | { kind: 'solo' }
-  /** Started by the overseer. */
-  | { kind: 'overseer' };
-
 /** A tool an agent started, and the file, command or search it was given. */
 export interface AgentStep {
   tool: string;
@@ -146,12 +163,18 @@ export interface Subagent {
   id: string;
   name: string;
   step: AgentStep | null;
+  /** The last file or folder it was given. */
+  path?: string;
 }
 
 export interface ChatTurn {
   replying: boolean;
+  /** Waits for the user to allow something. */
+  asking?: boolean;
   task: string | null;
   step: AgentStep | null;
+  /** The ones that are running. */
+  subagents?: Subagent[];
 }
 
 export interface TerminalSession {
@@ -177,28 +200,26 @@ export interface TerminalSession {
   };
   /** Chat mode only: the last message, and whether its reply is still running. */
   chatTurn?: ChatTurn;
+  /** Chat mode only: a plan of this agent that waits for the user. */
+  teamPlan?: TeamPlan;
+  /** Agent CLIs only: tells this agent and its subagents apart from others in the sidebar. */
+  color?: string;
   status: 'running' | 'exited';
   exitCode?: number;
   minimized: boolean;
   createdAt: number;
   restartCount: number;
-  lineage: TerminalLineage;
   viewMode: CliViewMode;
   model?: string;
   effort?: string;
   mode?: string;
   /** Chat mode: a message to send as soon as the pane is there. */
   initialPrompt?: string;
-}
-
-/** What one turn used. Missing numbers were not reported. */
-export interface TurnUsage {
-  /** Everything the model read, cached or not. */
-  inputTokens?: number;
-  cachedInputTokens?: number;
-  outputTokens?: number;
-  /** Includes tokens of an earlier turn that could not be told apart. */
-  estimated?: boolean;
+  /** The workspace this agent was started from. */
+  workspaceId?: string;
+  /** Workspace Robot chat: behaves like the Overseer, started in its workspace folder. */
+  robotId?: string;
+  isOverseer?: boolean;
 }
 
 /** A command the picker offers. `insert` goes in the message. */
@@ -254,14 +275,40 @@ export interface ChatHistoryMessage {
   tools?: ChatHistoryToolCall[];
 }
 
+/** An agent in chat mode waits for the user to allow something. */
+export interface PermissionRequest {
+  requestId: string;
+  title: string;
+  detail: string;
+  canRemember?: boolean;
+}
+
+/** `chat` also allows the same action for the rest of the pane's conversation. */
+export type PermissionAnswer = 'allow' | 'chat' | 'deny';
+
 export type ChatEvent =
   | { id: string; type: 'session'; sessionId: string }
   | { id: string; type: 'assistant_delta'; text: string }
   | { id: string; type: 'thinking_delta'; text: string }
-  | { id: string; type: 'tool_use'; toolId: string; name: string; inputSummary: string }
-  | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string }
-  | { id: string; type: 'permission_request'; requestId: string; title: string; detail: string }
-  | { id: string; type: 'turn_done'; usage?: TurnUsage }
+  | {
+      id: string;
+      type: 'tool_use';
+      toolId: string;
+      name: string;
+      inputSummary: string;
+      /** The call that started the subagent which makes this one. */
+      parentToolId?: string;
+      /** Subagents only: the file or folder it was given. */
+      path?: string;
+    }
+  | { id: string; type: 'tool_result'; toolId: string; ok: boolean; outputSummary: string; path?: string }
+  /** A subagent that outlives the call that started it, and its end. */
+  | { id: string; type: 'background_task'; toolId: string; running: boolean; path?: string }
+  | ({ id: string; type: 'context' } & ContextUse)
+  | ({ id: string; type: 'permission_request' } & PermissionRequest)
+  /** It was answered, or the CLI no longer asks. */
+  | { id: string; type: 'permission_resolved'; requestId: string }
+  | { id: string; type: 'turn_done' }
   | { id: string; type: 'error'; message: string }
   | { id: string; type: 'exit'; exitCode: number };
 
@@ -708,7 +755,11 @@ export interface GraphProgressEvent {
   message: string;
 }
 
+import type { AttachConflict, Robot, WorkspaceAction, WorkspaceInfo, WorkspaceResult } from '../electron/workspaces';
+export type { AttachConflict, Robot, WorkspaceAction, WorkspaceInfo, WorkspaceResult };
+
 export interface JsCodeApi {
+  updateWorkspaces: (action: WorkspaceAction) => Promise<WorkspaceResult>;
   platform: string;
   backdrop: 'vibrancy' | 'acrylic' | 'solid';
   onWindowFullscreen: (callback: (isFullscreen: boolean) => void) => () => void;
@@ -798,6 +849,7 @@ export interface JsCodeApi {
   onPtyAccess: (callback: (payload: PtyAccessEvent) => void) => () => void;
   sendChat: (opts: ChatSendOptions) => Promise<{ ok: boolean; error?: string }>;
   abortChat: (id: string) => Promise<void>;
+  answerChatPermission: (id: string, requestId: string, answer: PermissionAnswer) => Promise<void>;
   killChat: (id: string) => Promise<void>;
   getChatModels: (cliKind: ChatCliKind) => Promise<CliModelCatalog>;
   getChatHistory: (opts: { id: string; cliKind: ChatCliKind; cwd: string }) => Promise<ChatHistoryMessage[]>;
@@ -827,6 +879,9 @@ export interface JsCodeApi {
   onOverseerSpawn: (callback: (payload: OverseerSpawnRequest) => void) => () => void;
   onOverseerPrompt: (callback: (payload: { agentId: string; text: string }) => void) => () => void;
   onOverseerClose: (callback: (payload: { agentId: string }) => void) => () => void;
+  /** Every plan that waits for the user, whenever that changes. */
+  onTeamPlans: (callback: (plans: TeamPlan[]) => void) => () => void;
+  answerTeamPlan: (agentId: string, approved: boolean) => Promise<void>;
 }
 
 declare global {

@@ -16,6 +16,7 @@ export interface HostClient {
   readonly window: {
     onFullscreen: JsCodeApi['onWindowFullscreen'];
   };
+  readonly updateWorkspaces: JsCodeApi['updateWorkspaces'];
   readonly settings: {
     get: JsCodeApi['getSettings'];
     save: JsCodeApi['saveSettings'];
@@ -59,6 +60,7 @@ export interface HostClient {
   readonly chat: {
     send: JsCodeApi['sendChat'];
     abort: JsCodeApi['abortChat'];
+    answerPermission: JsCodeApi['answerChatPermission'];
     kill: JsCodeApi['killChat'];
     getModels: JsCodeApi['getChatModels'];
     getHistory: JsCodeApi['getChatHistory'];
@@ -127,6 +129,10 @@ export interface HostClient {
     onPrompt: JsCodeApi['onOverseerPrompt'];
     onClose: JsCodeApi['onOverseerClose'];
   };
+  readonly team: {
+    onPlans: JsCodeApi['onTeamPlans'];
+    answer: JsCodeApi['answerTeamPlan'];
+  };
 }
 
 export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient {
@@ -140,6 +146,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     window: {
       onFullscreen: (...args) => bridge.onWindowFullscreen(...args),
     },
+    updateWorkspaces: (action) => bridge.updateWorkspaces(action),
     settings: {
       get: (...args) => bridge.getSettings(...args),
       save: (...args) => bridge.saveSettings(...args),
@@ -183,6 +190,7 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
     chat: {
       send: (...args) => bridge.sendChat(...args),
       abort: (...args) => bridge.abortChat(...args),
+      answerPermission: (...args) => bridge.answerChatPermission(...args),
       kill: (...args) => bridge.killChat(...args),
       getModels: (...args) => bridge.getChatModels(...args),
       getHistory: (...args) => bridge.getChatHistory(...args),
@@ -286,6 +294,10 @@ export function createHostClient(bridge: JsCodeApi = window.jscode): HostClient 
       onSpawn: (...args) => bridge.onOverseerSpawn(...args),
       onPrompt: (...args) => bridge.onOverseerPrompt(...args),
       onClose: (...args) => bridge.onOverseerClose(...args),
+    },
+    team: {
+      onPlans: (...args) => bridge.onTeamPlans(...args),
+      answer: (...args) => bridge.answerTeamPlan(...args),
     },
   };
 }

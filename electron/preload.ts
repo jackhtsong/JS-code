@@ -1,11 +1,13 @@
+import type { WorkspaceAction, WorkspaceResult } from './workspaces';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { PtyAccessEvent } from './accessDetector';
 import type { AgentImage, ChatCli, ChatState } from './agentChats';
 import type { ImageResult } from './images';
-import type { ChatCliKind, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog, SlashCommand } from './chat/types';
+import type { ChatCliKind, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog, PermissionAnswer, SlashCommand } from './chat/types';
 import type { DevServerInfo, DevServerStartOptions, DevServerStartResult } from './devServers';
 import type { AgentRole, AgentRoleConfig } from './mcp/agentRoles';
 import type { OverseerSpawnRequest, RunningAgentSummary } from './mcp/overseerTools';
+import type { TeamPlan } from './mcp/team';
 import type { DevServerCommandConfig, OverseerCli } from './ipc/settings';
 import type {
   AuditProgressEvent,
@@ -41,10 +43,9 @@ export interface AppSettings {
   overseerIcon?: string;
   overseerCli?: OverseerCli;
   devServerCommands?: Record<string, DevServerCommandConfig>;
-  inactiveRoots?: string[];
-  attachedFolders?: Record<string, string[]>;
   agentRoles?: Record<AgentRole, AgentRoleConfig>;
   sidePanelWidth?: number;
+  collapsedWorkspaces?: string[];
 }
 
 const backdropArg = process.argv.find((arg) => arg.startsWith('--jscode-backdrop='));
@@ -60,6 +61,9 @@ const api = {
     ipcRenderer.on('window:fullscreen', listener);
     return () => ipcRenderer.removeListener('window:fullscreen', listener);
   },
+
+  updateWorkspaces: (action: WorkspaceAction): Promise<WorkspaceResult> =>
+    ipcRenderer.invoke('workspaces:update', action),
 
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
@@ -206,6 +210,8 @@ const api = {
   sendChat: (opts: ChatSendOptions): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('chat:send', opts),
   abortChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:abort', id),
+  answerChatPermission: (id: string, requestId: string, answer: PermissionAnswer): Promise<void> =>
+    ipcRenderer.invoke('chat:answerPermission', id, requestId, answer),
   killChat: (id: string): Promise<void> => ipcRenderer.invoke('chat:kill', id),
   getChatModels: (cliKind: ChatCliKind): Promise<CliModelCatalog> =>
     ipcRenderer.invoke('chat:getModels', cliKind),
@@ -304,6 +310,15 @@ const api = {
     ipcRenderer.on('overseer:close', listener);
     return () => ipcRenderer.removeListener('overseer:close', listener);
   },
+
+  // Teams of folder agents
+  onTeamPlans: (callback: (plans: TeamPlan[]) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, plans: TeamPlan[]) => callback(plans);
+    ipcRenderer.on('team:plans', listener);
+    return () => ipcRenderer.removeListener('team:plans', listener);
+  },
+  answerTeamPlan: (agentId: string, approved: boolean): Promise<void> =>
+    ipcRenderer.invoke('team:answer', agentId, approved),
 };
 
 contextBridge.exposeInMainWorld('jscode', api);

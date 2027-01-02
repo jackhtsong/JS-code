@@ -540,7 +540,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             }}
             title="Reload from disk"
           >
-            <RotateCw size={12} />
+            <RotateCw size={12} className={loading ? 'spin' : undefined} />
           </button>
           <button
             className="icon-btn"
@@ -586,7 +586,8 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       </div>
 
       <div className="editor-body">
-        {loading && <div className="gh-status-msg">Loading file...</div>}
+        {/* Only before the first load: above an open file, it would push the code down on each reload. */}
+        {loading && !viewRef.current && <div className="gh-status-msg">Loading file...</div>}
         {error && (
           <div className="gh-status-msg" style={{ color: '#fca5a5' }}>
             {error}

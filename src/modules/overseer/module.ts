@@ -2,7 +2,7 @@ import type { FeatureModule } from '../../core';
 import { basename } from '../../paths';
 import type { WorkspacePane } from '../../types';
 import type { LaunchTerminalPayload } from '../terminal';
-import { agentsInProject, projectOf } from '../terminal/launchPlan';
+import { agentsInProject, projectOf, type ProjectFolder } from '../terminal/launchPlan';
 import type { WorkspaceController } from '../workspace';
 
 /** How long a new tab can be missing from `tabsRef`, which follows the next render. */
@@ -11,15 +11,16 @@ const RENDER_DELAY_MS = 1000;
 /** Opens, prompts and closes the agents the overseer asks for. */
 export function createOverseerModule(
   ws: WorkspaceController<WorkspacePane>,
-  /** The pinned roots and attached folders. */
-  getProjects: () => string[]
+  /** The attached folders of pinned workspaces. */
+  getProjects: () => ProjectFolder[],
+  getWorkspaceName?: (id: string) => string | undefined
 ): FeatureModule {
   return {
     id: 'overseer',
     register(api) {
       const madeTabs = new Map<string, { tabId: string; at: number }>();
 
-      /** The project's tab, which all its agents share. */
+      /** The workspace's or project's tab, which all its agents share. */
       const tabFor = (cwd: string): string => {
         const open = agentsInProject(ws.panesRef.current, cwd, getProjects()).at(-1);
         if (open) return open.tabId;
@@ -28,7 +29,8 @@ export function createOverseerModule(
         if (made && (ws.tabsRef.current.some((t) => t.id === made.tabId) || Date.now() - made.at < RENDER_DELAY_MS)) {
           return made.tabId;
         }
-        const tabId = ws.createTabWithTitle(basename(project) || project, { background: true });
+        const title = getWorkspaceName?.(project) || basename(project) || project;
+        const tabId = ws.createTabWithTitle(title, { background: true });
         madeTabs.set(project, { tabId, at: Date.now() });
         return tabId;
       };
@@ -40,7 +42,6 @@ export function createOverseerModule(
           cliKind: req.cli,
           customLabel: req.label,
           targetTabId: tabFor(req.cwd),
-          lineage: { kind: 'overseer' },
           background: true,
           viewMode: 'chat',
           model: req.model,

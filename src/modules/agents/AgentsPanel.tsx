@@ -3,7 +3,8 @@ import { ArrowUpRight } from 'lucide-react';
 import type { WorkspacePane } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { AgentDiagram } from './AgentDiagram';
-import { formatWait, runningAgents } from './agentStates';
+import { formatWait, runningAgents, type AgentActivity, type AgentSession } from './agentStates';
+import { useSteadyActivity } from './useSteadyActivity';
 import './agents.css';
 
 const WaitTime: React.FC<{ since: number }> = ({ since }) => {
@@ -13,6 +14,45 @@ const WaitTime: React.FC<{ since: number }> = ({ since }) => {
     return () => clearInterval(timer);
   }, []);
   return <span className="agents-wait">Waiting {formatWait(now - since)}</span>;
+};
+
+interface AgentItemProps {
+  session: AgentSession;
+  activity: AgentActivity;
+  onOpenAgent: (id: string) => void;
+}
+
+const AgentItem: React.FC<AgentItemProps> = ({ session, activity, onOpenAgent }) => {
+  const { state, label, task, step, subagents } = useSteadyActivity(activity);
+  const askingSince = state === 'feedback' && session.chatState?.askingSince;
+  return (
+    <section className="agents-item" aria-label={session.label}>
+      <div className="agents-title" title={session.cwd}>
+        <CliIcon kind={session.cliKind} size={13} />
+        <span className="agents-name">{session.label}</span>
+        {task && (
+          <span className="agents-task" title={task}>
+            {task}
+          </span>
+        )}
+        <button className="icon-btn" onClick={() => onOpenAgent(session.id)} title="Go to agent">
+          <ArrowUpRight size={13} />
+        </button>
+      </div>
+      {/* Stays between steps, or everything below would jump with each one. */}
+      {state && state !== 'idle' && (
+        <p className="agents-step" title={step ?? undefined}>
+          {askingSince && <WaitTime since={askingSince} />}
+          {step}
+        </p>
+      )}
+      {state ? (
+        <AgentDiagram current={state} label={label} subagents={subagents} />
+      ) : (
+        <p className="agents-note">This agent hasn't reported what it's doing.</p>
+      )}
+    </section>
+  );
 };
 
 interface AgentsPanelProps {
@@ -26,36 +66,9 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({ panes, onOpenAgent }) 
     <aside className="gh-panel agents-panel" aria-label="Agents">
       {agents.length > 0 ? (
         <div className="agents-list">
-          {agents.map(({ session, state, label, task, step, subagents }) => {
-            const askingSince = state === 'feedback' && session.chatState?.askingSince;
-            return (
-              <section key={session.id} className="agents-item" aria-label={session.label}>
-                <div className="agents-title" title={session.cwd}>
-                  <CliIcon kind={session.cliKind} size={13} />
-                  <span className="agents-name">{session.label}</span>
-                  {task && (
-                    <span className="agents-task" title={task}>
-                      {task}
-                    </span>
-                  )}
-                  <button className="icon-btn" onClick={() => onOpenAgent(session.id)} title="Go to agent">
-                    <ArrowUpRight size={13} />
-                  </button>
-                </div>
-                {(askingSince || step) && (
-                  <p className="agents-step" title={step ?? undefined}>
-                    {askingSince && <WaitTime since={askingSince} />}
-                    {step}
-                  </p>
-                )}
-                {state ? (
-                  <AgentDiagram current={state} label={label} subagents={subagents} />
-                ) : (
-                  <p className="agents-note">This agent hasn't reported what it's doing.</p>
-                )}
-              </section>
-            );
-          })}
+          {agents.map(({ session, ...activity }) => (
+            <AgentItem key={session.id} session={session} activity={activity} onOpenAgent={onOpenAgent} />
+          ))}
         </div>
       ) : (
         <div className="agents-empty">No agents open. Hover a folder in the sidebar to launch one.</div>

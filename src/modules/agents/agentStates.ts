@@ -9,7 +9,7 @@ export const STATE_LABELS: Record<AgentState, string> = {
 };
 
 export interface AgentActivity {
-  /** Null when the agent hasn't said, which codex terminals never do. */
+  /** Null until the agent reports its first state. */
   state: AgentState | null;
   /** The state, or while working, the kind of work. */
   label: string;
@@ -38,12 +38,15 @@ export function runningAgents(panes: WorkspacePane[]) {
 export function describeAgent(agent: AgentSession): AgentActivity {
   if (agent.viewMode === 'chat') {
     const turn = agent.chatTurn;
+    if (turn?.asking) return activity('feedback', turn);
+    if (agent.teamPlan && !turn?.replying) return activity('feedback', turn);
     return activity(turn?.replying ? 'working' : 'idle', turn);
   }
   const chat = agent.chatState;
   if (!chat) return { state: null, label: '', task: null, step: null, subagents: [] };
   if (chat.askingSince !== null) return activity('feedback', chat);
-  return activity(chat.idle ? 'idle' : 'working', chat);
+  // An interrupted subagent never reports its end, so an idle terminal can still list some.
+  return activity(chat.idle ? 'idle' : 'working', chat.idle ? { ...chat, subagents: [] } : chat);
 }
 
 function activity(
@@ -52,8 +55,8 @@ function activity(
   noStep = 'Thinking'
 ): AgentActivity {
   const step = (state !== 'idle' && work?.step) || null;
-  // An interrupted subagent never reports its end, so an idle agent can still list some.
-  const subagents = (state !== 'idle' && work?.subagents) || [];
+  // In chat mode a background subagent is still listed after its agent replied.
+  const subagents = work?.subagents ?? [];
   const working = !step && subagents.length > 0 ? 'Delegating' : workLabel(step, noStep);
   return {
     state,
@@ -116,6 +119,17 @@ export function describeStep({ tool, detail }: AgentStep): string {
       ? STEP_WORDING.find(([pattern]) => pattern.test(tool))?.[1]
       : undefined;
   return wording ? wording(detail) : `Using ${tool.replace(/^mcp__(.+?)__/, '$1 ')}`;
+}
+
+const MIN_SHOWN_MS = 600;
+const QUIET_MS = 1200;
+
+/**
+ * How long to wait before showing newer work of the same state. `quietFor` is how long the agent has had
+ * no step, or null if it has one: agents clear their step after each tool call, often just for a moment.
+ */
+export function steadyDelay(shownFor: number, quietFor: number | null): number {
+  return Math.max(0, MIN_SHOWN_MS - shownFor, quietFor === null ? 0 : QUIET_MS - quietFor);
 }
 
 export function formatWait(ms: number): string {

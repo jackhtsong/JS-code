@@ -40,7 +40,7 @@ test('an image read by a subagent is reported for its pane', async (t) => {
   use('Read', { file_path: '/tmp/a.png' }, { agent_id: 's', agent_type: 'Explore' });
   assert.deepEqual(images, [{ id: 'p', path: '/tmp/a.png' }]);
   assert.deepEqual(states.at(-1).subagents, [
-    { id: 's', name: 'Explore', step: { tool: 'Read', detail: '/tmp/a.png' } },
+    { id: 's', name: 'Explore', path: '/tmp/a.png', step: { tool: 'Read', detail: '/tmp/a.png' } },
   ]);
 });
 

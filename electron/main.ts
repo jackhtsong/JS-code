@@ -157,7 +157,17 @@ function createWindow(): void {
   });
 }
 
-app.whenReady().then(() => {
+// The persistent handoff queue has one owner per user data directory.
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(() => {
+  app.on('second-instance', () => {
+    if (!mainWindow) createWindow();
+    else {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
   // The UI is dark-only; this also keeps Windows acrylic and the caption buttons dark.
   nativeTheme.themeSource = 'dark';
   if (process.platform === 'darwin') {

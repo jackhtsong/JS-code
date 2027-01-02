@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Check,
@@ -15,7 +15,8 @@ import {
   ChatCliKind,
   ChatTurn,
   CliModelCatalog,
-  TurnUsage,
+  ContextUse,
+  PermissionRequest,
   TerminalSession,
 } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
@@ -24,9 +25,12 @@ import { getAgentUi } from './agents';
 import { ChatComposer } from './ChatComposer';
 import { ChatMessageView, ChatTurnMessage } from './ChatMessageView';
 import { ChatWorkingRow } from './ChatWorkingRow';
+import { PermissionCard } from './PermissionCard';
 import { withoutRole } from './rolePrompt';
 import { composePrompt } from './slashMenu';
+import { ownStep, runningSubagents } from './subagents';
 import { useSlashCommands } from './useSlashCommands';
+import { PlanCard } from '../team/PlanCard';
 import { clearCachedChat, getCachedChat, setCachedChat } from './chatStore';
 
 export interface ChatPaneProps {
@@ -101,14 +105,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const initialCache = getCachedChat(session.id, session.restartCount);
   const [catalog, setCatalog] = useState<CliModelCatalog>(agentUi.fallbackCatalog);
   const [messages, setMessages] = useState<ChatTurnMessage[]>(() => initialCache?.messages ?? []);
-  const [usage, setUsage] = useState<TurnUsage | undefined>(
-    () => initialCache?.usage
-  );
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
   const [queued, setQueued] = useState<string[]>([]);
+  /** Not kept across a switch to the terminal, where the chat can grow unseen. */
+  const [context, setContext] = useState<ContextUse | undefined>(undefined);
   const [streaming, setStreaming] = useState(false);
+  /** Background subagents can outlive the reply, until the CLI exits. */
+  const [hasBackground, setHasBackground] = useState(false);
   const [needsTerminalFallback, setNeedsTerminalFallback] = useState(false);
+  /** Open questions of this turn, oldest first. */
+  const [permissions, setPermissions] = useState<PermissionRequest[]>([]);
   const commands = useSlashCommands(chatCli, session.cwd, streaming);
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(session.label);
@@ -146,17 +153,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     prevRestartRef.current = session.restartCount;
     clearCachedChat(session.id);
     setMessages([]);
-    setUsage(undefined);
     setQueued([]);
+    setContext(undefined);
     setStreaming(false);
+    setHasBackground(false);
+    setPermissions([]);
     setNeedsTerminalFallback(false);
     turnRef.current = null;
   }, [session.id, session.restartCount]);
 
   // Persist messages in memory across Terminal <-> Chat view switches.
   useEffect(() => {
-    setCachedChat(session.id, { messages, restartCount: session.restartCount, usage });
-  }, [session.id, session.restartCount, messages, usage]);
+    setCachedChat(session.id, { messages, restartCount: session.restartCount });
+  }, [session.id, session.restartCount, messages]);
 
   // Hydrate conversation history from disk (e.g. when switching from Terminal -> Chat).
   useEffect(() => {
@@ -179,21 +188,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const lastPrompt = messages.filter((m) => m.role === 'user').at(-1)?.text;
   const task = lastPrompt === undefined ? null : withoutRole(lastPrompt).split('\n', 1)[0];
   const lastTools = messages[messages.length - 1]?.tools;
-  let activeTool: NonNullable<ChatTurnMessage['tools']>[number] | undefined;
-  if (lastTools) {
-    for (let i = lastTools.length - 1; i >= 0; i--) {
-      if (!lastTools[i].done) {
-        activeTool = lastTools[i];
-        break;
-      }
-    }
-  }
+  const activeTool = ownStep(lastTools);
   const stepTool = activeTool?.name;
   const stepDetail = activeTool?.inputSummary ?? '';
+  const subagents = useMemo(
+    () => (streaming || hasBackground ? runningSubagents(lastTools) : []),
+    [streaming, hasBackground, lastTools]
+  );
+  // A new list on every tool call, but mostly with the same content.
+  const subagentsKey = JSON.stringify(subagents);
+  const asking = permissions.length > 0;
   useEffect(() => {
     const step = stepTool ? { tool: stepTool, detail: stepDetail } : null;
-    onTurnChange(session.id, { replying: streaming, task, step });
-  }, [streaming, task, stepTool, stepDetail, session.id, onTurnChange]);
+    onTurnChange(session.id, { replying: streaming, asking, task, step, subagents });
+  }, [streaming, asking, task, stepTool, stepDetail, subagentsKey, session.id, onTurnChange]);
   useEffect(() => () => onTurnChange(session.id, undefined), [session.id, onTurnChange]);
 
   // Subscribe to streaming chat events for this pane.
@@ -242,6 +250,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             toolId: ev.toolId,
             name: ev.name,
             inputSummary: ev.inputSummary,
+            parentToolId: ev.parentToolId,
+            path: ev.path,
             done: false,
           };
           if (last && last.role === 'assistant' && last.streaming) {
@@ -250,7 +260,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             const tools =
               idx >= 0
                 ? existing.map((t, i) =>
-                    i === idx ? { ...t, name: ev.name, inputSummary: ev.inputSummary || t.inputSummary } : t
+                    i === idx ? { ...t, name: ev.name, inputSummary: ev.inputSummary || t.inputSummary,
+                      parentToolId: ev.parentToolId ?? t.parentToolId, path: ev.path ?? t.path } : t
                   )
                 : [...existing, nextTool];
             // Separate text streamed before a tool call from text that arrives after it.
@@ -278,11 +289,38 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           if (!last || last.role !== 'assistant' || !last.tools) return prev;
           const tools = last.tools.map((t) =>
             t.toolId === ev.toolId
-              ? { ...t, done: true, ok: ev.ok, outputSummary: ev.outputSummary }
+              ? { ...t, done: true, ok: ev.ok, outputSummary: ev.outputSummary, path: ev.path ?? t.path }
               : t
           );
           return [...prev.slice(0, -1), { ...last, tools }];
         });
+        return;
+      }
+
+      if (ev.type === 'background_task') {
+        if (ev.running) setHasBackground(true);
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (!last?.tools?.some((t) => t.toolId === ev.toolId)) return prev;
+          const tools = last.tools.map((t) => (t.toolId === ev.toolId ? { ...t, background: ev.running, path: ev.path ?? t.path } : t));
+          return [...prev.slice(0, -1), { ...last, tools }];
+        });
+        return;
+      }
+
+      if (ev.type === 'permission_request') {
+        const { requestId, title, detail, canRemember } = ev;
+        setPermissions((prev) => [...prev, { requestId, title, detail, canRemember }]);
+        return;
+      }
+
+      if (ev.type === 'permission_resolved') {
+        setPermissions((prev) => prev.filter((p) => p.requestId !== ev.requestId));
+        return;
+      }
+
+      if (ev.type === 'context') {
+        setContext({ used: ev.used, window: ev.window });
         return;
       }
 
@@ -298,8 +336,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       }
 
       if (ev.type === 'turn_done' || ev.type === 'exit') {
-        if (ev.type === 'turn_done') setUsage(ev.usage ?? {});
         setStreaming(false);
+        if (ev.type === 'exit') {
+          setHasBackground(false);
+          setPermissions([]);
+        }
         setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
       }
     });
@@ -329,6 +370,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const sendPrompt = async (fullPrompt: string) => {
     const turn = ++lastTurn;
     turnRef.current = turn;
+    setPermissions([]);
     setNeedsTerminalFallback(false);
     setStreaming(true);
     stickToBottomRef.current = true;
@@ -350,6 +392,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       effort: session.effort || undefined,
       mode: effectiveMode || undefined,
       extraDirs,
+      isOverseer: session.isOverseer || undefined,
       turn,
     });
 
@@ -383,7 +426,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   );
 
   // Auto-dispatch the next queued prompt once the current turn finishes.
-  useEffect(() => {
+  // A layout effect, so the chat never shows as idle in between.
+  useLayoutEffect(() => {
     if (streaming || queued.length === 0) return;
     const [next, ...rest] = queued;
     setQueued(rest);
@@ -421,10 +465,18 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     void host.chat.abort(session.id);
     turnRef.current = null;
     setStreaming(false);
+    setHasBackground(false);
+    setPermissions([]);
     setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
   };
 
-  const handleFeedScroll = () => {
+  /** Stopping the reply lets the queue send its first message, so this one goes to the front. */
+  const handleSendQueuedNow = (index: number) => {
+    setQueued((prev) => [prev[index], ...prev.filter((_, i) => i !== index)]);
+    handleAbort();
+  };
+
+  const handleFeedScroll =() => {
     const el = feedRef.current;
     if (!el) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
@@ -530,7 +582,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <div className="pane-header-left">
           <span
             className="pane-cli-mark"
-            style={{ color: preset.accent }}
+            style={{ color: session.color ?? preset.accent }}
             title={agentUi.displayName}
           >
             <CliIcon kind={displayKind} size={15} />
@@ -689,6 +741,24 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </button>
         )}
 
+        {permissions[0] && (
+          <PermissionCard
+            key={permissions[0].requestId}
+            request={permissions[0]}
+            more={permissions.length - 1}
+            onAnswer={(answer) =>
+              void host.chat.answerPermission(session.id, permissions[0].requestId, answer)
+            }
+          />
+        )}
+
+        {session.teamPlan && (
+          <PlanCard
+            plan={session.teamPlan}
+            onAnswer={(approved) => void host.team.answer(session.id, approved)}
+          />
+        )}
+
         <ChatComposer
           cliKind={displayKind}
           value={draft}
@@ -703,7 +773,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           streaming={streaming}
           attachments={attachments}
           queued={queued}
-          usage={usage}
+          context={context}
           accent={preset.accent}
           onChange={setDraft}
           onModelChange={(model) => onUpdateModelConfig(session.id, { model })}
@@ -734,6 +804,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           }}
           onRemoveAttachment={(path) => setAttachments((prev) => prev.filter((p) => p !== path))}
           onRemoveQueued={(index) => setQueued((prev) => prev.filter((_, i) => i !== index))}
+          onSendQueuedNow={handleSendQueuedNow}
           onPasteImage={() => void handlePasteImage()}
           onSend={handleSend}
           onAbort={handleAbort}

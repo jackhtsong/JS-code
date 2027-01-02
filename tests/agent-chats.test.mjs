@@ -76,7 +76,7 @@ test('claude subagents are named, followed and removed on their own', async (t) 
   hook('PreToolUse', { agent_id: 'a', agent_type: 'Explore', tool_name: 'Read', tool_input: { file_path: '/x.ts' } });
   assert.deepEqual(last().subagents, [
     { id: 'b', name: 'Plan the fix', step: null },
-    { id: 'a', name: 'Find callers', step: { tool: 'Read', detail: '/x.ts' } },
+    { id: 'a', name: 'Find callers', step: { tool: 'Read', detail: '/x.ts' }, path: '/x.ts' },
   ]);
   assert.equal(last().step.tool, 'Agent');
 
@@ -95,5 +95,38 @@ test('agy lists the subagents that have not completed', async (t) => {
     { name: 'tests', role: 'Tester', status: 'running' },
   ];
   chats.onAgyState('p', { agent_state: 'working', subagents });
-  assert.deepEqual(last().subagents, [{ id: '1', name: 'tests', step: null }]);
+  assert.deepEqual(last().subagents, [{ id: 'Tester', name: 'tests', step: null }]);
 });
+
+for (const cli of ['claude', 'codex', 'agy']) {
+  test(cli + ' terminal keeps worker files separate across delayed command results', async t => {
+    const { chats, last } = await launch(cli);
+    t.after(() => chats.forget('p'));
+    const agents = ['a', 'b'].map(id => ({ id, name: id, status: 'running' }));
+    const hook = (event, agentId, command, output) => {
+      if (cli === 'agy') {
+        chats.onAgyHook('p', { hookEventName: event, agentId,
+          toolCall: { name: 'run_command', args: { CommandLine: command } }, toolResponse: output });
+      } else {
+        const payload = { hook_event_name: event, agent_id: agentId, tool_name: 'Bash',
+          tool_input: { command }, tool_response: { stdout: output } };
+        if (cli === 'claude') chats.onHook('p', payload);
+        else chats.onCodexHook('p', payload);
+      }
+    };
+    if (cli === 'agy') chats.onAgyState('p', { agent_state: 'working', subagents: agents });
+    else for (const { id } of agents) hook('SubagentStart', id);
+    const command = 'file=$(rg --files api | head -1); wc -l "$file"';
+    hook('PreToolUse', 'a', command);
+    hook('PreToolUse', 'b', 'cd src && cat "second page.ts"');
+    hook('PostToolUse', 'a', command, ' 1 api/writing.js\n');
+    if (cli === 'agy') chats.onAgyState('p', { agent_state: 'working', subagents: agents });
+    assert.deepEqual(last().subagents.map(a => a.path), ['/repo/api/writing.js', '/repo/src/second page.ts']);
+    if (cli === 'agy') {
+      chats.onAgyState('p', { agent_state: 'working', subagents: [{ ...agents[0], status: 'FAILED' }, agents[1]] });
+      assert.deepEqual(last().subagents.map(a => a.id), ['b']);
+      chats.onAgyState('p', { agent_state: 'idle' });
+      assert.deepEqual(last().subagents, []);
+    }
+  });
+}

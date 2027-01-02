@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ActiveTerminalScope,
+  AttachConflict,
+  Robot,
+  WorkspaceAction,
+  WorkspaceInfo,
+  WorkspaceResult,
   AgentRoles,
   AppSettings,
   CLI_PRESETS,
@@ -33,6 +38,7 @@ import {
   addContextBlocker,
   removeContextBlocker,
 } from './modules/terminal';
+import type { ProjectFolder } from './modules/terminal/launchPlan';
 import { createAuditModule } from './modules/audit';
 import { createGraphModule } from './modules/graph';
 import { createAgentsModule } from './modules/agents';
@@ -42,6 +48,7 @@ import { createScreenshotsModule } from './modules/screenshots';
 import { createGitHubModule, type GitHubPanelState } from './modules/github';
 import { createPluginsModule } from './modules/plugins';
 import { OverseerPane, createOverseerModule } from './modules/overseer';
+import { createTeamModule } from './modules/team';
 import { ServersTray, useDevServers } from './modules/servers';
 import { createSettingsModule, type SettingsPanelState } from './modules/settings';
 import { Sidebar } from './modules/sidebar';
@@ -59,12 +66,44 @@ function normalizePath(p: string): string {
   return trimTrailingSep(p) || p;
 }
 
+export function robotPaneId(workspaceId: string, robotId: string): string {
+  return `robot:${workspaceId}:${robotId}`;
+}
+
 export const App: React.FC = () => {
   const api = useModuleApi();
+  const emptyFolders = useMemo<string[]>(() => [], []);
   const ws = useWorkspace<WorkspacePane>();
 
   const [homeDir, setHomeDir] = useState('');
-  const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
+  const workspacesRef = useRef<WorkspaceInfo[]>([]);
+  workspacesRef.current = workspaces;
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<string[]>([]);
+  const [workspaceForm, setWorkspaceForm] = useState<{ id?: string; name: string } | null>(null);
+  const [robotForm, setRobotForm] = useState<{ workspaceId: string; robotId: string; name: string } | null>(null);
+  const [attachConflict, setAttachConflict] = useState<{ workspaceId: string; conflicts: AttachConflict[] } | null>(null);
+  const [cloneModal, setCloneModal] = useState<{ workspace: WorkspaceInfo; url: string; folderName: string; busy: boolean; error: string } | null>(null);
+  const [manageWorkspacesOpen, setManageWorkspacesOpen] = useState(false);
+
+  const updateWorkspaces = useCallback(async (action: WorkspaceAction): Promise<WorkspaceResult | null> => {
+    try {
+      const res = await api.host.updateWorkspaces(action);
+      setWorkspaces(res.workspaces);
+      if (action.type === 'attach' && res.conflicts?.length) {
+        setAttachConflict({ workspaceId: action.id, conflicts: res.conflicts });
+      } else if (res.notice) {
+        window.alert(res.notice);
+      }
+      return res;
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }, [api]);
+  const pinned = useMemo(() => workspaces.filter(w => w.pinnedAt !== null), [workspaces]);
+  const pinnedRoots = useMemo(() => [...new Set(pinned.flatMap(w =>
+    w.resources.filter(r => r.kind === 'folder').map(r => r.path)))], [pinned]);
   const [sidebarWidth, setSidebarWidth] = useState(282);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showHiddenFiles, setShowHiddenFiles] = useState(false);
@@ -99,10 +138,10 @@ export const App: React.FC = () => {
     setOpenPanels((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
   }, []);
   const [sidePanelWidth, setSidePanelWidth] = useState(340);
-  const [inactiveRoots, setInactiveRoots] = useState<string[]>([]);
-  const [attachedFolders, setAttachedFolders] = useState<Record<string, string[]>>({});
-  const projectsRef = useRef<string[]>([]);
-  projectsRef.current = [...pinnedRoots, ...Object.values(attachedFolders).flat()].map((p) => trimTrailingSep(p) || p);
+  const projectsRef = useRef<ProjectFolder[]>([]);
+  projectsRef.current = pinned.flatMap(w =>
+    w.resources.map(r => ({ path: normalizePath(r.path), root: w.id }))
+  );
   const [agentRoles, setAgentRoles] = useState<AgentRoles | undefined>(undefined);
   const [ghSelectedDir, setGhSelectedDir] = useState<string>('');
   const [keybindings, setKeybindings] = useState<KeybindingsMap>({ ...DEFAULT_KEYBINDINGS });
@@ -162,8 +201,14 @@ export const App: React.FC = () => {
         getDefaultViewMode: () => cliViewModeRef.current,
         getOptionAsMeta: () => optionAsMetaRef.current,
         getProjects: () => projectsRef.current,
+        getWorkspaceName: (id) => workspacesRef.current.find((w) => w.id === id)?.name,
       }),
-      createOverseerModule(ws.controller, () => projectsRef.current),
+      createOverseerModule(
+        ws.controller,
+        () => projectsRef.current,
+        (id) => workspacesRef.current.find((w) => w.id === id)?.name
+      ),
+      createTeamModule(ws.controller),
       createPluginsModule(),
       createAuditModule(() => githubStateRef.current, ws.controller),
       createGitHubModule(() => githubStateRef.current),
@@ -176,7 +221,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     api.host.fs.getHomeDir().then(setHomeDir);
     api.host.settings.get().then((settings) => {
-      setPinnedRoots(settings.pinnedRoots);
       setSidebarWidth(settings.sidebarWidth);
       setSidebarCollapsed(Boolean(settings.sidebarCollapsed));
       setShowHiddenFiles(settings.showHiddenFiles);
@@ -204,10 +248,9 @@ export const App: React.FC = () => {
         setOverseerCli(settings.overseerCli);
       }
       setDevServerCommands(settings.devServerCommands ?? {});
-      setInactiveRoots(settings.inactiveRoots ?? []);
-      setAttachedFolders(settings.attachedFolders ?? {});
       setAgentRoles(settings.agentRoles);
       setSidePanelWidth(settings.sidePanelWidth ?? 340);
+      setCollapsedWorkspaces(settings.collapsedWorkspaces ?? []);
       if (settings.keybindings) {
         setKeybindings(resolveKeybindings(settings.keybindings));
       }
@@ -254,30 +297,13 @@ export const App: React.FC = () => {
 
   useEffect(() => api.events.on('workspace:reveal', () => setOverseerOpen(false)), [api]);
 
-  // Attached folders follow their files, like open panes do.
   useEffect(() => {
-    const update = (change: (path: string) => string | null) =>
-      setAttachedFolders((prev) => {
-        const next = Object.fromEntries(
-          Object.entries(prev).map(([root, folders]) => [
-            root,
-            folders.map(change).filter((f): f is string => f !== null),
-          ])
-        );
-        if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
-        void api.host.settings.save({ attachedFolders: next });
-        return next;
-      });
-    const isIn = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
-    const unsubRenamed = api.events.on('fs:renamed', ({ oldPath, newPath }) =>
-      update((f) => (isIn(f, oldPath) ? newPath + f.slice(oldPath.length) : f))
-    );
-    const unsubTrashed = api.events.on('fs:trashed', ({ path }) => update((f) => (isIn(f, path) ? null : f)));
-    return () => {
-      unsubRenamed();
-      unsubTrashed();
-    };
-  }, [api]);
+    const reload = () => void updateWorkspaces({ type: 'list' });
+    reload();
+    const renamed = api.events.on('fs:renamed', reload);
+    const trashed = api.events.on('fs:trashed', reload);
+    return () => { renamed(); trashed(); };
+  }, [api, updateWorkspaces]);
 
   useEffect(() => {
     return api.events.on('pane:focused', ({ cwd }) => {
@@ -509,72 +535,92 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [api, pinnedRoots, homeDir, ws.createEmptyTab, ws.selectTab, ws.tabs, keybindings, handleToggleSidebar, togglePanel]);
 
-  const handlePinRoot = useCallback(async () => {
-    const picked = await api.host.fs.pickDirectory();
-    if (!picked) return;
-    setPinnedRoots((prev) => {
-      if (prev.includes(picked)) return prev;
-      const next = [...prev, picked];
-      api.host.settings.save({ pinnedRoots: next });
-      return next;
-    });
-  }, [api]);
+  const handlePinRoot = () => setWorkspaceForm({ name: '' });
 
-  const handleUnpinRoot = useCallback(
-    (rootPath: string) => {
-      setPinnedRoots((prev) => {
-        const next = prev.filter((p) => p !== rootPath);
-        api.host.settings.save({ pinnedRoots: next });
+  const handleToggleWorkspaceOpen = useCallback(
+    (id: string) => {
+      setCollapsedWorkspaces((prev) => {
+        const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+        api.host.settings.save({ collapsedWorkspaces: next });
         return next;
       });
-      // Its attached folders are only in reach of agents while it is pinned.
-      const folders = { ...attachedFolders };
-      delete folders[rootPath];
-      const inactive = inactiveRoots.filter((r) => r !== rootPath);
-      setAttachedFolders(folders);
-      setInactiveRoots(inactive);
-      api.host.settings.save({ attachedFolders: folders, inactiveRoots: inactive });
     },
-    [api, attachedFolders, inactiveRoots]
+    [api]
   );
 
-  const handleSetRootActive = useCallback(
-    (rootPath: string, active: boolean) => {
-      const others = inactiveRoots.filter((r) => r !== rootPath);
-      const next = active ? others : [...others, rootPath];
-      setInactiveRoots(next);
-      api.host.settings.save({ inactiveRoots: next });
+  const openRobotChat = useCallback(
+    (workspace: WorkspaceInfo, robot: Robot) => {
+      const paneId = robotPaneId(workspace.id, robot.id);
+      if (ws.panesRef.current.some((p) => p.id === paneId)) {
+        setOverseerOpen(false);
+        ws.focusExistingPane(paneId);
+        return;
+      }
+      setOverseerOpen(false);
+      api.commands.execute<LaunchAgentPayload>('agent:launch', {
+        id: paneId,
+        path: workspace.dir,
+        cliKind: overseerCli,
+        label: robot.name,
+        workspaceId: workspace.id,
+        robotId: robot.id,
+        isOverseer: true,
+        viewMode: 'chat',
+      });
     },
-    [api, inactiveRoots]
+    [api, overseerCli, ws]
   );
 
-  const saveAttached = useCallback(
-    (rootPath: string, folders: string[]) => {
-      const next = { ...attachedFolders, [rootPath]: folders };
-      if (folders.length === 0) delete next[rootPath];
-      setAttachedFolders(next);
-      api.host.settings.save({ attachedFolders: next });
+  const handleAddRobot = useCallback(
+    async (workspace: WorkspaceInfo) => {
+      const res = await updateWorkspaces({ type: 'addRobot', id: workspace.id });
+      if (!res?.robot) return;
+      const updated = res.workspaces.find((w) => w.id === workspace.id) ?? workspace;
+      openRobotChat(updated, res.robot);
     },
-    [api, attachedFolders]
+    [updateWorkspaces, openRobotChat]
   );
 
-  const handleAttachFolder = useCallback(
-    async (rootPath: string) => {
-      const picked = await api.host.fs.pickDirectory();
-      if (!picked) return false;
-      const folder = normalizePath(picked);
-      const current = attachedFolders[rootPath] ?? [];
-      if (folder === normalizePath(rootPath) || current.includes(folder)) return false;
-      saveAttached(rootPath, [...current, folder]);
-      return true;
+  const handleRenameRobot = useCallback(
+    async (workspaceId: string, robotId: string, name: string) => {
+      const res = await updateWorkspaces({ type: 'renameRobot', id: workspaceId, robotId, name });
+      if (!res) return;
+      const paneId = robotPaneId(workspaceId, robotId);
+      const trimmed = name.trim();
+      if (trimmed) {
+        ws.setPanes((prev) =>
+          prev.map((p) => (p.id === paneId ? { ...p, label: trimmed } : p))
+        );
+      }
     },
-    [api, attachedFolders, saveAttached]
+    [updateWorkspaces, ws]
   );
 
-  const handleDetachFolder = useCallback(
-    (rootPath: string, folder: string) =>
-      saveAttached(rootPath, (attachedFolders[rootPath] ?? []).filter((f) => f !== folder)),
-    [attachedFolders, saveAttached]
+  const handleRemoveRobot = useCallback(
+    async (workspaceId: string, robotId: string) => {
+      const res = await updateWorkspaces({ type: 'removeRobot', id: workspaceId, robotId });
+      if (!res) return;
+      const paneId = robotPaneId(workspaceId, robotId);
+      if (ws.panesRef.current.some((p) => p.id === paneId)) {
+        ws.handleClose(paneId);
+      }
+    },
+    [updateWorkspaces, ws]
+  );
+
+  const handleCloneIntoWorkspace = useCallback(
+    async (workspace: WorkspaceInfo, url: string, folderName: string) => {
+      const clonesDir = `${workspace.dir}/clones`;
+      const res = await api.host.git.clone({
+        url: url.trim(),
+        parentDir: clonesDir,
+        folderName: folderName.trim(),
+      });
+      if (!res.ok) throw new Error(res.error || 'Failed to clone repository.');
+      await updateWorkspaces({ type: 'attach', id: workspace.id, paths: [clonesDir] });
+      api.events.emit('fs:refresh');
+    },
+    [api, updateWorkspaces]
   );
 
   const handleToggleHidden = useCallback(() => {
@@ -738,7 +784,6 @@ export const App: React.FC = () => {
         .sort((a, b) => a.createdAt - b.createdAt),
     [ws.panes]
   );
-  const allAttached = useMemo(() => Object.values(attachedFolders).flat(), [attachedFolders]);
 
   return (
     <div
@@ -749,6 +794,143 @@ export const App: React.FC = () => {
           : undefined
       }
     >
+      {workspaceForm && (
+        <div className="modal-backdrop" onMouseDown={() => setWorkspaceForm(null)}>
+          <form className="modal-card" role="dialog" aria-label="Workspace name"
+            onMouseDown={e => e.stopPropagation()}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setWorkspaceForm(null); }}
+            onSubmit={e => {
+              e.preventDefault();
+              const { id, name } = workspaceForm;
+              if (!name.trim()) return;
+              void updateWorkspaces(id ? { type: 'rename', id, name } : { type: 'create', name });
+              setWorkspaceForm(null);
+              if (!id && sidebarCollapsed) handleToggleSidebar();
+            }}>
+            <h3 className="modal-title">{workspaceForm.id ? 'Rename workspace' : 'New workspace'}</h3>
+            <input className="modal-input" autoFocus maxLength={100} aria-label="Name" placeholder="Workspace name"
+              value={workspaceForm.name} onChange={e => setWorkspaceForm({ ...workspaceForm, name: e.target.value })} />
+            <div className="modal-actions">
+              <button type="button" className="secondary-btn" onClick={() => setWorkspaceForm(null)}>Cancel</button>
+              <button className="primary-btn" disabled={!workspaceForm.name.trim()}>{workspaceForm.id ? 'Rename' : 'Create'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {robotForm && (
+        <div className="modal-backdrop" onMouseDown={() => setRobotForm(null)}>
+          <form className="modal-card" role="dialog" aria-label="Rename robot"
+            onMouseDown={e => e.stopPropagation()}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setRobotForm(null); }}
+            onSubmit={e => {
+              e.preventDefault();
+              if (!robotForm.name.trim()) return;
+              void handleRenameRobot(robotForm.workspaceId, robotForm.robotId, robotForm.name);
+              setRobotForm(null);
+            }}>
+            <h3 className="modal-title">Rename robot</h3>
+            <input className="modal-input" autoFocus maxLength={100} aria-label="Robot name" placeholder="Robot name"
+              value={robotForm.name} onChange={e => setRobotForm({ ...robotForm, name: e.target.value })} />
+            <div className="modal-actions">
+              <button type="button" className="secondary-btn" onClick={() => setRobotForm(null)}>Cancel</button>
+              <button className="primary-btn" disabled={!robotForm.name.trim()}>Rename</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {attachConflict && (
+        <ConfirmModal
+          title="Replace attached subfolders?"
+          confirmLabel="Replace"
+          cancelLabel="Don't attach"
+          focusCancel
+          message={attachConflict.conflicts
+            .map(c => `${basename(c.path)} contains ${c.replaces.map(basename).join(', ')}, which ${c.replaces.length === 1 ? 'is' : 'are'} already attached. Replace ${c.replaces.length === 1 ? 'it' : 'them'} with ${basename(c.path)}?`)
+            .join('\n')}
+          onCancel={() => setAttachConflict(null)}
+          onConfirm={() => {
+            const { workspaceId, conflicts } = attachConflict;
+            setAttachConflict(null);
+            void updateWorkspaces({
+              type: 'attach',
+              id: workspaceId,
+              paths: conflicts.map(c => c.path),
+              replace: true,
+            });
+          }}
+        />
+      )}
+      {cloneModal && (
+        <div className="modal-backdrop" onMouseDown={() => { if (!cloneModal.busy) setCloneModal(null); }}>
+          <form className="modal-card" role="dialog" aria-label="Clone repository"
+            onMouseDown={e => e.stopPropagation()}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape' && !cloneModal.busy) setCloneModal(null); }}
+            onSubmit={async e => {
+              e.preventDefault();
+              if (!cloneModal.url.trim() || cloneModal.busy) return;
+              setCloneModal(prev => prev ? { ...prev, busy: true, error: '' } : null);
+              try {
+                await handleCloneIntoWorkspace(cloneModal.workspace, cloneModal.url, cloneModal.folderName);
+                setCloneModal(null);
+              } catch (err) {
+                setCloneModal(prev => prev ? { ...prev, busy: false, error: err instanceof Error ? err.message : String(err) } : null);
+              }
+            }}>
+            <h3 className="modal-title">Clone repository into {cloneModal.workspace.name}</h3>
+            <p className="modal-hint">Clones into this workspace&apos;s clones/ folder and attaches it automatically.</p>
+            <input className="modal-input" autoFocus aria-label="Repository URL" placeholder="https://github.com/owner/repo.git"
+              disabled={cloneModal.busy}
+              value={cloneModal.url} onChange={e => setCloneModal({ ...cloneModal, url: e.target.value })} />
+            <input className="modal-input" aria-label="Folder name (optional)" placeholder="Folder name (optional)"
+              disabled={cloneModal.busy}
+              value={cloneModal.folderName} onChange={e => setCloneModal({ ...cloneModal, folderName: e.target.value })} />
+            {cloneModal.error && <p className="modal-error">{cloneModal.error}</p>}
+            <div className="modal-actions">
+              <button type="button" className="secondary-btn" disabled={cloneModal.busy} onClick={() => setCloneModal(null)}>Cancel</button>
+              <button className="primary-btn" disabled={!cloneModal.url.trim() || cloneModal.busy}>
+                {cloneModal.busy ? 'Cloning…' : 'Clone'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {manageWorkspacesOpen && (
+        <div className="modal-backdrop" onMouseDown={() => setManageWorkspacesOpen(false)}>
+          <div className="modal-card manage-workspaces-modal" role="dialog" aria-label="Manage workspaces"
+            onMouseDown={e => e.stopPropagation()}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setManageWorkspacesOpen(false); }}>
+            <h3 className="modal-title">Manage workspaces</h3>
+            <div className="manage-workspaces-list">
+              {workspaces.length === 0 ? (
+                <p className="modal-hint">No workspaces yet.</p>
+              ) : workspaces.map(w => (
+                <div key={w.id} className="manage-workspace-row">
+                  <div className="manage-workspace-info">
+                    <span className="manage-workspace-name">{w.name}</span>
+                    <span className="manage-workspace-meta">
+                      {w.pinnedAt !== null ? 'Pinned' : 'Unpinned'} · {w.resources.length} {w.resources.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+                  <div className="manage-workspace-actions">
+                    <button type="button" className="secondary-btn" onClick={() => void updateWorkspaces({ type: w.pinnedAt !== null ? 'unpin' : 'pin', id: w.id })}>
+                      {w.pinnedAt !== null ? 'Unpin' : 'Pin'}
+                    </button>
+                    <button type="button" className="secondary-btn" onClick={() => { setManageWorkspacesOpen(false); setWorkspaceForm({ id: w.id, name: w.name }); }}>
+                      Rename
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="secondary-btn" onClick={() => { setManageWorkspacesOpen(false); setWorkspaceForm({ name: '' }); }}>
+                Create Workspace
+              </button>
+              <button type="button" className="primary-btn" onClick={() => setManageWorkspacesOpen(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
       {!sidebarCollapsed && (
         <Sidebar
           width={sidebarWidth}
@@ -756,11 +938,17 @@ export const App: React.FC = () => {
           showHiddenFiles={showHiddenFiles}
           activeTerminalScope={activeTerminalScope}
           sessions={sessions}
-          inactiveRoots={inactiveRoots}
-          attachedFolders={attachedFolders}
-          onSetRootActive={handleSetRootActive}
-          onAttachFolder={handleAttachFolder}
-          onDetachFolder={handleDetachFolder}
+          workspaces={workspaces}
+          collapsedWorkspaces={collapsedWorkspaces}
+          onToggleWorkspaceOpen={handleToggleWorkspaceOpen}
+          onWorkspace={updateWorkspaces}
+          onRenameWorkspace={(id, name) => setWorkspaceForm({ id, name })}
+          onCloneRepository={(workspace) => setCloneModal({ workspace, url: '', folderName: '', busy: false, error: '' })}
+          onManageWorkspaces={() => setManageWorkspacesOpen(true)}
+          onAddRobot={(workspace) => void handleAddRobot(workspace)}
+          onOpenRobot={openRobotChat}
+          onRenameRobot={(workspaceId, robot) => setRobotForm({ workspaceId, robotId: robot.id, name: robot.name })}
+          onRemoveRobot={(workspaceId, robotId) => void handleRemoveRobot(workspaceId, robotId)}
           onOpenSession={(id) => {
             setOverseerOpen(false);
             ws.focusExistingPane(id);
@@ -773,7 +961,6 @@ export const App: React.FC = () => {
           onWidthChange={setSidebarWidth}
           onWidthCommit={handleSidebarWidthCommit}
           onPinRoot={handlePinRoot}
-          onUnpinRoot={handleUnpinRoot}
           onToggleHidden={handleToggleHidden}
           onCollapse={handleToggleSidebar}
           onToggleOverseer={() => setOverseerOpen((v) => !v)}
@@ -859,7 +1046,7 @@ export const App: React.FC = () => {
                 focusedId={ws.focusedId}
                 draggingPaneId={ws.draggingPaneId}
                 workspaceDrop={ws.workspaceDrop}
-                hasPinnedRoots={pinnedRoots.length > 0}
+                hasPinnedRoots={pinned.length > 0}
                 onSetWorkspaceDrop={ws.setWorkspaceDrop}
                 onSetDraggingPaneId={ws.setDraggingPaneId}
                 onFocus={ws.setFocusedId}
@@ -886,7 +1073,7 @@ export const App: React.FC = () => {
             <OverseerPane
               isOpen={overseerOpen}
               pinnedRoots={pinnedRoots}
-              attachedFolders={allAttached}
+              attachedFolders={emptyFolders}
               agentRoles={agentRoles}
               homeDir={homeDir}
               overseerName={overseerName}

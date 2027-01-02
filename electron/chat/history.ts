@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { summarizeInput as summarizeAgyInput } from './agents/agy';
 import { summarizeInput as summarizeClaudeInput } from './agents/claude';
+import { codexContext, type ContextUse } from './context';
 import type { ChatCliKind, ChatHistoryMessage, ChatHistoryToolCall } from './types';
 
 const SESSION_ID_RE = /^[0-9a-f-]{36}$/i;
@@ -345,6 +346,12 @@ function findCodexTranscript(sessionId: string): string | null {
     return null;
   };
   return walk(sessionsRoot, 0);
+}
+
+export async function readCodexContext(sessionId: string): Promise<ContextUse | undefined> {
+  const file = findCodexTranscript(sessionId);
+  const jsonl = file && (await fs.promises.readFile(file, 'utf8').catch(() => null));
+  return jsonl ? codexContext(jsonl) : undefined;
 }
 
 export async function loadChatHistory(

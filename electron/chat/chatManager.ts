@@ -1,11 +1,14 @@
+import { countedFile } from './workerPath';
+import { watchWorkerFile } from './codexWorkerFiles';
+import { compactCodex } from './agents/codexCompact';
 import { ChildProcess, spawn } from 'child_process';
 import * as os from 'os';
 import { AgentChats } from '../agentChats';
 import { getAgentAdapter } from './agents';
-import { loadChatHistory } from './history';
+import { ContextWindows } from './context';
+import { loadChatHistory, readCodexContext } from './history';
 import { knownCommands, rememberClaudeCommands } from './slashCommands';
-import { addUsage, UsageTotals } from './usage';
-import { TurnUsage, SlashCommand, ChatCliKind, ChatEvent, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog } from './types';
+import { SlashCommand, ChatCliKind, ChatEvent, ChatHistoryMessage, ChatSendOptions, ChatTurnEvent, CliModelCatalog, LiveTurn, PermissionAnswer } from './types';
 
 interface ActiveChatProcess {
   proc: ChildProcess;
@@ -16,9 +19,14 @@ interface ActiveChatProcess {
   sawTurnDone: boolean;
   aborted: boolean;
   lastError?: string;
-  sessionId?: string;
-  /** Added up from the parts of the turn, for CLIs that report them. */
-  usage?: TurnUsage;
+  /** The last context count, and its model. */
+  context?: { used: number; model: string };
+  codexSessionId?: string;
+  /** Only if the CLI can ask for permission. */
+  live?: LiveTurn;
+  /** Its open questions, by the ID the renderer knows, with what "Allow in this chat" would remember. */
+  asked: Map<string, { cliId: string; key?: string }>;
+  emit: (event: ChatEvent) => void;
 }
 
 const MAX_TRANSCRIPT = 100_000;
@@ -35,9 +43,12 @@ export class ChatManager {
   /** Overseer conversations, keyed by `${id}:${cliKind}` so switching CLIs never collides with AgentChats. */
   private overseerSessions = new Map<string, { cwd: string; sessionId: string }>();
 
-  private usageTotals = new UsageTotals();
+  /** Actions the user allowed for the rest of a pane's chat. */
+  private allowed = new Map<string, Set<string>>();
+
   /** The text of each pane's chat, for the overseer's read_agent_output. */
   private transcripts = new Map<string, string>();
+  private contextWindows = new ContextWindows();
 
   private isOverseerPane(id: string, isOverseer?: boolean): boolean {
     return Boolean(isOverseer) || id === 'overseer';
@@ -115,11 +126,24 @@ export class ChatManager {
     const sessionId = await this.resumeId(opts);
     if (this.sends.get(opts.id) !== token) return { ok: true };
 
+    const compact = opts.cliKind === 'codex' && /^\/compact(?:\s|$)/.test(opts.prompt.trim());
+    if (compact && opts.prompt.trim() !== '/compact') {
+      return { ok: false, error: 'Send /compact on its own without arguments or attachments.' };
+    }
+    if (compact && !sessionId) return { ok: false, error: 'Start a Codex conversation before using /compact.' };
+
     this.record(opts.id, `\n\n> ${opts.prompt}\n\n`);
 
     const emit = (event: ChatEvent) => this.onEvent({ ...event, turn: opts.turn });
+    const emitContext = ({ used, model }: { used: number; model: string }) => {
+      const window = this.contextWindows.of(model);
+      emit({ id: opts.id, type: 'context', used, ...(window ? { window } : {}) });
+    };
 
-    const { command, stdinLine } = adapter.buildCommand({
+    // The overseer's own chat never asks: it has no tools that would need to.
+    const live =
+      !compact && !this.isOverseerPane(opts.id, opts.isOverseer) && adapter.askModes.includes(opts.mode ?? '');
+    const turnOptions = {
       cwd: opts.cwd,
       prompt: opts.prompt,
       model: opts.model,
@@ -129,7 +153,11 @@ export class ChatManager {
       sessionId,
       systemPrompt: opts.systemPrompt,
       mcp: opts.mcp,
-    });
+      live,
+    };
+    const { command, stdinLine } = compact
+      ? { command: 'codex app-server --listen stdio://', stdinLine: undefined }
+      : adapter.buildCommand(turnOptions);
 
     const shell =
       process.env.SHELL || (process.platform === 'win32' ? 'powershell.exe' : '/bin/zsh');
@@ -161,6 +189,8 @@ export class ChatManager {
         stderrBuf: '',
         sawTurnDone: false,
         aborted: false,
+        asked: new Map(),
+        emit,
       };
       this.active.set(opts.id, entry);
       this.agentChats.trackChatProcess(
@@ -171,29 +201,93 @@ export class ChatManager {
         })
       );
 
-      if (stdinLine) {
-        proc.stdin.write(`${stdinLine}\n`);
-      }
-      proc.stdin.end();
+      const onCompactLine = compact && sessionId
+        ? compactCodex(proc, opts, sessionId, (event) => {
+            if (this.active.get(opts.id) !== entry || entry.aborted) return;
+            if (event.type === 'turn_done') entry.sawTurnDone = true;
+            if (event.type === 'error') entry.lastError = event.message;
+            if (event.type === 'assistant_delta') this.record(opts.id, event.text);
+            emit(event);
+          })
+        : undefined;
+      if (onCompactLine) entry.codexSessionId = sessionId;
+      else if (live) {
+        // The CLI may be gone already; its exit is reported anyway.
+        proc.stdin.on('error', () => {});
+        entry.live = adapter.liveTurn(
+          turnOptions,
+          {
+            send: (message) => {
+              if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(message)}\n`);
+            },
+            end: () => proc.stdin.end(),
+          },
+          opts.id
+        );
+        entry.live.start();
+      } else proc.stdin.end(stdinLine ? `${stdinLine}\n` : undefined);
 
+      const workers = new Map<string, symbol>();
+      const workerCommands = new Map<string, string>();
       const handleLine = (rawLine: string) => {
         const line = rawLine.trim();
         if (!line) return;
-        const events = adapter.parseLine(line, opts.id);
+        if (onCompactLine) {
+          if (!entry.aborted) onCompactLine(line);
+          return;
+        }
+        const events = entry.live ? entry.live.parse(line) : adapter.parseLine(line, opts.id);
         for (const ev of events) {
-          if (ev.type === 'usage') {
-            entry.usage = addUsage(entry.usage, ev.usage);
-            continue;
+          if (opts.cliKind === 'codex' && ev.type === 'background_task' && ev.toolId.startsWith('codex-agent:')) {
+            const { toolId } = ev;
+            if (!ev.running) workers.delete(toolId);
+            else if (!workers.has(toolId)) {
+              const key = Symbol();
+              workers.set(toolId, key);
+              watchWorkerFile(toolId.slice('codex-agent:'.length), opts.cwd,
+                () => this.active.get(opts.id) === entry && !entry.aborted && workers.get(toolId) === key,
+                path => emit({ id: opts.id, type: 'background_task', toolId, running: true, path }));
+            }
+          }
+          if (ev.type === 'tool_use' && ev.parentToolId && /^(Bash|Shell|run_command)$/i.test(ev.name)) {
+            workerCommands.set(ev.toolId, ev.inputSummary);
+          }
+          if (ev.type === 'tool_result') {
+            const command = workerCommands.get(ev.toolId);
+            workerCommands.delete(ev.toolId);
+            if (command && ev.ok) {
+              const path = countedFile(command, ev.outputSummary, opts.cwd);
+              if (path) ev.path = path;
+            }
           }
           if (ev.type === 'commands') {
             rememberClaudeCommands(opts.cwd, ev.names);
+            continue;
+          }
+          if (ev.type === 'context') {
+            entry.context = { used: ev.used, model: ev.model ?? '' };
+            emitContext(entry.context);
+            continue;
+          }
+          if (ev.type === 'context_windows') {
+            this.contextWindows.learn(ev.windows);
+            if (entry.context) emitContext(entry.context);
+            continue;
+          }
+          if (ev.type === 'permission_request') {
+            this.onPermissionRequest(opts, entry, ev);
+            continue;
+          }
+          if (ev.type === 'permission_resolved') {
+            const requestId = `${opts.turn}:${ev.requestId}`;
+            if (entry.asked.delete(requestId)) emit({ ...ev, requestId });
             continue;
           }
           if (ev.type === 'assistant_delta') this.record(opts.id, ev.text);
           if (ev.type === 'tool_use') this.record(opts.id, `\n[${ev.name}] ${ev.inputSummary}\n`);
           if (ev.type === 'error') this.record(opts.id, `\n[error] ${ev.message}\n`);
           if (ev.type === 'session') {
-            entry.sessionId = ev.sessionId;
+            if (opts.cliKind === 'codex') entry.codexSessionId = ev.sessionId;
             if (this.isOverseerPane(opts.id, opts.isOverseer)) {
               this.overseerSessions.set(`${opts.id}:${opts.cliKind}`, {
                 cwd: opts.cwd,
@@ -206,17 +300,7 @@ export class ChatManager {
             }
             continue;
           }
-          if (ev.type === 'turn_done') {
-            entry.sawTurnDone = true;
-            const { usageIsTotal, usage, ...done } = ev;
-            let turnUsage = usage;
-            if (usage && usageIsTotal && entry.sessionId) {
-              const fromTotal = this.usageTotals.turn(entry.sessionId, usage, Boolean(sessionId));
-              turnUsage = entry.usage ?? fromTotal;
-            }
-            emit(turnUsage ? { ...done, usage: turnUsage } : done);
-            continue;
-          }
+          if (ev.type === 'turn_done') entry.sawTurnDone = true;
           if (ev.type === 'error') {
             if (ev.message === entry.lastError) continue;
             entry.lastError = ev.message;
@@ -250,27 +334,34 @@ export class ChatManager {
         emit({ id: opts.id, type: 'exit', exitCode: 1 });
       });
 
-      proc.on('close', (code) => {
+      proc.on('close', (code, signal) => {
+        entry.live?.closed?.();
         if (this.active.get(opts.id) !== entry) return;
         if (entry.stdoutBuf.trim()) {
           handleLine(entry.stdoutBuf);
           entry.stdoutBuf = '';
         }
         this.active.delete(opts.id);
-        if (!entry.sawTurnDone && entry.sessionId) this.usageTotals.missed(entry.sessionId);
-        const exitCode = code ?? 0;
-        if (!entry.aborted && exitCode !== 0 && !entry.sawTurnDone && !entry.lastError) {
+        const exitCode = code ?? (signal && !entry.aborted ? 1 : 0);
+        if (!entry.aborted && (exitCode !== 0 || compact) && !entry.sawTurnDone && !entry.lastError) {
           const stderrText = entry.stderrBuf.trim();
           emit({
             id: opts.id,
             type: 'error',
-            message: stderrText || `${opts.cliKind} exited with code ${exitCode}`,
+            message: compact
+              ? 'Codex App Server exited before compaction finished.'
+              : stderrText || `${opts.cliKind} exited with code ${exitCode}`,
           });
         }
         if (!entry.sawTurnDone) {
           emit({ id: opts.id, type: 'turn_done' });
         }
         emit({ id: opts.id, type: 'exit', exitCode });
+        if (entry.codexSessionId) {
+          void readCodexContext(entry.codexSessionId).then((context) => {
+            if (context) emit({ id: opts.id, type: 'context', ...context });
+          });
+        }
       });
 
       return { ok: true };
@@ -280,11 +371,53 @@ export class ChatManager {
     }
   }
 
+  private onPermissionRequest(
+    opts: ChatSendOptions,
+    entry: ActiveChatProcess,
+    { rememberKey: key, ...ev }: Extract<ChatEvent, { type: 'permission_request' }>
+  ): void {
+    const known = key !== undefined && this.allowed.get(opts.id)?.has(`${opts.cliKind}:${key}`);
+    if (entry.aborted || known) {
+      entry.live?.answer(ev.requestId, !entry.aborted);
+      return;
+    }
+    // CLIs count from 1 in every process, so a late click could otherwise answer another turn's question.
+    const requestId = `${opts.turn}:${ev.requestId}`;
+    entry.asked.set(requestId, { cliId: ev.requestId, key });
+    this.record(opts.id, `\n[waiting for the user] ${ev.title} ${ev.detail}\n`);
+    entry.emit({ ...ev, requestId, canRemember: key !== undefined });
+  }
+
+  /** The user's answer to a `permission_request`. */
+  answerPermission(id: string, requestId: string, answer: PermissionAnswer): void {
+    const entry = this.active.get(id);
+    const asked = entry?.asked.get(requestId);
+    if (!entry || !asked) return;
+    const same = [requestId];
+    if (answer === 'chat' && asked.key !== undefined) {
+      const allowed = this.allowed.get(id) ?? new Set();
+      this.allowed.set(id, allowed.add(`${entry.cliKind}:${asked.key}`));
+      for (const [other, { key }] of entry.asked) if (other !== requestId && key === asked.key) same.push(other);
+    }
+    for (const each of same) {
+      entry.live?.answer(entry.asked.get(each)!.cliId, answer !== 'deny');
+      entry.asked.delete(each);
+      this.record(id, `\n[${answer === 'deny' ? 'denied' : 'allowed'}]\n`);
+      entry.emit({ id, type: 'permission_resolved', requestId: each });
+    }
+  }
+
   private interrupt(entry: ActiveChatProcess): void {
     // Once is enough: a second Ctrl+C can cut off a CLI that is still saving its chat.
     if (entry.aborted) return;
     entry.aborted = true;
-    entry.proc.kill('SIGINT');
+    if (!entry.live?.stop) {
+      entry.proc.kill('SIGINT');
+      return;
+    }
+    entry.live.stop();
+    const timer = setTimeout(() => entry.proc.kill('SIGTERM'), EXIT_WAIT_MS);
+    entry.proc.once('close', () => clearTimeout(timer));
   }
 
   abort(id: string): void {
@@ -298,10 +431,9 @@ export class ChatManager {
     this.abort(id);
     this.active.get(id)?.proc.kill('SIGTERM');
     this.active.delete(id);
-    const codexSession = this.codexSessions.get(id);
-    if (codexSession) this.usageTotals.forget(codexSession.sessionId);
     this.codexSessions.delete(id);
     this.transcripts.delete(id);
+    this.allowed.delete(id);
     for (const key of this.overseerSessions.keys()) {
       if (key.startsWith(`${id}:`)) this.overseerSessions.delete(key);
     }
@@ -312,7 +444,7 @@ export class ChatManager {
     for (const id of new Set([...this.active.keys(), ...this.sends.keys()])) this.kill(id);
     this.codexSessions.clear();
     this.overseerSessions.clear();
-    this.usageTotals.clear();
     this.transcripts.clear();
+    this.allowed.clear();
   }
 }

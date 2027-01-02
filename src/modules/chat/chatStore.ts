@@ -1,10 +1,8 @@
-import type { TurnUsage } from '../../types';
 import type { ChatTurnMessage } from './ChatMessageView';
 
 export interface ChatPaneCache {
   messages: ChatTurnMessage[];
   restartCount: number;
-  usage?: TurnUsage;
 }
 
 /**

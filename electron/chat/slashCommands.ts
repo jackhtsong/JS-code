@@ -108,10 +108,13 @@ export async function knownCommands(cli: ChatCliKind, cwd: string): Promise<Slas
     await everywhere((dir, f) => readCommandFiles(dir, f), [], ['.agents/workflows']);
     return toCommands([...found.keys()], (n) => found.get(n)!);
   }
-  // `codex exec` has no slash commands, but takes skills by name.
+  // Native commands use App Server. Skills go to codex exec by name.
   const codexHome = process.env.CODEX_HOME || path.join(home, '.codex');
   await everywhere(readSkills, [path.join(home, '.agents', 'skills'), path.join(codexHome, 'skills')], ['.agents/skills', '.codex/skills']);
-  return toCommands([...found.keys()], (n) => found.get(n)!, '$');
+  return [
+    { name: 'compact', insert: '/compact', description: 'Summarize this chat to free up context (ChatGPT login)' },
+    ...toCommands([...found.keys()], (n) => found.get(n)!, '$'),
+  ];
 }
 
 function toCommands(names: string[], describe: (name: string) => string, prefix = '/'): SlashCommand[] {

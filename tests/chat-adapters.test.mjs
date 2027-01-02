@@ -164,12 +164,39 @@ test('claude messages become chat events', () => {
     ],
     [
       { type: 'result', result: 'Hi', usage: { input_tokens: 3, output_tokens: 5 } },
-      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 } },
+      { type: 'turn_done' },
     ],
   ]);
   const failed = parse('claude', { type: 'result', is_error: true, result: 'Credit too low' });
   assert.deepEqual(failed.map((e) => e.type), ['error', 'turn_done']);
   assert.equal(failed[0].message, 'Credit too low');
+});
+
+test("claude's subagents and context are reported apart from each other", () => {
+  const usage = { input_tokens: 10, cache_read_input_tokens: 200, cache_creation_input_tokens: 30, output_tokens: 5 };
+  const read = { type: 'tool_use', id: 't3', name: 'Read', input: { file_path: '/a.ts' } };
+  const task = { type: 'system', tool_use_id: 't1' };
+  checkMessages('claude', [
+    [{ type: 'assistant', message: { model: 'm', content: [], usage } }, { type: 'context', used: 245, model: 'm' }],
+    [
+      { type: 'assistant', parent_tool_use_id: 't1', message: { model: 'm', content: [read], usage } },
+      { type: 'tool_use', toolId: 't3', name: 'Read', inputSummary: '/a.ts', parentToolId: 't1', path: '/a.ts' },
+    ],
+    [{ ...task, subtype: 'task_started', is_backgrounded: true }, { type: 'background_task', toolId: 't1', running: true }],
+    [{ ...task, subtype: 'task_started' }],
+    [{ ...task, subtype: 'task_notification' }, { type: 'background_task', toolId: 't1', running: false }],
+    [
+      { type: 'result', modelUsage: { m: { contextWindow: 200000 } } },
+      { type: 'context_windows', windows: { m: 200000 } },
+      { type: 'turn_done' },
+    ],
+  ]);
+});
+
+test('an agent with the team tools can still edit', () => {
+  const args = argv('claude', { mcp: { claudeConfigPath: '{}', url: 'http://127.0.0.1:1/mcp/x', canEdit: true } });
+  assert.deepEqual(valuesOf(args, '--allowedTools'), ['mcp__jscode']);
+  assert.ok(!args.includes('--disallowedTools'));
 });
 
 test('codex messages become chat events', () => {
@@ -217,7 +244,7 @@ test('codex messages become chat events', () => {
     ],
     [
       { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 5 } },
-      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 }, usageIsTotal: true },
+      { type: 'turn_done' },
     ],
     [{ type: 'turn.failed', error: { message: 'Rate limited' } }, { type: 'error', message: 'Rate limited' }],
     [{ type: 'error', message: 'Stream lost' }, { type: 'error', message: 'Stream lost' }],
@@ -266,7 +293,7 @@ test('agy messages become chat events', () => {
     [
       { event: 'result', result: { conversation_id: 's1', status: 'SUCCESS', usage: { input_tokens: 3, output_tokens: 5 } } },
       { type: 'session', sessionId: 's1' },
-      { type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 }, usageIsTotal: true },
+      { type: 'turn_done' },
     ],
   ]);
   const failed = parse('agy', { event: 'result', result: { status: 'ERROR', error: 'Quota used up' } });
@@ -447,4 +474,25 @@ test('codex emits -c mcp_servers.jscode.url before resume and prepends <instruct
   assert.ok(cIdx !== -1 && resumeIdx !== -1 && cIdx < resumeIdx, resumed.join(' '));
   assert.equal(resumed[resumeIdx + 1], 'thread-1');
   assert.deepEqual(resumed.slice(-2), ['--', 'follow up']);
+});
+
+test('Agy native child steps preserve parent identity including index zero', () => {
+  const child = parent_step_index => parse('agy', { event: 'step_update', step_update: {
+    parent_step_index, step_index: 1, step_type: 'view_file', state: 'ACTIVE',
+    tool_info: { args: { AbsolutePath: '/repo/src/a.ts' } },
+  } })[0];
+  assert.equal(child(0).path, '/repo/src/a.ts');
+  assert.equal(child(0).parentToolId, 'agy-step-0');
+  assert.notEqual(child(0).toolId, child(2).toolId);
+});
+
+test('Claude and Agy child shell reads resolve quoted names relative to the worker', () => {
+  for (const cli of ['claude', 'agy']) {
+    const [event] = parse(cli, { type: 'assistant', parent_tool_use_id: 'worker',
+      message: { content: [{ type: 'tool_use', id: 'child', name: 'Bash', input: {
+        command: 'cd src && sed -n "1,4p" "a page.ts"',
+      } }] } });
+    assert.equal(event.path, 'src/a page.ts');
+    assert.equal(event.parentToolId, 'worker');
+  }
 });

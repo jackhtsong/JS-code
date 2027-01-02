@@ -23,6 +23,7 @@ export const codexUi: AgentUiSubmodule = {
     ],
     modes: [
       { id: 'workspace-write', label: 'Accept Edits' },
+      { id: 'ask', label: 'Ask' },
       { id: 'full-auto', label: 'Auto' },
       { id: 'read-only', label: 'Plan' },
     ],

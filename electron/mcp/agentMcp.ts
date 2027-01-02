@@ -4,7 +4,9 @@ import * as path from 'path';
 import { promises as fsp } from 'fs';
 import { randomBytes } from 'crypto';
 import { McpHttpServer } from './server';
+import type { AgentMcpConfig } from '../chat/types';
 import type { OverseerTools } from './overseerTools';
+import type { TeamService } from './team';
 
 export interface OverseerMcpConfig {
   url: string;
@@ -36,7 +38,8 @@ export class AgentMcpService {
 
   constructor(
     private sink: AgentHookSink,
-    private overseerTools?: OverseerTools
+    private overseerTools?: OverseerTools,
+    private team?: TeamService
   ) {
     this.server = new McpHttpServer({
       endpoint: (token) => {
@@ -46,7 +49,7 @@ export class AgentMcpService {
             call: (name, args) => this.overseerTools!.call(name, args),
           };
         }
-        return undefined;
+        return this.team?.endpoint(token);
       },
       text: {
         '/claude/hook': (req, body) => this.agentReport(req, body, this.sink.claudeHook),
@@ -99,6 +102,14 @@ export class AgentMcpService {
     };
     this.overseerMcpCache = { port, config };
     return config;
+  }
+
+  /** The team tools for one chat pane. Not for agy, which has no way to load them per session. */
+  async getTeamMcp(paneId: string): Promise<AgentMcpConfig | undefined> {
+    if (!this.team) return undefined;
+    const url = `http://127.0.0.1:${await this.listen()}/mcp/${this.team.tokenFor(paneId)}`;
+    const claudeConfigPath = JSON.stringify({ mcpServers: { jscode: { type: 'http', url } } });
+    return { url, claudeConfigPath, canEdit: true };
   }
 
   private async agentReport(

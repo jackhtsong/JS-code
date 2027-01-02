@@ -4,22 +4,30 @@ export interface AgentLaunchRequest {
   /** The folder or file the agent starts on. */
   scope: string;
   cliKind: CliKind;
-  /** Start another session even if one is open on this scope. */
-  fresh?: boolean;
+  /** The workspace the agent was started from, when launched from a workspace. */
+  workspaceId?: string;
 }
 
-export type AgentLaunchPlan =
-  | { kind: 'focus'; paneId: string }
-  | { kind: 'tab'; tabId: string; rename: boolean }
-  | { kind: 'new_tab' };
+export type AgentLaunchPlan = { kind: 'tab'; tabId: string; rename: boolean } | { kind: 'new_tab' };
+
+/** A folder and the workspace or project root it belongs to. */
+export interface ProjectFolder {
+  path: string;
+  root: string;
+}
 
 const isAgent = (cliKind: CliKind) => cliKind === 'claude' || cliKind === 'agy' || cliKind === 'codex';
 
-/** The innermost of `projects` that holds `path`, or `path` itself when none does. */
-export function projectOf(path: string, projects: string[]): string {
-  const holds = (dir: string) =>
+/** The innermost of `projects` that holds `path`. */
+function folderOf(path: string, projects: ProjectFolder[]): ProjectFolder | undefined {
+  const holds = ({ path: dir }: ProjectFolder) =>
     path === dir || (path.startsWith(dir) && (/[\\/]$/.test(dir) || /[\\/]/.test(path[dir.length])));
-  return projects.filter(holds).sort((a, b) => b.length - a.length)[0] ?? path;
+  return projects.filter(holds).sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** The pinned root or workspace that `path` belongs to, or `path` itself when there is none. */
+export function projectOf(path: string, projects: ProjectFolder[]): string {
+  return folderOf(path, projects)?.root ?? path;
 }
 
 /** The running agents, oldest first. */
@@ -34,44 +42,70 @@ function openAgents(panes: WorkspacePane[]): TerminalSession[] {
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
-/** The agents open on exactly this folder or file. */
-export function agentsOnScope(panes: WorkspacePane[], scope: string): TerminalSession[] {
-  return openAgents(panes).filter((p) => p.permittedPaths[0]?.path === scope);
+/** The project or workspace identity of a pane, if it has one. */
+function ownerOf(pane: WorkspacePane, projects: ProjectFolder[]): string | undefined {
+  if (pane.kind === 'terminal' && pane.workspaceId) return pane.workspaceId;
+  const home = homeOf(pane);
+  return home !== undefined ? projectOf(home, projects) : undefined;
 }
 
-/** The agents open anywhere in the project of `scope`. They share a tab. */
-export function agentsInProject(panes: WorkspacePane[], scope: string, projects: string[]): TerminalSession[] {
-  const project = projectOf(scope, projects);
+/** The agents open anywhere in the workspace or project of `scope`, oldest first. */
+export function agentsInProject(
+  panes: WorkspacePane[],
+  scope: string,
+  projects: ProjectFolder[],
+  workspaceId?: string
+): TerminalSession[] {
+  const project = workspaceId ?? projectOf(scope, projects);
   return openAgents(panes).filter((p) => {
-    const home = p.permittedPaths[0]?.path;
-    return home !== undefined && projectOf(home, projects) === project;
+    const owner = ownerOf(p, projects);
+    return owner !== undefined && owner === project;
   });
 }
 
+/** The folder or file a pane is about. */
+function homeOf(pane: WorkspacePane): string | undefined {
+  switch (pane.kind) {
+    case 'terminal':
+      return pane.permittedPaths[0]?.path;
+    case 'editor':
+      return pane.filePath;
+    case 'diff':
+      return pane.repoRoot;
+    case 'graph':
+      return pane.rootDir;
+    case 'image':
+      return pane.paths[0];
+  }
+}
+
 /**
- * Where an agent goes: each project has one tab, and each scope one session per CLI unless asked for more.
- * The overseer's agents have a role, so they don't stand in for a session the user asks for.
+ * The tab a new agent goes to. It stays in the active tab unless another workspace/project uses that one.
+ * Then it joins its own workspace's agents, or gets a new tab.
  */
 export function planAgentLaunch(
   panes: WorkspacePane[],
   tabs: WorkspaceTab[],
   activeTabId: string,
-  /** The pinned roots and attached folders. */
-  projects: string[],
-  { scope, cliKind, fresh }: AgentLaunchRequest
+  projects: ProjectFolder[],
+  { scope, workspaceId }: AgentLaunchRequest
 ): AgentLaunchPlan {
-  const open = agentsOnScope(panes, scope);
-  const prefer = (list: TerminalSession[]) => list.find((p) => p.tabId === activeTabId) ?? list.at(-1);
-  const same = fresh
-    ? undefined
-    : prefer(open.filter((p) => p.cliKind === cliKind && p.lineage.kind !== 'overseer'));
-  if (same) return { kind: 'focus', paneId: same.id };
-  const neighbor = prefer(open) ?? prefer(agentsInProject(panes, scope, projects));
-  if (neighbor) return { kind: 'tab', tabId: neighbor.tabId, rename: false };
-  // An empty tab is there to be filled. Keep a name the user gave it.
+  const project = workspaceId ?? projectOf(scope, projects);
   const active = tabs.find((t) => t.id === activeTabId);
-  if (active && !panes.some((p) => p.tabId === activeTabId)) {
-    return { kind: 'tab', tabId: activeTabId, rename: /^Tab \d+$/.test(active.title) };
+  const inActive = panes.filter((p) => p.tabId === activeTabId);
+  const isForeign = (p: WorkspacePane) => {
+    const owner = ownerOf(p, projects);
+    if (owner === undefined || owner === project) return false;
+    // A file from outside every workspace/project, such as a screenshot, doesn't claim the tab.
+    const home = homeOf(p);
+    return p.kind === 'terminal' || (home !== undefined && folderOf(home, projects) !== undefined);
+  };
+  const agents = agentsInProject(panes, scope, projects, workspaceId);
+  if (active && (agents.some((p) => p.tabId === activeTabId) || !inActive.some(isForeign))) {
+    // An empty tab is there to be filled. Keep a name the user gave it.
+    const rename = inActive.length === 0 && /^Tab \d+$/.test(active.title);
+    return { kind: 'tab', tabId: activeTabId, rename };
   }
-  return { kind: 'new_tab' };
+  const neighbor = agents.at(-1);
+  return neighbor ? { kind: 'tab', tabId: neighbor.tabId, rename: false } : { kind: 'new_tab' };
 }

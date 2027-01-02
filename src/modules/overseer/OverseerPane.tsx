@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Bot,
@@ -15,7 +15,7 @@ import {
   ChatCliKind,
   AgentRoles,
   CliModelCatalog,
-  TurnUsage,
+  ContextUse,
 } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { trimTrailingSep } from '../../paths';
@@ -84,12 +84,10 @@ export const OverseerPane: React.FC<OverseerPaneProps> = ({
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [messages, setMessages] = useState<ChatTurnMessage[]>([]);
-  const [usage, setUsage] = useState<TurnUsage | undefined>(
-    undefined
-  );
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
   const [queued, setQueued] = useState<string[]>([]);
+  const [context, setContext] = useState<ContextUse | undefined>(undefined);
   const [streaming, setStreaming] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [fileDragActive, setFileDragActive] = useState(false);
@@ -238,6 +236,11 @@ export const OverseerPane: React.FC<OverseerPaneProps> = ({
         return;
       }
 
+      if (ev.type === 'context') {
+        setContext({ used: ev.used, window: ev.window });
+        return;
+      }
+
       if (ev.type === 'error') {
         setMessages((prev) => [
           ...prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
@@ -247,7 +250,6 @@ export const OverseerPane: React.FC<OverseerPaneProps> = ({
       }
 
       if (ev.type === 'turn_done' || ev.type === 'exit') {
-        if (ev.type === 'turn_done') setUsage(ev.usage ?? {});
         setStreaming(false);
         setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
       }
@@ -355,8 +357,13 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
     [host, overseerCli, effectiveCwd, model, effort, extraDirs]
   );
 
+  useEffect(() => api.events.on('chat:prompt', ({ paneId, text }) => {
+    if (paneId === OVERSEER_CHAT_ID) setQueued(prev => [...prev, text]);
+  }), [api]);
+
   // Dispatch queued prompts after current turn finishes.
-  useEffect(() => {
+  // A layout effect, so the chat never shows as idle in between.
+  useLayoutEffect(() => {
     if (streaming || queued.length === 0) return;
     const [next, ...rest] = queued;
     setQueued(rest);
@@ -401,7 +408,13 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
     setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
   };
 
-  const handleSwitchCli = (nextCli: ChatCliKind) => {
+  /** Stopping the reply lets the queue send its first message, so this one goes to the front. */
+  const handleSendQueuedNow = (index: number) => {
+    setQueued((prev) => [prev[index], ...prev.filter((_, i) => i !== index)]);
+    handleAbort();
+  };
+
+  const handleSwitchCli =(nextCli: ChatCliKind) => {
     if (nextCli === overseerCli) return;
     if (streaming) {
       void host.chat.abort(OVERSEER_CHAT_ID);
@@ -415,7 +428,7 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
     void host.chat.kill(OVERSEER_CHAT_ID);
     setModel('');
     setEffort('');
-    setUsage(undefined);
+    setContext(undefined);
     onUpdateSettings({ overseerCli: nextCli });
   };
 
@@ -425,8 +438,8 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
     pendingHandoffFromRef.current = null;
     setStreaming(false);
     setMessages([]);
-    setUsage(undefined);
     setQueued([]);
+    setContext(undefined);
   };
 
   const handleSaveName = () => {
@@ -745,7 +758,7 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
             streaming={streaming}
             attachments={attachments}
             queued={queued}
-            usage={usage}
+            context={context}
             accent={preset.accent}
             onChange={setDraft}
             onModelChange={setModel}
@@ -776,6 +789,7 @@ function selectedFirst<T>(items: readonly T[], match: (item: T) => boolean): T[]
             }}
             onRemoveAttachment={(path) => setAttachments((prev) => prev.filter((p) => p !== path))}
             onRemoveQueued={(index) => setQueued((prev) => prev.filter((_, i) => i !== index))}
+            onSendQueuedNow={handleSendQueuedNow}
             onPasteImage={() => void handlePasteImage()}
             onSend={() => void handleSend()}
             onAbort={handleAbort}

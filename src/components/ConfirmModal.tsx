@@ -4,6 +4,7 @@ interface ConfirmModalProps {
   title: string;
   message?: string;
   confirmLabel: string;
+  cancelLabel?: string;
   /** Start on Cancel, so a stray Enter does not confirm something that loses work. */
   focusCancel?: boolean;
   onConfirm: () => void;
@@ -15,6 +16,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   message,
   confirmLabel,
+  cancelLabel = 'Cancel',
   focusCancel = false,
   onConfirm,
   onCancel,
@@ -62,7 +64,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         )}
         <div className="modal-actions">
           <button type="button" className="secondary-btn" autoFocus={focusCancel} onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </button>
           <button type="button" className="primary-btn" autoFocus={!focusCancel} onClick={onConfirm}>
             {confirmLabel}

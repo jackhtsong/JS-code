@@ -1,8 +1,10 @@
 .agents-list {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 4px 12px 16px;
+  overflow: hidden auto;
+  /* Keeps room for the 6px scrollbar, so the diagrams don't change width when the list starts to scroll. */
+  scrollbar-gutter: stable;
+  padding: 4px 6px 16px 12px;
 }
 
 .agents-item + .agents-item {
@@ -41,7 +43,9 @@
 }
 
 .agents-step {
+  height: 16px;
   margin: -4px 0 8px;
+  line-height: 16px;
   overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
@@ -63,8 +67,9 @@
 
 .agent-diagram {
   display: grid;
-  /* Equal boxes that fill the panel. In a narrow one, a long label takes room from the others. */
-  grid-template-columns: 1fr 22px 1fr 22px 1fr;
+  /* Equal boxes that fill the panel. In a narrow one, Working keeps room for its longest label.
+     The sizes never depend on the current label, which changes with each tool call. */
+  grid-template-columns: minmax(0, 1fr) 22px minmax(88px, 1fr) 22px minmax(64px, 1fr);
   font-family: var(--font-ui);
 }
 
@@ -83,13 +88,15 @@
 
 .agent-diagram-state {
   height: 28px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 26px;
+  overflow: hidden;
   text-align: center;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

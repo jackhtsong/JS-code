@@ -742,7 +742,6 @@ const terminal = (cwd, cliKind, overrides = {}) => ({
   minimized: false,
   createdAt: 0,
   restartCount: 0,
-  lineage: { kind: 'solo' },
   viewMode: 'terminal',
   ...overrides,
 });

@@ -16,7 +16,8 @@ script(shell, `PATH='${stubs}':"$PATH"\nfor command; do :; done\neval "exec $com
 for (const cli of ['claude', 'agy', 'codex']) {
   script(
     path.join(stubs, cli),
-    `for last; do :; done
+    `if [ "$1" = app-server ]; then exec node '${temp}/server.cjs'; fi
+for last; do :; done
 printf '%s\\0' "$@" > '${temp}/argv'
 case ${cli} in agy) prompt=$2 ;; *) prompt=$last ;; esac
 eval "$prompt"`
@@ -76,8 +77,7 @@ function setup(t, waitForPtyExit = async () => true) {
 const say = (...messages) => messages.map((m) => `printf '%s\\n' '${JSON.stringify(m)}'`).join('\n');
 const thread = (thread_id) => ({ type: 'thread.started', thread_id });
 const message = (text) => ({ type: 'item.completed', item: { type: 'agent_message', text } });
-const done = (input_tokens, output_tokens) => ({ type: 'turn.completed', usage: { input_tokens, output_tokens } });
-const DONE = done(3, 5);
+const DONE = { type: 'turn.completed' };
 // Gives up after a while, so that a failing test leaves no process behind.
 const loopWhile = (condition) => `n=0; while ${condition} && [ $n -lt 400 ]; do n=$((n+1)); sleep 0.02; done`;
 const UNTIL_RELEASED = loopWhile('[ ! -e release ]');
@@ -87,15 +87,14 @@ const ID_2 = '22222222-2222-4222-8222-222222222222';
 test('every event carries the turn that caused it, and a turn is done once', async (t) => {
   const { send, exited, events } = setup(t);
   for (const turn of [7, 8]) {
-    // Codex reports the whole thread.
-    await send(turn, say(thread(ID_1), message(`answer ${turn}`), turn === 7 ? DONE : done(6, 10)));
+    await send(turn, say(thread(ID_1), message(`answer ${turn}`), DONE));
     await exited(turn);
   }
   assert.deepEqual(
     events,
     [7, 8].flatMap((turn) => [
       { id: 'p', type: 'assistant_delta', text: `answer ${turn}`, turn },
-      { id: 'p', type: 'turn_done', usage: { inputTokens: 3, outputTokens: 5 }, turn },
+      { id: 'p', type: 'turn_done', turn },
       { id: 'p', type: 'exit', exitCode: 0, turn },
     ])
   );
@@ -293,49 +292,6 @@ exit 1`
   );
 });
 
-const usageOf = (events) => events.find((e) => e.type === 'turn_done')?.usage;
-
-test('tokens of a stopped codex turn make the next count an estimate, and only that one', async (t) => {
-  const { send, exited, turnEvents, manager, agentChats, log } = setup(t);
-  await send(1, say(thread(ID_1), done(10, 2)));
-  await exited(1);
-  assert.deepEqual(usageOf(turnEvents(1)), { inputTokens: 10, outputTokens: 2 });
-  await send(2, `${say(thread(ID_1))}\necho up >> log\n${UNTIL_RELEASED}`);
-  await until(() => log().length > 0, 'the second turn');
-  manager.abort('p');
-  await agentChats.waitForChatExit('p', 5000);
-  await send(3, say(thread(ID_1), done(40, 8)));
-  await exited(3);
-  assert.deepEqual(usageOf(turnEvents(3)), { inputTokens: 30, outputTokens: 6, estimated: true });
-  await send(4, say(thread(ID_1), done(45, 9)));
-  await exited(4);
-  assert.deepEqual(usageOf(turnEvents(4)), { inputTokens: 5, outputTokens: 1 });
-});
-
-test('agy turns count the steps of the turn, not the conversation total', async (t) => {
-  const { send, exited, turnEvents } = setup(t);
-  const step = (i, input_tokens, output_tokens, cache_read_tokens = 0) => ({
-    event: 'step_update',
-    step_update: {
-      step_index: i,
-      step_type: 'agent_response',
-      state: 'DONE',
-      usage: { input_tokens, output_tokens, cache_read_tokens },
-    },
-  });
-  await send(
-    1,
-    say(step(1, 100, 10), step(2, 20, 5, 80), {
-      event: 'result',
-      result: { conversation_id: ID_1, status: 'SUCCESS', usage: { input_tokens: 999, output_tokens: 999 } },
-    }),
-    { cliKind: 'agy' }
-  );
-  await exited(1);
-  assert.deepEqual(usageOf(turnEvents(1)), { inputTokens: 200, cachedInputTokens: 80, outputTokens: 15 });
-  assert.ok(!turnEvents(1).some((e) => e.type === 'usage'));
-});
-
 test('the transcript holds both sides of a chat until it is closed', async (t) => {
   const { send, exited, manager } = setup(t);
   await send(1, say(message('the answer'), DONE));
@@ -344,3 +300,141 @@ test('the transcript holds both sides of a chat until it is closed', async (t) =
   manager.kill('p');
   assert.equal(manager.transcript('p'), undefined);
 });
+
+fs.writeFileSync(path.join(temp, 'server.cjs'), `
+const fs = require('node:fs');
+const send = msg => console.log(JSON.stringify(msg));
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  fs.appendFileSync('requests', line + '\\n');
+  const { method, id, params } = JSON.parse(line);
+  if (method === 'initialized') return;
+  if (method === 'account/read') {
+    return send({ id, result: { account: { type: fs.existsSync('key') ? 'apiKey' : 'chatgpt' } } });
+  }
+  if (method === 'thread/resume') return send({ id, result: { thread: { id: params.threadId } } });
+  if (method === 'thread/compact/start' && fs.existsSync('fail')) {
+    return send({ id, error: { code: -1, message: 'Compaction failed' } });
+  }
+  send({ id, result: {} });
+  if (method === 'thread/compact/start') {
+    const complete = threadId => send({ method: 'turn/completed', params: { threadId, turn: { status: 'completed' } } });
+    complete('other');
+    const timer = setInterval(() => {
+      if (fs.existsSync('release')) {
+        clearInterval(timer);
+        complete(params.threadId);
+      }
+    }, 10);
+  }
+});
+`);
+
+test('Codex /compact resumes this pane and waits for its own completion before the next prompt', async (t) => {
+  const { send, exited, turnEvents, file, release } = setup(t);
+  assert.equal((await send(1, '/compact')).ok, false);
+  await send(2, say(thread(ID_1), DONE));
+  await exited(2);
+  assert.equal((await send(3, '/compact extra')).ok, false);
+  await send(4, '/compact ');
+  await until(() => fs.existsSync(file('requests')) && fs.readFileSync(file('requests'), 'utf8').includes('thread/compact/start'), 'compaction');
+  const calls = fs.readFileSync(file('requests'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(calls.map(c => c.method), ['initialize', 'initialized', 'account/read', 'thread/resume', 'thread/compact/start']);
+  assert.equal(calls[3].params.threadId, ID_1);
+  assert.deepEqual(calls[4].params, { threadId: ID_1 });
+  assert.deepEqual(turnEvents(4), []);
+  release();
+  await exited(4);
+  assert.deepEqual(turnEvents(4).map(e => e.type), ['assistant_delta', 'turn_done', 'exit']);
+  await send(5, say(DONE));
+  await exited(5);
+  assert.ok(fs.readFileSync(path.join(temp, 'argv'), 'utf8').includes(ID_1));
+});
+
+for (const flag of ['key', 'fail']) {
+  test('Codex /compact reports ' + (flag === 'key' ? 'API key login before resuming' : 'server errors'), async (t) => {
+    const { send, exited, turnEvents, file } = setup(t);
+    fs.writeFileSync(file(flag), '');
+    await send(1, say(thread(ID_1), DONE));
+    await exited(1);
+    await send(2, '/compact');
+    await exited(2);
+    assert.deepEqual(turnEvents(2).map(e => e.type), ['error', 'turn_done', 'exit']);
+    assert.match(turnEvents(2)[0].message, flag === 'key' ? /ChatGPT/ : /Compaction failed/);
+    if (flag === 'key') assert.doesNotMatch(fs.readFileSync(file('requests'), 'utf8'), /thread\//);
+  });
+}
+
+test('a process terminated by a signal does not report a successful worker exit', async t => {
+  const { send, exited, turnEvents } = setup(t);
+  await send(1, 'kill -TERM $$');
+  await exited(1);
+  assert.notEqual(turnEvents(1).find(event => event.type === 'exit').exitCode, 0);
+});
+
+test('Codex worker follows file reads in its own rollout without inheriting parent paths', async t => {
+  const { send, file, events, exited, release } = setup(t);
+  const home = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = file('codex');
+  t.after(() => {
+    if (home === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = home;
+  });
+  const worker = '01a2d533-a3f2-7660-86bf-d4e8e9fcc510';
+  const day = file('codex/sessions/2027/01/02');
+  fs.mkdirSync(day, { recursive: true });
+  const log = path.join(day, 'rollout-2027-01-02T00-01-01-' + worker + '.jsonl');
+  const record = (type, payload) => JSON.stringify({ type, payload }) + '\n';
+  const start = turn_id => record('event_msg', { type: 'task_started', turn_id });
+  const call = cmd => record('response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd }) });
+  fs.mkdirSync(file('src'));
+  for (const name of ['parent.ts', 'worker page.ts', 'next.ts']) fs.writeFileSync(file('src/' + name), '');
+  fs.writeFileSync(log, start('01a2d512-3810-7660-86bf-d4e8e9fcc510') + call('cat src/parent.ts') +
+    start('01a2d533-a421-7660-86bf-d4e8e9fcc510') +
+    record('response_item', { type: 'function_call_output', output: 'x'.repeat(700000) }) + call('cat "src/worker page.ts"'));
+  const spawn = { type: 'item.completed', item: { type: 'collab_tool_call', tool: 'spawn_agent',
+    receiver_thread_ids: [worker], status: 'completed', prompt: 'Inspect' } };
+  await send(1, say(spawn) + '\nwhile [ ! -f release ]; do sleep 0.05; done');
+  const reads = () => events.filter(e => e.type === 'background_task' && e.path);
+  await until(() => reads().length > 0, 'first worker file');
+  const next = record('response_item', { type: 'custom_tool_call', name: 'exec',
+    input: "text(await tools.exec_command({cmd:\u0060sed -n '1,4p' src/next.ts\u0060}))" });
+  fs.appendFileSync(log, next.slice(0, -4));
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(reads().length, 1);
+  fs.appendFileSync(log, next.slice(-4));
+  await until(() => reads().length > 1, 'second worker file');
+  const counted = (thread_id, command) => record('event_msg', {
+    type: 'item_completed', thread_id,
+    item: {
+      type: 'CommandExecution', status: 'completed', exit_code: 0,
+      cwd: new URL('file://' + file('src')).href, command: ['/bin/zsh', '-lc', command],
+      parsed_cmd: [{ type: 'unknown' }], aggregated_output: '       1 worker page.ts\n',
+    },
+  });
+  const dynamic = 'file=$(rg --files | head -1); test -n "$file" && wc -l "$file" && sleep 5';
+  fs.appendFileSync(log, counted('other', dynamic) + counted(worker, 'echo unrelated'));
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(reads().length, 2);
+  fs.appendFileSync(log, counted(worker, dynamic));
+  await until(() => reads().length > 2, 'runtime-selected file from wc output');
+  release();
+  await exited(1);
+  assert.deepEqual(reads().map(e => e.path), [file('src/worker page.ts'), file('src/next.ts'), file('src/worker page.ts')]);
+  assert.ok(reads().every(e => e.turn === 1 && e.toolId === 'codex-agent:' + worker));
+});
+
+for (const cliKind of ['claude', 'agy']) {
+  test(cliKind + ' chat resolves dynamic worker reads from matched results only', async t => {
+    const { send, exited, events, file } = setup(t);
+    const command = 'file=$(rg --files api | head -1); wc -l "$file"';
+    const use = { type: 'tool_use', id: 'read', name: 'Bash', input: { command } };
+    const output = tool_use_id => ({ type: 'tool_result', tool_use_id, content: '  1 api/writing.js\n' });
+    const prompt = cliKind === 'claude'
+      ? say({ type: 'assistant', parent_tool_use_id: 'agent', message: { content: [use] } },
+          { type: 'user', message: { content: [output('other'), output('read')] } })
+      : say({ ...use, parent_tool_use_id: 'agent' }, output('other'), output('read'));
+    await send(1, prompt, { cliKind });
+    await exited(1);
+    assert.deepEqual(events.filter(e => e.type === 'tool_result').map(e => e.path), [undefined, file('api/writing.js')]);
+  });
+}

@@ -21,12 +21,11 @@ const DEFAULTS = {
   overseerName: 'Overseer',
   overseerCli: 'claude',
   devServerCommands: {},
-  inactiveRoots: [],
-  attachedFolders: {},
   agentRoles: Object.fromEntries(
     ['planner', 'implementer', 'reviewer', 'tester', 'security', 'docs'].map((r) => [r, { cli: 'claude', model: '' }])
   ),
   sidePanelWidth: 340,
+  collapsedWorkspaces: [],
 };
 
 // The real handlers over a stubbed electron whose userData is an empty temp folder.
@@ -86,11 +85,11 @@ test('settings: a first run gets the defaults', async (t) => {
 
 test('settings: saving one key keeps the others, on disk too', async (t) => {
   const { call } = await setup(t);
-  await call('settings:save', { pinnedRoots: ['/a', '/b'], keybindings: { newTab: 'Meta+T' } });
+  await call('settings:save', { collapsedWorkspaces: ['ws-1', 'ws-2'], keybindings: { newTab: 'Meta+T' } });
   await call('settings:save', { cliViewMode: 'terminal' });
   const expected = {
     ...DEFAULTS,
-    pinnedRoots: ['/a', '/b'],
+    collapsedWorkspaces: ['ws-1', 'ws-2'],
     keybindings: { newTab: 'Meta+T' },
     cliViewMode: 'terminal',
   };
@@ -125,12 +124,12 @@ test('settings: out-of-range values are clamped and wrong types fall back', asyn
 test('settings: the file from before the rename is read, then the new one wins', async (t) => {
   const { call, userData } = await setup(t);
   const legacy = path.join(userData, 'j-code-settings.json');
-  await fs.writeFile(legacy, JSON.stringify({ pinnedRoots: ['/old'], sidebarWidth: 300 }));
-  assert.deepEqual((await call('settings:get')).pinnedRoots, ['/old']);
+  await fs.writeFile(legacy, JSON.stringify({ overseerName: 'OldBot', sidebarWidth: 300 }));
+  assert.equal((await call('settings:get')).overseerName, 'OldBot');
 
-  const saved = await call('settings:save', { pinnedRoots: ['/new'] });
-  assert.deepEqual([saved.pinnedRoots, saved.sidebarWidth], [['/new'], 300]);
-  assert.deepEqual((await call('settings:get')).pinnedRoots, ['/new']);
+  const saved = await call('settings:save', { overseerName: 'NewBot' });
+  assert.deepEqual([saved.overseerName, saved.sidebarWidth], ['NewBot', 300]);
+  assert.equal((await call('settings:get')).overseerName, 'NewBot');
 });
 
 for (const name of ['js-code-settings.json', 'j-code-settings.json']) test(`settings: an unreadable ${name} is kept as a backup before defaults replace it`, async (t) => {
@@ -149,7 +148,7 @@ for (const name of ['js-code-settings.json', 'j-code-settings.json']) test(`sett
 test('wallpaper: picking, replacing and clearing leave one file and keep other settings', async (t) => {
   const { call, pick, userData } = await setup(t);
   const images = async () => (await fs.readdir(userData)).filter((name) => !name.endsWith('.json'));
-  await call('settings:save', { pinnedRoots: ['/a'] });
+  await call('settings:save', { overseerName: 'Guide' });
 
   assert.equal(await call('settings:pickWallpaper'), null);
   assert.equal(await pick('one.JPG', 'one'), `data:image/jpeg;base64,${btoa('one')}`);
@@ -169,7 +168,7 @@ test('wallpaper: picking, replacing and clearing leave one file and keep other s
   await call('settings:clearWallpaper');
   const cleared = await call('settings:get');
   assert.equal(cleared.workspaceBgImage, undefined);
-  assert.deepEqual([cleared.pinnedRoots, cleared.sidebarWidth], [['/a'], 300]);
+  assert.deepEqual([cleared.overseerName, cleared.sidebarWidth], ['Guide', 300]);
   assert.deepEqual(await images(), []);
 });
 
@@ -187,31 +186,38 @@ test('wallpaper: a stored path cannot read or delete a file outside userData', a
 
 test('settings: the old terminal default becomes chat once, and a later choice of terminal stays', async (t) => {
   const { call, settingsFile } = await setup(t);
-  await fs.writeFile(settingsFile, JSON.stringify({ cliViewMode: 'terminal', pinnedRoots: ['/a'] }));
+  await fs.writeFile(settingsFile, JSON.stringify({ cliViewMode: 'terminal', overseerName: 'Guide' }));
   assert.equal((await call('settings:get')).cliViewMode, 'chat');
   await call('settings:save', { sidebarWidth: 300 });
   assert.equal((await call('settings:get')).cliViewMode, 'chat');
   await call('settings:save', { cliViewMode: 'terminal' });
   const saved = await call('settings:get');
   assert.equal(saved.cliViewMode, 'terminal');
-  assert.deepEqual(saved.pinnedRoots, ['/a']);
+  assert.equal(saved.overseerName, 'Guide');
 });
 
-test('settings: projects, roles and the panel width are read defensively', async (t) => {
+test('settings: collapsedWorkspaces, roles and the panel width are read defensively and legacy pins are stripped', async (t) => {
   const { call, settingsFile } = await setup(t);
   await fs.writeFile(
     settingsFile,
     JSON.stringify({
+      pinnedRoots: ['/legacy'],
       inactiveRoots: ['/a', 7, '/a'],
-      attachedFolders: { '/a': ['/x', null, '/x'], '/b': [], '/c': 'nope' },
+      attachedFolders: { '/a': ['/x'] },
+      collapsedWorkspaces: ['ws-1', 7, 'ws-1'],
       agentRoles: { reviewer: { cli: 'codex', model: ' m ' }, tester: { cli: 'vim', model: 'x' } },
       sidePanelWidth: 9999,
     })
   );
   const s = await call('settings:get');
-  assert.deepEqual(s.inactiveRoots, ['/a']);
-  assert.deepEqual(s.attachedFolders, { '/a': ['/x'] });
+  assert.deepEqual(s.pinnedRoots, []);
+  assert.deepEqual(s.collapsedWorkspaces, ['ws-1']);
   assert.deepEqual(s.agentRoles.reviewer, { cli: 'codex', model: 'm' });
   assert.deepEqual(s.agentRoles.tester, { cli: 'claude', model: '' });
   assert.equal(s.sidePanelWidth, 720);
+  await call('settings:save', { sidebarWidth: 300 });
+  const raw = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
+  assert.equal('pinnedRoots' in raw, false);
+  assert.equal('inactiveRoots' in raw, false);
+  assert.equal('attachedFolders' in raw, false);
 });

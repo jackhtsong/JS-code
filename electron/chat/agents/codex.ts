@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { codexUsage } from '../usage';
+import { codexLiveTurn } from './codexLive';
 import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog, CliModelOption } from '../types';
 
 function shQuote(s: string): string {
@@ -33,6 +33,35 @@ function mcpToolName(item: Record<string, unknown>): string {
   return tool || server || 'mcp';
 }
 
+// Each wait has a new call ID. The receiver thread identifies the same worker
+// across spawn, waits and follow-ups, including waits for several workers.
+function collabEvents(id: string, item: Record<string, unknown>): ChatEvent[] {
+  const events: ChatEvent[] = [];
+  const states = item.agents_states && typeof item.agents_states === 'object'
+    ? item.agents_states as Record<string, { status?: string } | null> : {};
+  const receivers = Array.isArray(item.receiver_thread_ids) ? item.receiver_thread_ids : [];
+  const starts = item.tool === 'spawn_agent' || item.tool === 'followup_task' || item.tool === 'send_input';
+  for (const thread of new Set([...receivers, ...Object.keys(states)])) {
+    if (typeof thread !== 'string' || !thread || thread === item.sender_thread_id) continue;
+    const toolId = 'codex-agent:' + thread;
+    const status = states[thread]?.status;
+    const stopped = (item.tool === 'close_agent' || item.tool === 'interrupt_agent') && item.status === 'completed';
+    const running = status === 'pending_init' || status === 'running' ||
+      (!status && starts && item.status === 'completed');
+    if (running && !stopped) {
+      if (starts && item.status !== 'failed') {
+        const name = typeof item.prompt === 'string' ? item.prompt.trim().split('\n')[0].slice(0, 100) : '';
+        events.push({ id, type: 'tool_use', toolId, name: 'spawn_agent', inputSummary: name || 'Codex worker' });
+        events.push({ id, type: 'tool_result', toolId, ok: true, outputSummary: '' });
+      }
+      events.push({ id, type: 'background_task', toolId, running: true });
+    } else if (stopped || status && ['completed', 'interrupted', 'errored', 'shutdown', 'not_found'].includes(status)) {
+      events.push({ id, type: 'background_task', toolId, running: false });
+    }
+  }
+  return events;
+}
+
 const CODEX_CATALOG: CliModelCatalog = {
   models: [
     { id: '', label: 'Default' },
@@ -50,6 +79,7 @@ const CODEX_CATALOG: CliModelCatalog = {
   ],
   modes: [
     { id: 'workspace-write', label: 'Accept Edits' },
+    { id: 'ask', label: 'Ask' },
     { id: 'full-auto', label: 'Auto' },
     { id: 'read-only', label: 'Plan' },
   ],
@@ -96,6 +126,7 @@ async function loadCachedCodexModels(): Promise<CliModelOption[] | null> {
 
 export const codexAdapter: AgentChatAdapter = {
   kind: 'codex',
+  askModes: ['ask', 'workspace-write'],
 
   async getModels(): Promise<CliModelCatalog> {
     const models = await loadCachedCodexModels();
@@ -103,6 +134,7 @@ export const codexAdapter: AgentChatAdapter = {
   },
 
   buildCommand(opts: AgentTurnOptions): { command: string } {
+    if (opts.live) return { command: 'codex app-server --listen stdio://' };
     const prompt =
       opts.systemPrompt && !opts.sessionId
         ? `<instructions>\n${opts.systemPrompt}\n</instructions>\n\n${opts.prompt}`
@@ -132,6 +164,8 @@ export const codexAdapter: AgentChatAdapter = {
     return { command: parts.join(' ') };
   },
 
+  liveTurn: (opts, io, id) => codexLiveTurn(opts, io, id, codexAdapter.parseLine),
+
   parseLine(line: string, id: string): ChatEvent[] {
     let msg: Record<string, unknown>;
     try {
@@ -145,6 +179,11 @@ export const codexAdapter: AgentChatAdapter = {
     if (msg.type === 'thread.started' && typeof msg.thread_id === 'string') {
       events.push({ id, type: 'session', sessionId: msg.thread_id });
       return events;
+    }
+
+    if ((msg.type === 'item.completed' || msg.type === 'item.updated') &&
+        msg.item && typeof msg.item === 'object' && 'type' in msg.item && msg.item.type === 'collab_tool_call') {
+      return collabEvents(id, msg.item);
     }
 
     if (msg.type === 'item.started' && msg.item && typeof msg.item === 'object') {
@@ -260,12 +299,7 @@ export const codexAdapter: AgentChatAdapter = {
     }
 
     if (msg.type === 'turn.completed') {
-      events.push({
-        id,
-        type: 'turn_done',
-        usage: codexUsage(msg.usage as Record<string, unknown> | undefined),
-        usageIsTotal: true,
-      });
+      events.push({ id, type: 'turn_done' });
       return events;
     }
 

@@ -34,7 +34,7 @@ const AGY_HOOK_ENTRY = {
   Stop: [{ type: 'command', command: AGY_HOOK_COMMAND, timeout: 5 }],
 };
 
-const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'] as const;
+const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop', 'Interrupt', 'Stop'] as const;
 
 const CODEX_HOOK_GROUP = {
   matcher: '',

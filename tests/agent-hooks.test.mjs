@@ -44,7 +44,7 @@ test('installCodexHooks merges into hooks.json without clobbering user hooks or 
   assert.equal(parsed.hooks.PreToolUse.length, 2);
   assert.equal(parsed.hooks.PreToolUse[0].hooks[0].command, 'echo user-check');
   assert.equal(parsed.hooks.PreToolUse[1].hooks[0].command, CODEX_HOOK_COMMAND);
-  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']) {
+  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop', 'Interrupt', 'Stop']) {
     assert.ok(parsed.hooks[ev].some((g) => g.hooks[0].command === CODEX_HOOK_COMMAND), ev);
   }
 

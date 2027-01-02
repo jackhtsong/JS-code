@@ -1,4 +1,6 @@
-import { claudeUsage } from '../usage';
+import { inputPath } from '../workerPath';
+import { claudeContext, claudeWindows } from '../context';
+import { claudeLiveTurn } from './claudeLive';
 import { AgentChatAdapter, AgentTurnOptions, ChatEvent, CliModelCatalog } from '../types';
 
 function shQuote(s: string): string {
@@ -49,6 +51,7 @@ const CLAUDE_CATALOG: CliModelCatalog = {
   ],
   modes: [
     { id: 'acceptEdits', label: 'Accept Edits' },
+    { id: 'auto', label: 'Auto' },
     { id: 'default', label: 'Ask' },
     { id: 'plan', label: 'Plan' },
   ],
@@ -59,6 +62,7 @@ const CLAUDE_CATALOG: CliModelCatalog = {
 
 export const claudeAdapter: AgentChatAdapter = {
   kind: 'claude',
+  askModes: ['acceptEdits', 'auto', 'default'],
 
   async getModels(): Promise<CliModelCatalog> {
     return CLAUDE_CATALOG;
@@ -73,6 +77,11 @@ export const claudeAdapter: AgentChatAdapter = {
       '--verbose',
       '--include-partial-messages',
     ];
+    if (opts.live) {
+      parts.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');
+      // Its questions come the same way, but the chat can only answer yes or no.
+      parts.push('--disallowedTools', 'AskUserQuestion');
+    }
     if (opts.model) parts.push('--model', shQuote(opts.model));
     if (opts.effort) parts.push('--effort', shQuote(opts.effort));
     if (opts.mode) parts.push('--permission-mode', shQuote(opts.mode));
@@ -81,16 +90,20 @@ export const claudeAdapter: AgentChatAdapter = {
       // Plan mode refuses MCP tools. Instead the overseer may use its own tools without being asked,
       // has no edit tools, and everything else that would ask is denied, as nobody can answer.
       parts.push('--mcp-config', shQuote(opts.mcp.claudeConfigPath));
-      parts.push('--allowedTools', 'mcp__jscode', '--disallowedTools', 'Edit,Write,NotebookEdit');
+      parts.push('--allowedTools', 'mcp__jscode');
+      if (!opts.mcp.canEdit) parts.push('--disallowedTools', 'Edit,Write,NotebookEdit');
     }
     if (opts.systemPrompt) parts.push('--append-system-prompt', shQuote(opts.systemPrompt));
     for (const dir of opts.extraDirs ?? []) {
       parts.push('--add-dir', shQuote(dir));
     }
+    if (opts.live) return { command: parts.join(' ') };
     // After `--`, a prompt that starts with a dash is not read as an option.
     parts.push('--', shQuote(opts.prompt));
     return { command: parts.join(' ') };
   },
+
+  liveTurn: (opts, io, id) => claudeLiveTurn(opts, io, id, claudeAdapter.parseLine),
 
   parseLine(line: string, id: string): ChatEvent[] {
     let msg: Record<string, unknown>;
@@ -115,6 +128,15 @@ export const claudeAdapter: AgentChatAdapter = {
       return events;
     }
 
+    if (msg.type === 'system' && typeof msg.tool_use_id === 'string') {
+      if (msg.subtype === 'task_started' && msg.is_backgrounded === true) {
+        events.push({ id, type: 'background_task', toolId: msg.tool_use_id, running: true });
+      } else if (msg.subtype === 'task_notification') {
+        events.push({ id, type: 'background_task', toolId: msg.tool_use_id, running: false });
+      }
+      return events;
+    }
+
     // Streaming delta events (--include-partial-messages)
     if (msg.type === 'stream_event' && msg.event && typeof msg.event === 'object') {
       const ev = msg.event as Record<string, unknown>;
@@ -131,12 +153,14 @@ export const claudeAdapter: AgentChatAdapter = {
 
     // Full assistant message blocks (tool calls, or fallback text when partial deltas didn't fire)
     if (msg.type === 'assistant' && msg.message && typeof msg.message === 'object') {
-      const content = (msg.message as { content?: unknown }).content;
+      const { content, usage, model } = msg.message as { content?: unknown; usage?: unknown; model?: unknown };
+      const parentToolId = typeof msg.parent_tool_use_id === 'string' ? msg.parent_tool_use_id : undefined;
       if (Array.isArray(content)) {
         for (const block of content) {
           if (!block || typeof block !== 'object') continue;
           const b = block as Record<string, unknown>;
           if (b.type === 'tool_use' && typeof b.name === 'string') {
+            const path = parentToolId && inputPath(b.input);
             events.push({
               id,
               type: 'tool_use',
@@ -144,10 +168,15 @@ export const claudeAdapter: AgentChatAdapter = {
               name: b.name,
               inputSummary:
                 b.name === 'Agent' || b.name === 'Task' ? describeSubagent(b.input) : summarizeInput(b.input),
+              ...(parentToolId ? { parentToolId } : {}),
+              ...(path ? { path } : {}),
             });
           }
         }
       }
+      // A subagent fills a window of its own.
+      const used = parentToolId ? 0 : claudeContext(usage as Record<string, unknown> | undefined);
+      if (used) events.push({ id, type: 'context', used, ...(typeof model === 'string' ? { model } : {}) });
       return events;
     }
 
@@ -175,11 +204,9 @@ export const claudeAdapter: AgentChatAdapter = {
       if (msg.is_error && typeof msg.result === 'string') {
         events.push({ id, type: 'error', message: msg.result });
       }
-      events.push({
-        id,
-        type: 'turn_done',
-        usage: claudeUsage(msg.usage as Record<string, unknown> | undefined),
-      });
+      const windows = claudeWindows(msg.modelUsage);
+      if (Object.keys(windows).length > 0) events.push({ id, type: 'context_windows', windows });
+      events.push({ id, type: 'turn_done' });
     }
 
     return events;

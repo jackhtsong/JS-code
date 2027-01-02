@@ -45,7 +45,7 @@ export function writeFileInOrder(filePath: string, content: string): Promise<voi
   return write;
 }
 
-export function registerFsIpc(ctx: FsIpcContext): void {
+export function registerFsIpc(ctx: FsIpcContext, pathChanged?: (oldPath: string, newPath?: string) => void): void {
   ipcMain.handle('fs:getHomeDir', () => os.homedir());
 
   ipcMain.handle('fs:pickDirectory', async () => {
@@ -132,12 +132,14 @@ export function registerFsIpc(ctx: FsIpcContext): void {
         }
       }
       await fs.rename(oldPath, newPath);
+      pathChanged?.(oldPath, newPath);
     }
     return { path: newPath, name: cleanName };
   });
 
   ipcMain.handle('fs:trash', async (_event, targetPath: string) => {
     await shell.trashItem(targetPath);
+    pathChanged?.(targetPath);
   });
 
   ipcMain.handle('fs:openExternal', async (_event, filePath: string) => {

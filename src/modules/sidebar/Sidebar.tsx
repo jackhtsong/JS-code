@@ -22,12 +22,25 @@ import {
   RotateCcw,
   ArrowUpRight,
   ChevronDown,
+  ChevronUp,
+  Layers,
   ChevronRight,
   Unlink,
+  Crown,
+  BookOpen,
+  Settings,
+  GitBranch,
+  FileText,
+  Route,
+  History,
 } from 'lucide-react';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import { useModuleApi } from '../../core';
 import {
   ActiveTerminalScope,
+  Robot,
+  WorkspaceAction,
+  WorkspaceInfo,
   CliKind,
   DevServerCommandConfig,
   DevServerInfo,
@@ -36,12 +49,12 @@ import {
   TerminalSession,
   CLI_PRESETS,
 } from '../../types';
-import { describeAgent, isRunningAgent } from '../agents/agentStates';
-import { agentsOnScope } from '../terminal/launchPlan';
+import { describeAgent, describeStep, isRunningAgent, type AgentActivity } from '../agents/agentStates';
+import { collapsedActivity, dotsOnRow, subagentDots, type SubagentDot } from './subagentDots';
+import { useSteadyActivity } from '../agents/useSteadyActivity';
 import { CliIcon } from '../../components/CliIcons';
 import { UsageBar } from './UsageBar';
 import { basename, dirname } from '../../paths';
-import { IS_MAC } from '../../keybindings';
 import { useScrollHover } from '../../hooks/useScrollHover';
 
 interface SidebarProps {
@@ -51,13 +64,17 @@ interface SidebarProps {
   activeTerminalScope: ActiveTerminalScope | null;
   /** Every terminal and agent, oldest first. */
   sessions: TerminalSession[];
-  inactiveRoots: string[];
-  /** Extra folders of each pinned root. */
-  attachedFolders: Record<string, string[]>;
-  onSetRootActive: (rootPath: string, active: boolean) => void;
-  /** Resolves to whether a folder was attached. */
-  onAttachFolder: (rootPath: string) => Promise<boolean>;
-  onDetachFolder: (rootPath: string, folder: string) => void;
+  workspaces: WorkspaceInfo[];
+  collapsedWorkspaces: string[];
+  onToggleWorkspaceOpen: (id: string) => void;
+  onWorkspace: (action: WorkspaceAction) => void;
+  onRenameWorkspace: (id: string, name: string) => void;
+  onCloneRepository: (workspace: WorkspaceInfo) => void;
+  onManageWorkspaces: () => void;
+  onAddRobot: (workspace: WorkspaceInfo) => void;
+  onOpenRobot: (workspace: WorkspaceInfo, robot: Robot) => void;
+  onRenameRobot: (workspaceId: string, robot: Robot) => void;
+  onRemoveRobot: (workspaceId: string, robotId: string) => void;
   onOpenSession: (id: string) => void;
   overseerName: string;
   overseerIcon?: string;
@@ -67,7 +84,6 @@ interface SidebarProps {
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onPinRoot: () => void;
-  onUnpinRoot: (rootPath: string) => void;
   onToggleHidden: () => void;
   onOpenCustomCmd: (targetPath: string, opts?: { isFile?: boolean }) => void;
   onOpenNewFolder: (parentDir: string) => void;
@@ -85,8 +101,12 @@ interface ContextMenuState {
   isDirectory: boolean;
   isRoot: boolean;
   isEmptySpace?: boolean;
-  /** The pinned root this folder is attached to. */
+  /** Workspace ID for a top-level resource. */
   attachedTo?: string;
+  /** Workspace ID this row sits inside (for agent tab routing). */
+  workspaceId?: string;
+  /** When false (e.g. Memory Bank), normal agent launchers are hidden. */
+  noLaunch?: boolean;
 }
 
 type AgentCli = 'agy' | 'claude' | 'codex';
@@ -160,17 +180,54 @@ const OpenFolderIcon: React.FC<{ color: string; size?: number }> = ({ color, siz
   </svg>
 );
 
+const NO_ACTIVITY: AgentActivity = { state: null, label: '', task: null, step: null, subagents: [] };
+
+const SessionRow: React.FC<{
+  session: TerminalSession;
+  depth: number;
+  onOpen: (id: string) => void;
+}> = ({ session, depth, onOpen }) => {
+  const agent = useSteadyActivity(isRunningAgent(session) ? describeAgent(session) : NO_ACTIVITY);
+  const kind = session.cliKind;
+  return (
+    <button
+      type="button"
+      className="tree-session"
+      style={{ paddingLeft: 8 + depth * 14 }}
+      data-state={agent.state ?? undefined}
+      onClick={() => onOpen(session.id)}
+      onContextMenu={(e) => e.stopPropagation()}
+      title={[`Go to ${session.label}`, agent.task, agent.step].filter(Boolean).join('\n')}
+    >
+      <span className="tree-session-icon" style={{ color: session.color ?? CLI_PRESETS[kind].accent }}>
+        <CliIcon kind={kind} size={12} />
+      </span>
+      <span className="tree-session-name">{session.label}</span>
+      <span className="tree-session-state">
+        {agent.label || (session.status === 'running' ? 'Open' : 'Exited')}
+      </span>
+      <ArrowUpRight size={12} className="tree-session-go" />
+    </button>
+  );
+};
+
 export const Sidebar: React.FC<SidebarProps> = ({
   width,
   pinnedRoots,
   showHiddenFiles,
   activeTerminalScope,
   sessions,
-  inactiveRoots,
-  attachedFolders,
-  onSetRootActive,
-  onAttachFolder,
-  onDetachFolder,
+  workspaces,
+  collapsedWorkspaces,
+  onToggleWorkspaceOpen,
+  onWorkspace,
+  onRenameWorkspace,
+  onCloneRepository,
+  onManageWorkspaces,
+  onAddRobot,
+  onOpenRobot,
+  onRenameRobot,
+  onRemoveRobot,
   onOpenSession,
   overseerName,
   overseerIcon,
@@ -180,7 +237,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onWidthChange,
   onWidthCommit,
   onPinRoot,
-  onUnpinRoot,
   onToggleHidden,
   onOpenCustomCmd,
   onOpenNewFolder,
@@ -196,9 +252,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const [inlineRename, setInlineRename] = useState<InlineRenameState | null>(null);
-  /** Projects with attached folders, which open and close apart from their root folder. */
-  const [openProjects, setOpenProjects] = useState<Record<string, boolean>>({});
-  const [showInactive, setShowInactive] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [search, setSearch] = useState('');
+  const [menu, setMenu] = useState<{ item: WorkspaceInfo; x: number; y: number } | null>(null);
+  const [robotMenu, setRobotMenu] = useState<{ workspaceId: string; robot: Robot; x: number; y: number } | null>(null);
+  const [deleting, setDeleting] = useState<WorkspaceInfo | null>(null);
+  const openMenu = (e: React.MouseEvent, item: WorkspaceInfo) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu(null);
+    setRobotMenu(null);
+    setMenu({ item, x: e.clientX, y: e.clientY });
+  };
+  const openRobotMenu = (e: React.MouseEvent, workspaceId: string, robot: Robot) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu(null);
+    setMenu(null);
+    setRobotMenu({ workspaceId, robot, x: e.clientX, y: e.clientY });
+  };
+  const pinned = workspaces.filter(w => w.pinnedAt !== null);
+  const available = workspaces.filter(w => w.pinnedAt === null && w.name.toLowerCase().includes(search.toLowerCase()));
+  const openRobotPaneIds = useMemo(
+    () => new Set(sessions.filter(s => s.status === 'running' && s.robotId).map(s => s.id)),
+    [sessions]
+  );
   const [draggingResize, setDraggingResize] = useState(false);
 
   const [fileGitMap, setFileGitMap] = useState<Map<string, FileGitMeta>>(() => new Map());
@@ -213,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const onLaunchCli = (
     targetPath: string,
     cliKind: CliKind,
-    opts?: { isFile?: boolean; fresh?: boolean }
+    opts?: { isFile?: boolean; workspaceId?: string }
   ) => {
     if (isAgentCli(cliKind)) {
       api.commands.execute('agent:launch', { path: targetPath, cliKind, ...opts });
@@ -227,13 +305,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  /** The CLIs a click would take the user back to, instead of starting a new session. */
-  const openClisOn = (targetPath: string): AgentCli[] => {
-    const open = agentsOnScope(sessions, normalizePath(targetPath)).filter(
-      (p) => p.lineage.kind !== 'overseer'
-    );
-    return AGENT_CLIS.filter((cli) => open.some((p) => p.cliKind === cli));
-  };
   const onOpenFile = (filePath: string) => api.files.open(filePath);
   const onOpenDiff = (repoRoot: string, file: GitChangedFile) =>
     api.commands.execute('diff:open', { repoRoot, file });
@@ -253,10 +324,86 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [api, showHiddenFiles]
   );
 
-  const allRoots = useMemo(
-    () => [...new Set([...pinnedRoots, ...pinnedRoots.flatMap((root) => attachedFolders[root] ?? [])])],
-    [pinnedRoots, attachedFolders]
-  );
+  const allRoots = pinnedRoots;
+
+  const dots = useMemo(() => subagentDots(sessions, allRoots.map(normalizePath)), [sessions, allRoots]);
+
+  // A tool can report a directory, a deleted path, or an extensionless file.
+  // Only check again when the set of paths changes, not on each streamed step.
+  const pathsKey = JSON.stringify([...new Set(dots.filter(d => d.reportedPath).map(d => d.path))].sort());
+  const [activeFiles, setActiveFiles] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const paths = new Set<string>(JSON.parse(pathsKey));
+    let current = true;
+    const folders = [...new Set([...paths].map(dirname))];
+    void Promise.all(folders.map(folder => api.host.fs.readDir(folder, true).catch(() => [])))
+      .then(groups => {
+        if (!current) return;
+        setActiveFiles(new Set(groups.flat().filter(e => !e.isDirectory && paths.has(e.path)).map(e => e.path)));
+      });
+    return () => { current = false; };
+  }, [api, pathsKey]);
+
+  const renderDots = (here: SubagentDot[]) => {
+    if (here.length === 0) return null;
+    return (
+      <span className="tree-subagents">
+        {here.map((d) => {
+          const label = d.step ? `${d.name} · ${describeStep(d.step)}` : d.name;
+          return (
+            <button
+              key={d.id}
+              type="button"
+              className="tree-subagent"
+              style={{ color: d.color }}
+              title={label}
+              aria-label={`Subagent: ${label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSession(d.sessionId);
+              }}
+            />
+          );
+        })}
+      </span>
+    );
+  };
+  const visibleChildrenOf = (folder: string) =>
+    (childrenMap[folder] ?? []).map(e => normalizePath(e.path));
+
+  const activity = (path: string, open: boolean) => {
+    const folder = normalizePath(path);
+    if (!dots.length) return { dots: [], rows: [] };
+    if (open) return { dots: dotsOnRow(dots, folder, visibleChildrenOf(path)), rows: [] };
+    const [root, ...rows] = collapsedActivity(folder, dots, activeFiles);
+    return { dots: root.dots, rows };
+  };
+
+  const expandActivity = (path: string, levels: number, project?: string) => {
+    const dirs: Record<string, boolean> = {};
+    for (let i = 0; i <= levels; i++) {
+      dirs[path] = true;
+      void loadDir(path);
+      path = dirname(path);
+    }
+    if (project && collapsedWorkspaces.includes(project)) onToggleWorkspaceOpen(project);
+    setExpanded(prev => ({ ...prev, ...dirs }));
+  };
+
+  const renderActivity = (branch: ReturnType<typeof activity>, depth: number, project?: string) =>
+    branch.rows.map(row => (
+      <div
+        key={row.path}
+        className={row.isDirectory ? 'tree-row' : 'tree-row file-row'}
+        style={{ paddingLeft: 8 + (depth + row.depth) * 14 }}
+        title={row.path}
+        onClick={() => row.isDirectory ? expandActivity(row.path, row.depth, project) : onOpenFile(row.path)}
+      >
+        {renderDots(row.dots)}
+        {row.isDirectory ? <OpenFolderIcon color="#d4d4dc" size={14} /> : <File size={12} />}
+        <span className="tree-name">{basename(row.path)}</span>
+      </div>
+    ));
 
   const loadGitStatuses = useCallback(async () => {
     const seq = ++gitSeqRef.current;
@@ -310,8 +457,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [allRoots, showHiddenFiles, loadDir, loadGitStatuses]);
 
   useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
+    if (!contextMenu && !picker && !menu && !robotMenu) return;
+    const close = () => {
+      setContextMenu(null);
+      setMenu(null);
+      setRobotMenu(null);
+      setPicker(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
     };
@@ -321,7 +473,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu]);
+  }, [contextMenu, menu, robotMenu, picker]);
 
   const toggleExpand = async (dirPath: string) => {
     const nextState = !expanded[dirPath];
@@ -416,34 +568,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  const renderFolderLaunchers = (targetPath: string, isDirectory = true) => {
-    const launchOpts = isDirectory ? undefined : { isFile: true };
+  const renderFolderLaunchers = (targetPath: string, isDirectory = true, workspaceId?: string) => {
+    const launchOpts = { ...(isDirectory ? {} : { isFile: true }), ...(workspaceId ? { workspaceId } : {}) };
     const scopeHint = isDirectory ? '' : ' for this file';
-    const open = openClisOn(targetPath);
-    const agentTitle = (cli: AgentCli) =>
-      open.includes(cli)
-        ? `Go to the open ${cli} session${scopeHint}. ${IS_MAC ? 'Option' : 'Alt'}-click starts a new one`
-        : `Launch ${cli}${scopeHint}`;
     return (
       <div className="folder-launchers" onClick={(e) => e.stopPropagation()}>
         <button
           className="cli-mini-btn agy"
-          title={agentTitle('agy')}
-          onClick={(e) => onLaunchCli(targetPath, 'agy', { ...launchOpts, fresh: e.altKey })}
+          title={`Launch agy${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'agy', launchOpts)}
         >
           <CliIcon kind="agy" size={13} />
         </button>
         <button
           className="cli-mini-btn claude"
-          title={agentTitle('claude')}
-          onClick={(e) => onLaunchCli(targetPath, 'claude', { ...launchOpts, fresh: e.altKey })}
+          title={`Launch claude${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'claude', launchOpts)}
         >
           <CliIcon kind="claude" size={13} />
         </button>
         <button
           className="cli-mini-btn codex"
-          title={agentTitle('codex')}
-          onClick={(e) => onLaunchCli(targetPath, 'codex', { ...launchOpts, fresh: e.altKey })}
+          title={`Launch codex${scopeHint}`}
+          onClick={() => onLaunchCli(targetPath, 'codex', launchOpts)}
         >
           <CliIcon kind="codex" size={13} />
         </button>
@@ -570,38 +717,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  /** The sessions on a folder or file. A closed folder also answers for everything inside it. */
-  const renderSessions = (targetPath: string, depth: number, includeInside: boolean) => {
+  /**
+   * The sessions on a folder or file. A closed folder also answers for everything inside it.
+   * Sessions of a folder other than `rowPath`, the row they are listed under, get that folder's name above them.
+   */
+  const renderSessions = (
+    targetPath: string,
+    depth: number,
+    includeInside: boolean,
+    rowPath = targetPath
+  ) => {
     const norm = normalizePath(targetPath);
-    const shown = sessions.filter((p) => {
-      const scope = p.permittedPaths[0]?.path;
-      return scope === norm || (includeInside && scope?.startsWith(`${norm}/`));
-    });
-    return shown.map((p) => {
-      const agent = isRunningAgent(p) ? describeAgent(p) : null;
-      const kind = p.cliKind;
-      const label = agent?.label || (p.status === 'running' ? 'Open' : 'Exited');
-      return (
-        <button
-          key={p.id}
-          type="button"
-          className="tree-session"
-          style={{ paddingLeft: 8 + depth * 14 }}
-          data-state={agent?.state ?? undefined}
-          onClick={() => onOpenSession(p.id)}
-          onContextMenu={(e) => e.stopPropagation()}
-          title={[`Go to ${p.label}`, agent?.task, agent?.step].filter(Boolean).join('\n')}
-        >
-          <span className="tree-session-icon" style={{ color: CLI_PRESETS[kind].accent }}>
-            <CliIcon kind={kind} size={12} />
-          </span>
-          <span className="tree-session-name">{p.label}</span>
-          <span className="tree-session-state">{label}</span>
-          <ArrowUpRight size={12} className="tree-session-go" />
-        </button>
-      );
-    });
+    const row = normalizePath(rowPath);
+    const own: TerminalSession[] = [];
+    const byFolder = new Map<string, TerminalSession[]>();
+    for (const p of sessions) {
+      const scope = p.permittedPaths[0];
+      if (!scope) continue;
+      const isInside = includeInside && scope.path.startsWith(`${norm}/`);
+      if (scope.path !== norm && !isInside) continue;
+      const folder = scope.isDirectory ? scope.path : dirname(scope.path);
+      if (scope.path === row || folder === row) own.push(p);
+      else byFolder.set(folder, [...(byFolder.get(folder) ?? []), p]);
+    }
+    return (
+      <>
+        {renderSessionRows(own, depth)}
+        {[...byFolder].map(([folder, inFolder]) => (
+          <React.Fragment key={folder}>
+            <div
+              className="tree-session-folder"
+              style={{ paddingLeft: 8 + depth * 14 }}
+              title={folder}
+              onContextMenu={(e) => e.stopPropagation()}
+            >
+              <ClosedFolderIcon color="#71717a" size={14} />
+              <span className="tree-session-name">{basename(folder) || folder}</span>
+            </div>
+            {renderSessionRows(inFolder, depth + 1)}
+          </React.Fragment>
+        ))}
+      </>
+    );
   };
+
+  const renderSessionRows = (shown: TerminalSession[], depth: number) =>
+    shown.map((p) => <SessionRow key={p.id} session={p} depth={depth} onOpen={onOpenSession} />);
 
   const renderInlineCreateRow = (parentPath: string, depth: number) => {
     if (!inlineCreate || inlineCreate.parentPath !== parentPath) return null;
@@ -636,11 +797,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
-  const renderSubtree = (parentPath: string, depth: number) => {
+  const renderSubtree = (parentPath: string, depth: number, workspaceId?: string, noLaunch?: boolean) => {
     const content = (
       <>
         {renderInlineCreateRow(parentPath, depth)}
-        {renderEntries(childrenMap[parentPath] || [], depth)}
+        {renderEntries(childrenMap[parentPath] || [], depth, undefined, workspaceId, noLaunch)}
       </>
     );
     const role = getPermittedRole(parentPath);
@@ -660,17 +821,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return content;
   };
 
-  const renderEntries = (entries: DirEntry[], depth: number, attachedTo?: string) =>
+  const renderEntries = (
+    entries: DirEntry[],
+    depth: number,
+    attachedTo?: string,
+    workspaceId?: string,
+    noLaunch?: boolean
+  ) =>
     entries.map((entry) => {
       const paddingLeft = 8 + depth * 14;
+      const wsId = workspaceId ?? attachedTo;
       if (entry.isDirectory) {
         const isOpen = Boolean(expanded[entry.path]);
+        const branch = activity(entry.path, isOpen);
         const dirStatus = dirGitMap.get(entry.path);
         const role = getPermittedRole(entry.path);
         const locked = role !== null;
         const row = (
           <div
-            className={`tree-row${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
+            className={`tree-row${attachedTo ? ' root-row' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
             style={
               locked
                 ? getAccentStyle({ paddingLeft, ['--row-pad-left' as string]: `${paddingLeft}px` })
@@ -685,11 +854,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 y: e.clientY,
                 path: entry.path,
                 isDirectory: true,
-                isRoot: entry.path === attachedTo,
-                attachedTo: entry.path === attachedTo ? undefined : attachedTo,
+                isRoot: Boolean(attachedTo),
+                attachedTo,
+                workspaceId: wsId,
+                noLaunch,
               });
             }}
           >
+            {renderDots(branch.dots)}
             {renderLeadingIcon(
               entry.path,
               true,
@@ -736,7 +908,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={dirStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
               />
             )}
-            {inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path)}
+            {!noLaunch && inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path, true, wsId)}
           </div>
         );
         if (locked && isOpen) {
@@ -748,7 +920,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               {row}
               {renderSessions(entry.path, depth + 1, false)}
-              {renderSubtree(entry.path, depth + 1)}
+              {renderSubtree(entry.path, depth + 1, wsId, noLaunch)}
             </div>
           );
         }
@@ -756,7 +928,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <React.Fragment key={entry.path}>
             {row}
             {renderSessions(entry.path, depth + 1, !isOpen)}
-            {isOpen && renderSubtree(entry.path, depth + 1)}
+            {isOpen ? renderSubtree(entry.path, depth + 1, wsId, noLaunch) : renderActivity(branch, depth, wsId)}
           </React.Fragment>
         );
       }
@@ -783,10 +955,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               path: entry.path,
               isDirectory: false,
               isRoot: false,
+              attachedTo,
+              workspaceId: wsId,
+              noLaunch,
             });
           }}
           title={`${entry.path} — click to open in editor`}
         >
+          {renderDots(dots.filter(dot => dot.path === normalizePath(entry.path)))}
           {renderLeadingIcon(
             entry.path,
             false,
@@ -838,142 +1014,98 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
             />
           )}
-          {inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path, false)}
+          {!noLaunch && inlineRename?.targetPath !== entry.path && renderFolderLaunchers(entry.path, false, wsId)}
         </div>
           {renderSessions(entry.path, depth + 1, false)}
         </React.Fragment>
       );
     });
 
-  const renderRoot = (rootPath: string) => {
-    const attached = attachedFolders[rootPath] ?? [];
-    // With attached folders, the project lists its root folder next to them.
-    const isGroup = attached.length > 0;
-    const isOpen = Boolean(isGroup ? openProjects[rootPath] : expanded[rootPath]);
-    const rootStatus = dirGitMap.get(rootPath);
-    const role = isGroup && isOpen ? null : getPermittedRole(rootPath);
-    const locked = role !== null;
-    const rootRow = (
-      <div
-        className={`tree-row root-row${isOpen ? ' is-open' : ''}${locked ? ' cli-locked' : ''}${role === 'added' ? ' cli-added' : ''}${locked && isOpen ? ' scope-open' : ''}`}
-        style={
-          locked
-            ? getAccentStyle({ paddingLeft: 8, ['--row-pad-left' as string]: '8px' })
-            : { paddingLeft: 8, ['--row-pad-left' as string]: '8px' }
-        }
-        onClick={() =>
-          isGroup
-            ? setOpenProjects((prev) => ({ ...prev, [rootPath]: !isOpen }))
-            : toggleExpand(rootPath)
-        }
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setContextMenu({
-            x: e.clientX,
-            y: e.clientY,
-            path: rootPath,
-            isDirectory: true,
-            isRoot: true,
-          });
-        }}
-      >
-        {renderLeadingIcon(
-          rootPath,
-          true,
-          isOpen ? (
-            <OpenFolderIcon color="#ffffff" size={14} />
-          ) : (
-            <ClosedFolderIcon color="#9a9aa8" size={14} />
-          ),
-          isGroup && isOpen
-        )}
-        <span className="tree-name" title={rootPath}>
-          {basename(rootPath)}
-        </span>
-        {rootStatus && (
-          <span
-            className="tree-git-dot"
-            style={{ background: statusDotColor(rootStatus) }}
-            title={rootStatus === 'M' ? 'Contains modified files' : 'Contains new files'}
-          />
-        )}
-        {!(isGroup && isOpen) && renderFolderLaunchers(rootPath)}
-      </div>
-    );
-    const attachRow = isOpen && (
-      <button
-        type="button"
-        className="tree-attach"
-        onClick={() =>
-          void onAttachFolder(rootPath).then((added) => {
-            if (added) setOpenProjects((prev) => ({ ...prev, [rootPath]: true }));
-          })
-        }
-      >
-        <Plus size={12} />
-        Attach folder
-      </button>
-    );
+  const renderWorkspace = (item: WorkspaceInfo) => {
+    const { id, name, resources, robots, dir } = item;
+    const open = !collapsedWorkspaces.includes(id);
+    const memoryDir = `${dir}/memory`;
+    const memoryOpen = Boolean(expanded[memoryDir]);
     return (
-      <div className="root-section" key={rootPath}>
-        {isGroup ? (
+      <section key={id} className="root-section">
+        <div className="workspace-heading" onContextMenu={e => openMenu(e, item)}>
+          <button className="workspace-name" aria-expanded={open} title={name}
+            onClick={() => onToggleWorkspaceOpen(id)}>
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            <Layers size={14} />
+            <span className="tree-name">{name}</span>
+          </button>
+          {!open && renderDots(dots.filter(d =>
+            resources.some(r => dotsOnRow([d], normalizePath(r.path), null).length > 0)))}
+          <button className="icon-btn" title="Workspace options" onClick={e => openMenu(e, item)}>
+            <Ellipsis size={15} />
+          </button>
+        </div>
+        {open && (
           <>
-            {rootRow}
-            {isOpen
-              ? renderEntries(
-                  [rootPath, ...attached].map((path) => ({
-                    name: basename(path) || path,
-                    path,
-                    isDirectory: true,
-                  })),
-                  1,
-                  rootPath
-                )
-              : [rootPath, ...attached].map((path) => (
-                  <React.Fragment key={path}>{renderSessions(path, 1, true)}</React.Fragment>
-                ))}
-          </>
-        ) : locked && isOpen ? (
-          <div
-            className={`cli-scope-block${role === 'added' ? ' cli-added' : ''}`}
-            style={getAccentStyle({})}
-          >
-            {rootRow}
-            {renderSessions(rootPath, 1, false)}
-            {renderSubtree(rootPath, 1)}
-          </div>
-        ) : (
-          <>
-            {rootRow}
-            {renderSessions(rootPath, 1, !isOpen)}
-            {isOpen && renderSubtree(rootPath, 1)}
+            {robots.length === 0 ? (
+              <button
+                type="button"
+                className="workspace-special-row workspace-add-robot"
+                onClick={() => onAddRobot(item)}
+              >
+                <Crown size={13} />
+                <span className="tree-name">Add Robot</span>
+              </button>
+            ) : (
+              robots.map((robot) => {
+                const isRunning = openRobotPaneIds.has(`robot:${id}:${robot.id}`);
+                return (
+                  <button
+                    key={robot.id}
+                    type="button"
+                    className="workspace-special-row workspace-robot-row"
+                    onClick={() => onOpenRobot(item, robot)}
+                    onContextMenu={(e) => openRobotMenu(e, id, robot)}
+                    title={`${robot.name} — click to open chat, right-click for options`}
+                  >
+                    <Crown size={13} />
+                    <span className="tree-name">{robot.name}</span>
+                    {isRunning && <span className="workspace-robot-dot" title="Running" />}
+                  </button>
+                );
+              })
+            )}
+
+            <button
+              type="button"
+              className="workspace-special-row workspace-memory-row"
+              aria-expanded={memoryOpen}
+              onClick={() => void toggleExpand(memoryDir)}
+              title="Memory Bank"
+            >
+              {memoryOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <BookOpen size={13} />
+              <span className="tree-name">Memory Bank</span>
+            </button>
+            {memoryOpen && renderSubtree(memoryDir, 2, id, true)}
+
+            {resources.length > 0 ? (
+              renderEntries(
+                resources.map(r => ({
+                  path: r.path,
+                  name: basename(r.path) || r.path,
+                  isDirectory: r.kind !== 'file',
+                })),
+                1,
+                id,
+                id
+              )
+            ) : (
+              <button className="tree-attach" onClick={() => onWorkspace({ type: 'attach', id, pick: 'folder' })}>
+                <Plus size={12} /> Attach folder
+              </button>
+            )}
           </>
         )}
-        {attachRow}
-      </div>
+      </section>
     );
   };
-
-  /** Launching goes back to an open session, so offer a new one next to it. */
-  const renderNewSessionItems = (targetPath: string, isFile: boolean) =>
-    openClisOn(targetPath).map((cli) => (
-      <button
-        key={cli}
-        className="context-menu-item"
-        onClick={() => {
-          onLaunchCli(targetPath, cli, { isFile, fresh: true });
-          setContextMenu(null);
-        }}
-      >
-        <span style={{ color: CLI_PRESETS[cli].accent, display: 'inline-flex' }}>
-          <CliIcon kind={cli} size={13} />
-        </span>
-        New {cli} session
-      </button>
-    ));
-
-  const inactive = pinnedRoots.filter((r) => inactiveRoots.includes(r));
 
   const contextFileMeta = contextMenu && !contextMenu.isDirectory ? fileGitMap.get(contextMenu.path) : undefined;
   const contextRootServer =
@@ -1009,7 +1141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button className="icon-btn" onClick={onCollapse} title="Hide sidebar">
               <PanelLeftClose size={18} />
             </button>
-            <button className="icon-btn" onClick={onPinRoot} title="Pin folder">
+            <button className="icon-btn" onClick={onPinRoot} title="New workspace">
               <Plus size={18} />
             </button>
             <button
@@ -1041,6 +1173,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
+      <div className="sidebar-section-header">
+        <span className="sidebar-section-title">WORKSPACES</span>
+        <button className="icon-btn" onClick={onPinRoot} title="Create workspace">
+          <Plus size={14} />
+        </button>
+      </div>
+
       <div
         ref={treeRef}
         className="sidebar-tree"
@@ -1058,34 +1197,134 @@ export const Sidebar: React.FC<SidebarProps> = ({
           });
         }}
       >
-        {pinnedRoots.length === 0 ? (
+        {pinned.length ? pinned.map(renderWorkspace) : (
           <div className="sidebar-empty">
-            <p>Pin a directory to browse folders and spin up CLIs.</p>
-            <button className="primary-btn" onClick={onPinRoot}>
-              <Plus size={13} /> Pin Folder
-            </button>
+            <p>Group folders and files in a workspace.</p>
+            <button className="primary-btn" onClick={onPinRoot}><Plus size={13} /> Create Workspace</button>
           </div>
-        ) : (
-          <>
-            {pinnedRoots.filter((r) => !inactiveRoots.includes(r)).map(renderRoot)}
-            {inactive.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="tree-inactive-toggle"
-                  aria-expanded={showInactive}
-                  onClick={() => setShowInactive((v) => !v)}
-                >
-                  {showInactive ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  Inactive projects
-                  <span>{inactive.length}</span>
-                </button>
-                {showInactive && inactive.map(renderRoot)}
-              </>
-            )}
-          </>
         )}
       </div>
+
+      <div className="workspace-switcher" onMouseDown={e => e.stopPropagation()}>
+        {picker && (
+          <div className="context-menu workspace-picker">
+            <input className="modal-input" autoFocus type="search" aria-label="Search workspaces"
+              placeholder="Search workspaces..." value={search} onChange={e => setSearch(e.target.value)} />
+            {available.map(w => (
+              <button className="context-menu-item" key={w.id} title={w.resources.map(r => r.path).join('\n')}
+                onClick={() => { setPicker(false); onWorkspace({ type: 'pin', id: w.id }); }}>
+                <Layers size={14} /><span className="tree-name">{w.name}</span>
+              </button>
+            ))}
+            {!available.length && <div className="workspace-hint">{search ? 'No matches' : 'No unpinned workspaces'}</div>}
+            <div className="context-menu-sep" />
+            <button className="context-menu-item" onClick={() => { setPicker(false); onPinRoot(); }}>
+              <Plus size={14} /> Create Workspace
+            </button>
+            <button className="context-menu-item" onClick={() => { setPicker(false); onManageWorkspaces(); }}>
+              <Settings size={14} /> Manage Workspaces
+            </button>
+          </div>
+        )}
+        <button className="tree-inactive-toggle" aria-expanded={picker} onClick={() => {
+          setContextMenu(null);
+          setMenu(null);
+          setRobotMenu(null);
+          setSearch('');
+          setPicker(!picker);
+        }}>
+          <Layers size={14} /> Open Workspace… <span><ChevronUp size={13} /></span>
+        </button>
+      </div>
+
+      <div className="sidebar-agents-section">
+        <div className="sidebar-section-header">
+          <span className="sidebar-section-title">AGENTS</span>
+        </div>
+        <div className="workspace-hint">No active agents</div>
+      </div>
+
+      {menu && (
+        <div
+          className="context-menu"
+          onMouseDown={e => e.stopPropagation()}
+          onClick={() => setMenu(null)}
+          ref={(el) => {
+            if (!el) return;
+            el.style.left = `${Math.max(0, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8))}px`;
+            el.style.top = `${Math.max(0, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8))}px`;
+          }}
+        >
+          <button className="context-menu-item" onClick={() => onAddRobot(menu.item)}>
+            <Crown size={13} /> Add Robot
+          </button>
+          <div className="context-menu-sep" />
+          <button className="context-menu-item" onClick={() => onWorkspace({ type: 'attach', id: menu.item.id, pick: 'folder' })}>
+            <FolderPlus size={13} /> Attach Folder
+          </button>
+          <button className="context-menu-item" onClick={() => onWorkspace({ type: 'attach', id: menu.item.id, pick: 'file' })}>
+            <FilePlus size={13} /> Attach File
+          </button>
+          <button className="context-menu-item" onClick={() => onCloneRepository(menu.item)}>
+            <GitBranch size={13} /> Clone Repository
+          </button>
+          <div className="context-menu-sep" />
+          <button className="context-menu-item" onClick={() => onOpenFile(`${menu.item.dir}/instructions.md`)}>
+            <FileText size={13} /> Workspace Instructions
+          </button>
+          <button className="context-menu-item" onClick={() => onOpenFile(`${menu.item.dir}/memory/INDEX.md`)}>
+            <BookOpen size={13} /> Memory Bank
+          </button>
+          <button className="context-menu-item" disabled title="Coming soon">
+            <Route size={13} /> Agent Routing
+          </button>
+          <button className="context-menu-item" disabled title="Coming soon">
+            <History size={13} /> Chat History
+          </button>
+          <button className="context-menu-item" disabled title="Coming soon">
+            <Settings size={13} /> Workspace Settings
+          </button>
+          <div className="context-menu-sep" />
+          <button className="context-menu-item" onClick={() => onRenameWorkspace(menu.item.id, menu.item.name)}>
+            <Pencil size={13} /> Rename
+          </button>
+          <button className="context-menu-item" onClick={() => onWorkspace({ type: 'unpin', id: menu.item.id })}>
+            <Unlink size={13} /> Unpin Workspace
+          </button>
+          <button className="context-menu-item danger" onClick={() => setDeleting(menu.item)}>
+            <Trash2 size={13} /> Delete Workspace
+          </button>
+        </div>
+      )}
+
+      {robotMenu && (
+        <div
+          className="context-menu"
+          onMouseDown={e => e.stopPropagation()}
+          onClick={() => setRobotMenu(null)}
+          ref={(el) => {
+            if (!el) return;
+            el.style.left = `${Math.max(0, Math.min(robotMenu.x, window.innerWidth - el.offsetWidth - 8))}px`;
+            el.style.top = `${Math.max(0, Math.min(robotMenu.y, window.innerHeight - el.offsetHeight - 8))}px`;
+          }}
+        >
+          <button className="context-menu-item" onClick={() => onRenameRobot(robotMenu.workspaceId, robotMenu.robot)}>
+            <Pencil size={13} /> Rename Robot
+          </button>
+          <button className="context-menu-item danger" onClick={() => onRemoveRobot(robotMenu.workspaceId, robotMenu.robot.id)}>
+            <Trash2 size={13} /> Remove Robot
+          </button>
+        </div>
+      )}
+
+      {deleting && (
+        <ConfirmModal title={`Delete “${deleting.name}”?`} focusCancel confirmLabel="Delete workspace"
+          message="This archives the workspace folder in JS Code. Attached folders and files stay untouched where they are."
+          onCancel={() => setDeleting(null)} onConfirm={() => {
+            onWorkspace({ type: 'delete', id: deleting.id });
+            setDeleting(null);
+          }} />
+      )}
 
       <UsageBar />
 
@@ -1188,7 +1427,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
               >
                 <Folder size={13} style={{ color: '#a1a1aa' }} />
-                Pin folder...
+                New workspace…
               </button>
               <button
                 className="context-menu-item"
@@ -1280,77 +1519,80 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <FolderPlus size={13} style={{ color: '#a1a1aa' }} />
                 New folder...
               </button>
-              <div className="context-menu-sep" />
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'agy');
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#7aa2f7', display: 'inline-flex' }}>
-                  <CliIcon kind="agy" size={13} />
-                </span>
-                Launch agy
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'claude');
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#e08b58', display: 'inline-flex' }}>
-                  <CliIcon kind="claude" size={13} />
-                </span>
-                Launch claude
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'codex');
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#ffffff', display: 'inline-flex' }}>
-                  <CliIcon kind="codex" size={13} />
-                </span>
-                Launch codex
-              </button>
-              {renderNewSessionItems(contextMenu.path, false)}
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'shell');
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#e2e8f0', display: 'inline-flex' }}>
-                  <CliIcon kind="shell" size={13} />
-                </span>
-                Open terminal (zsh)
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onOpenCustomCmd(contextMenu.path);
-                  setContextMenu(null);
-                }}
-              >
-                <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
-                Custom command...
-              </button>
-              <div className="context-menu-sep" />
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onOpenNewFolder(contextMenu.path);
-                  setContextMenu(null);
-                }}
-              >
-                <FolderPlus size={13} style={{ color: '#a1a1aa' }} />
-                Launch...
-              </button>
+              {!contextMenu.noLaunch && (
+                <>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'agy', { workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#7aa2f7', display: 'inline-flex' }}>
+                      <CliIcon kind="agy" size={13} />
+                    </span>
+                    Launch agy
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'claude', { workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#e08b58', display: 'inline-flex' }}>
+                      <CliIcon kind="claude" size={13} />
+                    </span>
+                    Launch claude
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'codex', { workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#ffffff', display: 'inline-flex' }}>
+                      <CliIcon kind="codex" size={13} />
+                    </span>
+                    Launch codex
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'shell', { workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#e2e8f0', display: 'inline-flex' }}>
+                      <CliIcon kind="shell" size={13} />
+                    </span>
+                    Open terminal (zsh)
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onOpenCustomCmd(contextMenu.path);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
+                    Custom command...
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onOpenNewFolder(contextMenu.path);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <FolderPlus size={13} style={{ color: '#a1a1aa' }} />
+                    Launch...
+                  </button>
+                </>
+              )}
               <button
                 className="context-menu-item"
                 onClick={() => {
@@ -1365,66 +1607,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           ) : (
             <>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'agy', { isFile: true });
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#7aa2f7', display: 'inline-flex' }}>
-                  <CliIcon kind="agy" size={13} />
-                </span>
-                Launch agy
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'claude', { isFile: true });
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#e08b58', display: 'inline-flex' }}>
-                  <CliIcon kind="claude" size={13} />
-                </span>
-                Launch claude
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'codex', { isFile: true });
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#ffffff', display: 'inline-flex' }}>
-                  <CliIcon kind="codex" size={13} />
-                </span>
-                Launch codex
-              </button>
-              {renderNewSessionItems(contextMenu.path, true)}
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onLaunchCli(contextMenu.path, 'shell', { isFile: true });
-                  setContextMenu(null);
-                }}
-              >
-                <span style={{ color: '#e2e8f0', display: 'inline-flex' }}>
-                  <CliIcon kind="shell" size={13} />
-                </span>
-                Open terminal (zsh)
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onOpenCustomCmd(contextMenu.path, { isFile: true });
-                  setContextMenu(null);
-                }}
-              >
-                <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
-                Custom command...
-              </button>
-              <div className="context-menu-sep" />
+              {!contextMenu.noLaunch && (
+                <>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'agy', { isFile: true, workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#7aa2f7', display: 'inline-flex' }}>
+                      <CliIcon kind="agy" size={13} />
+                    </span>
+                    Launch agy
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'claude', { isFile: true, workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#e08b58', display: 'inline-flex' }}>
+                      <CliIcon kind="claude" size={13} />
+                    </span>
+                    Launch claude
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'codex', { isFile: true, workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#ffffff', display: 'inline-flex' }}>
+                      <CliIcon kind="codex" size={13} />
+                    </span>
+                    Launch codex
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onLaunchCli(contextMenu.path, 'shell', { isFile: true, workspaceId: contextMenu.workspaceId });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span style={{ color: '#e2e8f0', display: 'inline-flex' }}>
+                      <CliIcon kind="shell" size={13} />
+                    </span>
+                    Open terminal (zsh)
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onOpenCustomCmd(contextMenu.path, { isFile: true });
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Ellipsis size={13} style={{ color: '#c4b5fd' }} />
+                    Custom command...
+                  </button>
+                  <div className="context-menu-sep" />
+                </>
+              )}
               {contextFileMeta && (
                 <button
                   className="context-menu-item"
@@ -1482,12 +1727,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 className="context-menu-item"
                 onClick={() => {
-                  onDetachFolder(contextMenu.attachedTo!, contextMenu.path);
+                  onWorkspace({ type: 'detach', id: contextMenu.attachedTo!, path: contextMenu.path });
                   setContextMenu(null);
                 }}
               >
                 <Unlink size={12} style={{ color: '#a1a1aa' }} />
-                Detach from {basename(contextMenu.attachedTo)}
+                Detach from workspace
               </button>
             </>
           )}
@@ -1525,35 +1770,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           )}
 
-          {contextMenu.isRoot && (
-            <>
-              <div className="context-menu-sep" />
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  onSetRootActive(contextMenu.path, inactiveRoots.includes(contextMenu.path));
-                  setContextMenu(null);
-                }}
-              >
-                {inactiveRoots.includes(contextMenu.path) ? (
-                  <Eye size={12} style={{ color: '#a1a1aa' }} />
-                ) : (
-                  <EyeOff size={12} style={{ color: '#a1a1aa' }} />
-                )}
-                {inactiveRoots.includes(contextMenu.path) ? 'Mark as active' : 'Mark as inactive'}
-              </button>
-              <button
-                className="context-menu-item danger"
-                onClick={() => {
-                  onUnpinRoot(contextMenu.path);
-                  setContextMenu(null);
-                }}
-              >
-                <Trash2 size={12} />
-                Unpin folder
-              </button>
-            </>
-          )}
         </div>
       )}
     </aside>

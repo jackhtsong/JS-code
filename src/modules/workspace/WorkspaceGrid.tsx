@@ -285,7 +285,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
             <div className="empty-actions">
               {!hasPinnedRoots && (
                 <button className="primary-btn" onClick={onPinRoot}>
-                  <Plus size={13} /> Pin Folder
+                  <Plus size={13} /> New Workspace
                 </button>
               )}
               <button className="secondary-btn" onClick={onOpenNewFolder}>

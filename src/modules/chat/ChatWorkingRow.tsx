@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import type { CliKind } from '../../types';
 import { CliIcon } from '../../components/CliIcons';
 import { describeStep, formatWait } from '../agents/agentStates';
+import { useSteady } from '../agents/useSteadyActivity';
 import type { ChatToolCall } from './ChatMessageView';
-
-const isSubagent = (tool: ChatToolCall) => /^(agent|task|invoke_subagent|spawn_agent)$/i.test(tool.name);
+import { ownStep, runningSubagents } from './subagents';
 
 /** Says what the agent is doing for as long as it works. Mount it per turn: it counts from then. */
 export const ChatWorkingRow: React.FC<{
@@ -20,12 +20,19 @@ export const ChatWorkingRow: React.FC<{
     return () => clearInterval(timer);
   }, []);
 
-  const running = tools.filter((t) => !t.done);
-  const subagents = running.filter(isSubagent);
-  const step = running.filter((t) => !isSubagent(t)).at(-1);
+  const subagents = runningSubagents(tools);
+  const step = ownStep(tools);
   let doing = `${name} is thinking`;
   if (step) doing = describeStep({ tool: step.name, detail: step.inputSummary });
   else if (subagents.length > 0) doing = `Waiting for ${subagents.length} subagent${subagents.length === 1 ? '' : 's'}`;
+  const shown = useSteady(
+    {
+      doing,
+      subagents: subagents.map(({ id, name: label }) => ({ id, label })),
+    },
+    null,
+    !step && subagents.length === 0
+  );
 
   return (
     <div className="chat-working" role="status">
@@ -33,17 +40,15 @@ export const ChatWorkingRow: React.FC<{
         <span className="chat-working-icon" style={{ color: accent }}>
           <CliIcon kind={cliKind} size={14} />
         </span>
-        <span className="chat-working-text">{doing}</span>
+        <span className="chat-working-text">{shown.doing}</span>
         <span className="chat-working-time">{formatWait(now - since)}</span>
       </div>
-      {subagents.map((t) => (
-        <div key={t.toolId} className="chat-working-row chat-working-subagent">
+      {shown.subagents.map(({ id, label }) => (
+        <div key={id} className="chat-working-row chat-working-subagent">
           <span className="chat-working-icon" style={{ color: accent }}>
             <CliIcon kind={cliKind} size={11} />
           </span>
-          <span className="chat-working-text">
-            {t.inputSummary && !t.inputSummary.startsWith('{') ? t.inputSummary : 'Subagent'}
-          </span>
+          <span className="chat-working-text">{label}</span>
         </div>
       ))}
     </div>
